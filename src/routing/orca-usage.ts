@@ -120,11 +120,15 @@ function readAgent(agent: AgentId, rateLimits: Record<string, unknown>, account:
     pools[poolName] = next;
   };
   if (agent === 'cursor') {
-    addPool('monthly', source.monthly);
+    // Cursor enforces each named pool ("Cursor Models", "Other Models") on its own. `monthly` is their
+    // combined total: it has no limit of its own and can never fill before a pool does, while as a clock
+    // reading it would rank a model by usage of the pool it does not draw on. It is read only for an account
+    // that reports no named pool (a plan with one shared pool).
     for (const bucket of buckets) {
       const bucketName = nameOf(bucket?.name);
       if (bucketName !== undefined) addPool(`bucket:${bucketName}`, bucket);
     }
+    if (Object.keys(pools).length === 0) addPool('monthly', source.monthly);
   } else if (agent === 'grok') {
     addPool('weekly', source.weekly);
     addPool('monthly', source.monthly);

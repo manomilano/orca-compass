@@ -456,6 +456,7 @@ const AGGREGATE_WINDOWS: readonly string[] = ['session', 'weekly'];
  * - Not kept: the ungrouped `session` and `weekly` of a reading without quota groups, once a reading reports
  *   grouped windows (Antigravity). They were only the tightest value across the groups, and the groups now say
  *   it themselves; kept, a stale aggregate would stand against a group that is empty again.
+ * - Not kept either: Cursor's `monthly` once a reading reports its named pools, of which it is only the total.
  * - A window that already carries `seenAt` comes from an earlier merge and is kept as it is.
  */
 function mergedSnapshot(u: AgentUsage & { updatedAt: number }, prev: AgentUsage | undefined, now: number, config: Config): AgentUsage {
@@ -479,9 +480,11 @@ function mergedSnapshot(u: AgentUsage & { updatedAt: number }, prev: AgentUsage 
   }
   const keepMs = 4 * config.usageStaleMinutes * 60_000;
   const grouped = Object.values(u.pools).some((p) => p.group !== undefined);
+  const cursorPools = u.agent === 'cursor' && Object.values(u.pools).some((p) => poolKey(p.name).startsWith('bucket:'));
   for (const old of Object.values(prev?.pools ?? {})) {
     if (Object.values(pools).some((p) => poolKey(p.name) === poolKey(old.name))) continue;
     if (grouped && old.group === undefined && AGGREGATE_WINDOWS.includes(poolKey(old.name))) continue;
+    if (cursorPools && poolKey(old.name) === 'monthly') continue;
     const seen = old.seenAt ?? prev!.updatedAt ?? 0;
     if ((old.resetsAt !== null && old.resetsAt <= now) || now - seen > keepMs) continue;
     pools[old.name] = old;

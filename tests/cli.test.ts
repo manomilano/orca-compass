@@ -186,8 +186,8 @@ describe('route', () => {
     // Sonnet competes at standard cost, on the bucket with the highest pace score.
     expect(lines[0]).toBe('daily → cursor · claude-sonnet-5-5-medium (high confidence)');
     expect(lines.slice(1, -1).every((l) => l.startsWith('  '))).toBe(true);
-    expect(lines[1]).toBe('  cursor claude-sonnet-5-5-medium: Other Models 6.25% reported + 1.5 pp for this worker = 7.75% prospective (available), 60% of the window elapsed, score +53.75, resets in 12d; monthly 2.5% reported + 1.5 pp for this worker = 4% prospective (available), 60% of the window elapsed, score +57.5, resets in 12d');
-    expect(lines.at(-2)).toMatch(/^ {2}reserved rsv_[0-9a-f]{12}: monthly \+1\.5 pp, Other Models \+1\.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_[0-9a-f]{12}$/);
+    expect(lines[1]).toBe('  cursor claude-sonnet-5-5-medium: Other Models 6.25% reported + 1.5 pp for this worker = 7.75% prospective (available), 60% of the window elapsed, score +53.75, resets in 12d');
+    expect(lines.at(-2)).toMatch(/^ {2}reserved rsv_[0-9a-f]{12}: Other Models \+1\.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_[0-9a-f]{12}$/);
     expect(lines.at(-1)).toBe('orca orchestration worker-start --spec "<task>" --agent cursor --model claude-sonnet-5-5-medium');
   });
 

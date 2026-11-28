@@ -53,18 +53,35 @@ describe('readOrcaUsage', () => {
     });
   });
 
-  it('maps Cursor monthly and every named bucket as long pools', async () => {
+  it('maps every named Cursor bucket as a long pool and leaves their monthly total out', async () => {
     const usage = await readOrcaUsage(fake(fixtureText));
+    // The fixture reports `monthly` at 2.5% beside the two pools: it is their combined total, not a third limit.
     expect(usage.cursor).toEqual({
       agent: 'cursor', status: 'ok', updatedAt: 1793232000000, scope: SCOPE, account: ACCOUNT, source: 'cli',
       pools: {
-        monthly: { name: 'monthly', kind: 'long', usedPercent: 2.5, windowMinutes: 44640, resetsAt: 1794303360000 },
         'bucket:Cursor Models': { name: 'bucket:Cursor Models', kind: 'long', usedPercent: 1.25, windowMinutes: 44640, resetsAt: 1794303360000 },
         'bucket:Other Models': { name: 'bucket:Other Models', kind: 'long', usedPercent: 6.25, windowMinutes: 44640, resetsAt: 1794303360000 },
       },
     });
     expect(usage.cursor.pools['bucket:Other Models'].usedPercent).toBeCloseTo(6.25, 2);
     expect(Object.keys(usage).sort()).toEqual(AGENTS);
+  });
+
+  it('reads Cursor monthly for an account that reports no named pool', async () => {
+    const monthly = { name: 'monthly', kind: 'long', usedPercent: 2.5, windowMinutes: 44640, resetsAt: 1794303360000 };
+    for (const buckets of [[], null, undefined, [null], [{ name: '   ', usedPercent: 50, windowMinutes: 44640, resetsAt: 1794303360000 }]]) {
+      const data = fixture();
+      (data.result.rateLimits.cursor as { buckets?: unknown }).buckets = buckets;
+      const usage = await readOrcaUsage(fake(JSON.stringify(data)));
+      expect(usage.cursor.pools, JSON.stringify(buckets)).toEqual({ monthly });
+      expect(usage.cursor.status).toBe('ok');
+    }
+    // A named pool with an unreadable number is still a pool: it is unknown, and the total does not stand in for it.
+    const data = fixture();
+    data.result.rateLimits.cursor.buckets = [{ name: 'Other Models', usedPercent: null as unknown as number, windowMinutes: 44640, resetsAt: 1794303360000 }];
+    const usage = await readOrcaUsage(fake(JSON.stringify(data)));
+    expect(Object.keys(usage.cursor.pools)).toEqual(['bucket:Other Models']);
+    expect(usage.cursor.pools['bucket:Other Models'].usedPercent).toBeNull();
   });
 
   it('maps the Grok weekly credit window and monthly budget as long pools', async () => {
@@ -241,7 +258,7 @@ describe('readOrcaUsage', () => {
       { name: 'OTHER MODELS', usedPercent: null, windowMinutes: 44640, resetsAt: 1794303360000 },
     ];
     const usage = await readOrcaUsage(fake(JSON.stringify(data)));
-    expect(Object.keys(usage.cursor.pools)).toEqual(['monthly', 'bucket:other  models']);
+    expect(Object.keys(usage.cursor.pools)).toEqual(['bucket:other  models']);
     expect(usage.cursor.pools['bucket:other  models'].usedPercent).toBe(9);
   });
 
@@ -325,7 +342,7 @@ describe('readOrcaUsage', () => {
       { name: '', usedPercent: 50, windowMinutes: 44640, resetsAt: 1794303360000 },
     ];
     const usage = await readOrcaUsage(fake(JSON.stringify(data)));
-    expect(Object.keys(usage.cursor.pools)).toEqual(['monthly', 'bucket:Other Models']);
+    expect(Object.keys(usage.cursor.pools)).toEqual(['bucket:Other Models']);
   });
 
   it('#7 keeps each Antigravity window length of a group apart, every one tagged with its group', async () => {

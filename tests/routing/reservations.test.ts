@@ -782,6 +782,27 @@ describe('final audit: stored snapshots', () => {
     expect(partial.usage.antigravity.pools['bucket:Gemini Models']).toMatchObject({ usedPercent: 0, seenAt: NOW + 5 * MIN });
   });
 
+  it('drops the stored monthly total once Cursor reports its named pools, and only then', () => {
+    const month = (name: string, usedPercent: number) => ({ name, kind: 'long' as const, usedPercent, windowMinutes: 43200, resetsAt: NOW + 20 * 86_400_000 });
+    const reading = (agent: string, updatedAt: number, pools: ReturnType<typeof month>[]): Record<string, AgentUsage> =>
+      ({ [agent]: { agent, status: 'ok', updatedAt, account: 'C', scope: 'scope-C', pools: Object.fromEntries(pools.map((p) => [p.name, p])) } });
+    // A ledger written before the total was left out: it holds `monthly` beside the pools.
+    syncReservations(reading('cursor', NOW, [month('monthly', 60), month('bucket:Cursor Models', 0), month('bucket:Other Models', 46)]), NOW, config, dir);
+    const pooled = syncReservations(reading('cursor', NOW + 5 * MIN, [month('bucket:Cursor Models', 0), month('bucket:Other Models', 46)]), NOW + 5 * MIN, config, dir);
+    expect(Object.keys(pooled.usage.cursor.pools)).toEqual(['bucket:Cursor Models', 'bucket:Other Models']);
+    expect(Object.keys(readLedger(dir).snapshots.cursor.pools)).toEqual(['bucket:Cursor Models', 'bucket:Other Models']);
+    // A model of Cursor's own declares `monthly` and its pool: the untouched pool ranks it, not a stale 60% total.
+    const q = candidateQuota(pooled.usage.cursor, ['monthly', 'bucket:Cursor Models'], { tier: 'standard', effort: 'medium' }, [], config, NOW + 5 * MIN);
+    expect(q).toMatchObject({ status: 'available', binding: 'cursor:scope-C:bucket:cursor models', prospective: 1.5 });
+    expect(q.buckets.map((b) => b.pool)).toEqual(['bucket:Cursor Models']);
+    // A pool missing from a later reading is kept while it ages, as any window is; so is another agent's monthly.
+    const partial = syncReservations(reading('cursor', NOW + 10 * MIN, [month('bucket:Other Models', 47)]), NOW + 10 * MIN, config, dir);
+    expect(Object.keys(partial.usage.cursor.pools)).toEqual(['bucket:Other Models', 'bucket:Cursor Models']);
+    syncReservations(reading('grok', NOW, [month('monthly', 60), month('weekly', 10)]), NOW, config, dir);
+    const grok = syncReservations(reading('grok', NOW + 5 * MIN, [month('weekly', 11)]), NOW + 5 * MIN, config, dir);
+    expect(Object.keys(grok.usage.grok.pools)).toEqual(['weekly', 'monthly']);
+  });
+
   it('keeps the stored session and weekly of a provider without quota groups when a reading misses them', () => {
     syncReservations(claudeAs('A'), NOW, config, dir);
     const { session: _session, weekly: _weekly, ...rest } = poolsAt(62);

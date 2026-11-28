@@ -260,10 +260,13 @@ passed.
 A **quota bucket** is one limit that is enforced on its own: a provider, the
 account it runs on (with its runtime and plan), and a usage window. Claude's
 session, weekly, monthly (on monthly-only accounts) and Fable weekly windows
-are separate buckets; Cursor's monthly total and each named bucket are
-separate; each Antigravity quota group has its own 5-hour, weekly, and any
-other reported window length (once Antigravity reports quota groups, obsolete
-ungrouped `session` and `weekly` snapshots are dropped). Models that share a
+are separate buckets; each of Cursor's named pools (`Cursor Models`, `Other
+Models`) is a bucket, and its `monthly` reading is not one beside them: it is
+only their combined total, with no limit of its own, and is read just for an
+account that reports no named pool; each Antigravity quota group has its own
+5-hour, weekly, and any other reported window length (once Antigravity
+reports quota groups, obsolete ungrouped `session` and `weekly` snapshots are
+dropped). Models that share a
 window share its bucket; names that differ only in case or spacing are one
 bucket. A change of account, runtime or plan is a different set of buckets.
 
