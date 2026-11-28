@@ -320,7 +320,7 @@ export interface Decision {
   quota?: CandidateQuota | null;
   /** The capacity reserved for the routed worker; absent on a dry run and when nothing was routed. */
   reservation?: { id: string; state: 'pending'; buckets: { bucket: string; percentPoints: number }[]; expiresAt: number };
-  /** Every quota bucket of the agents considered, most remaining capacity first. */
+  /** Every quota bucket of the agents considered, highest pace score first. */
   buckets?: QuotaView['buckets'];
   /** With `decide`. */
   options?: DecisionOptions;

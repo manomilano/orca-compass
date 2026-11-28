@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../../src/config.js';
 import {
-  applyWorkerStates, bucketQuota, bufferEffortOf, bufferFor, bufferTierOf, buildQuotaView, candidateQuota, CARRIED_SETTLE_MS, classify, DEFAULT_BUFFERS,
-  drawsOn, isLive, poolKey, reconcile, reservationsOn, scopeOf, type Reservation,
+  applyWorkerStates, bucketQuota, bucketText, bufferEffortOf, bufferFor, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, CARRIED_SETTLE_MS, classify,
+  DEFAULT_BUFFERS, drawsOn, elapsedPercent, isLive, paceScore, poolKey, reconcile, reservationsOn, scopeOf, scoreText, type Reservation,
 } from '../../src/routing/quota.js';
 import type { AgentUsage, Config, UsagePool } from '../../src/types.js';
 
@@ -126,6 +126,139 @@ describe('a bucket: reported, reserved and effective usage', () => {
     const q = candidateQuota(u, ['weekly'], { tier: 'frontier', effort: 'xhigh' }, workers, config, NOW);
     expect(q.buckets[0]).toMatchObject({ buffer: 3.5, prospective: 100, prospectiveStatus: 'reserved' });
     expect(workers.every((w) => w.tier === 'frontier' && w.effort === 'medium')).toBe(true);
+  });
+});
+
+describe('a bucket: the clock and the pace score', () => {
+  const HOUR = 60 * MIN;
+  /** One bucket of a window `windowMinutes` long that resets in `hoursLeft`, at `used` percent. */
+  const at = (windowMinutes: number | null, hoursLeft: number | null, used: number | null, reservations: Reservation[] = [], patch: Partial<AgentUsage> = {}) => {
+    const u = usageOf('claude', [pool('weekly', used, { windowMinutes, resetsAt: hoursLeft === null ? null : NOW + hoursLeft * HOUR })], patch);
+    return bucketQuota(u, u.pools.weekly, reservations, config, NOW);
+  };
+
+  it('reads how much of a window has elapsed from its length and its reset', () => {
+    expect(elapsedPercent(300, NOW + 5 * HOUR, NOW)).toBe(0);
+    expect(elapsedPercent(300, NOW + 4 * HOUR, NOW)).toBeCloseTo(20, 10);
+    expect(elapsedPercent(10080, NOW + 11.8 * HOUR, NOW)).toBeCloseTo(92.976, 3);
+    expect(elapsedPercent(43200, NOW + 705.6 * HOUR, NOW)).toBeCloseTo(2, 10);
+    // A reset further away than the window is long (a 31-day month reported as 30 days) is its start, not below it.
+    expect(elapsedPercent(43200, NOW + 31 * 24 * HOUR, NOW)).toBe(0);
+    expect(elapsedPercent(300, NOW - HOUR, NOW)).toBe(100);
+    // Without a reset time or a usable length there is no clock.
+    expect(elapsedPercent(300, null, NOW)).toBeNull();
+    for (const minutes of [null, 0, -5, Number.NaN, Number.POSITIVE_INFINITY]) expect(elapsedPercent(minutes, NOW + HOUR, NOW), String(minutes)).toBeNull();
+  });
+
+  it('scores a bucket by the clock minus its effective usage', () => {
+    // A window with all of its five hours ahead and nothing used is exactly on pace.
+    expect(at(300, 5, 0)).toMatchObject({ elapsed: 0, score: 0 });
+    // A week with 11.8 hours left, 12% used and 1 pp reserved: most of what is left would go unused.
+    const week = at(10080, 11.8, 12, [worker({ tier: 'light', effort: 'medium' })]);
+    expect(week).toMatchObject({ reported: 12, reserved: 1, effective: 13, remaining: 87 });
+    expect(week.score).toBeCloseTo(79.976, 3);
+    // A month with 705.6 of its 720 hours left and 25% used is well ahead of its clock.
+    const month = at(43200, 705.6, 25);
+    expect(month.elapsed).toBeCloseTo(2, 10);
+    expect(month.score).toBeCloseTo(-23, 10);
+    expect(month).toMatchObject({ status: 'available', remaining: 75 });
+  });
+
+  it('keeps the score between -100 and 100, a difference and never a projection', () => {
+    expect(at(300, 5, 100).score).toBe(-100);
+    expect(at(300, 0.001, 0).score).toBeGreaterThan(99.9);
+    expect(at(300, 0.001, 0).score).toBeLessThanOrEqual(100);
+    // 3% used a minute into a week would project to hundreds of percent; the score is just -3.
+    expect(at(10080, 7 * 24 - 1 / 60, 3).score).toBeCloseTo(-2.99, 2);
+  });
+
+  it('gives a window without a clock the capacity it has left as its score', () => {
+    // No reset time (not started), or no length: nothing is made up, it is ranked as before pace scores.
+    expect(at(300, null, 0)).toMatchObject({ elapsed: null, score: 100, status: 'available', resetsAt: null });
+    expect(at(10080, null, 70)).toMatchObject({ elapsed: null, score: 30 });
+    expect(at(null, 24, 30)).toMatchObject({ elapsed: null, score: 70 });
+    expect(at(300, null, 0, [worker()])).toMatchObject({ reserved: 2.5, score: 97.5 });
+    // A snapshot taken after the reported reset describes the new window, whose own reset is not known yet.
+    const after = usageOf('claude', [pool('weekly', 3, { resetsAt: NOW - 5 * MIN })], { updatedAt: NOW - MIN });
+    expect(bucketQuota(after, after.pools.weekly, [], config, NOW)).toMatchObject({ reported: 3, resetsAt: null, elapsed: null, score: 97 });
+  });
+
+  it('has no score when usage is unknown, whatever the clock says', () => {
+    expect(at(10080, 24, null)).toMatchObject({ reported: null, score: null });
+    expect(at(10080, 24, null).elapsed).toBeCloseTo(600 / 7, 10);
+    expect(paceScore(50, null)).toBeNull();
+    expect(paceScore(null, null)).toBeNull();
+  });
+
+  it('reads the clock at the snapshot, not at the time of routing', () => {
+    // Read 30 minutes ago, two and a half hours before the reset of a five-hour window: half of it had elapsed then.
+    const old = at(300, 2, 10, [], { updatedAt: NOW - 30 * MIN });
+    expect(old).toMatchObject({ reported: 10, elapsed: 50, score: 40, stale: false });
+    expect(at(300, 2, 10)).toMatchObject({ elapsed: 60, score: 50 });
+    // Without a snapshot time the clock is read now.
+    expect(at(300, 2, 10, [], { updatedAt: undefined })).toMatchObject({ elapsed: 60, score: 50, stale: true });
+  });
+
+  it('lists the buckets by score, highest first and unknown last', () => {
+    const u = usageOf('claude', [
+      pool('session', 30, { windowMinutes: 300, resetsAt: NOW + 4.5 * HOUR }),
+      pool('weekly', 50, { resetsAt: NOW + 12 * HOUR }),
+      pool('fableWeekly', null),
+      pool('monthly', 10, { windowMinutes: 43200, resetsAt: null }),
+    ]);
+    const view = buildQuotaView({ claude: u }, [], config, NOW).buckets;
+    // The session has the most left of the clocked windows and the lowest score: 10% elapsed, 30% used.
+    expect(view.map((b) => [b.pool, b.remaining, b.score === null ? null : Number(b.score.toFixed(2))]))
+      .toEqual([['monthly', 90, 90], ['weekly', 50, 42.86], ['session', 70, -20], ['fableWeekly', null, null]]);
+  });
+
+  it('ranks a route by the lowest score among its windows, with its own buffer', () => {
+    const u = usageOf('claude', [
+      pool('session', 30, { windowMinutes: 300, resetsAt: NOW + 4.5 * HOUR }),
+      pool('weekly', 50, { resetsAt: NOW + 12 * HOUR }),
+    ]);
+    const q = candidateQuota(u, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    expect(q.buckets.map((b) => [b.pool, b.prospective, Number(b.prospectiveScore!.toFixed(2))])).toEqual([['session', 32.5, -22.5], ['weekly', 52.5, 40.36]]);
+    // The session binds it, though the weekly has less capacity left.
+    expect(q).toMatchObject({ status: 'available', binding: 'claude:acct-a:session', score: -22.5, remaining: 70, prospective: 52.5 });
+    // A window that has not started does not hold the route back: the weekly ranks it.
+    const unstarted = usageOf('claude', [pool('session', 0, { windowMinutes: 300, resetsAt: null }), pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]);
+    const free = candidateQuota(unstarted, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    expect(free).toMatchObject({ status: 'available', binding: 'claude:acct-a:weekly', remaining: 50 });
+    expect(free.score).toBeCloseTo(40.357, 3);
+    expect(free.buckets[0]).toMatchObject({ pool: 'session', elapsed: null, prospectiveScore: 97.5 });
+    // A window that is not reported at all is no bucket: the route is ranked by the ones that are.
+    const absent = candidateQuota(usageOf('codex', [pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]), ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    expect(absent.buckets.map((b) => b.pool)).toEqual(['weekly']);
+    expect(absent.score).toBeCloseTo(40.357, 3);
+    // Unknown usage has no score: the route keeps the score of the window that is known, and counts as unknown.
+    const partly = usageOf('claude', [pool('session', null, { windowMinutes: 300 }), pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]);
+    const p = candidateQuota(partly, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    expect(p).toMatchObject({ status: 'unknown', binding: 'claude:acct-a:weekly' });
+    expect(candidateQuota(usageOf('claude', [pool('weekly', null)]), ['weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW)).toMatchObject({ status: 'unknown', binding: null, score: null });
+  });
+
+  it('never lets the score change a status: the thresholds read usage alone', () => {
+    // 95% elapsed and 92% used: a positive score, and high risk.
+    const late = at(10080, 0.05 * 168, 92);
+    expect(late.score).toBeCloseTo(3, 10);
+    expect(late.status).toBe('high');
+    // Far ahead of the clock, and available.
+    expect(at(10080, 0.99 * 168, 60)).toMatchObject({ status: 'available' });
+    expect(at(10080, 0.99 * 168, 60).score).toBeCloseTo(-59, 10);
+  });
+
+  it('writes the clock and the score into the bucket texts', () => {
+    expect(scoreText(42.5)).toBe('+42.5');
+    expect(scoreText(-3.333)).toBe('-3.33');
+    expect([scoreText(0), scoreText(-0), scoreText(-0.001), scoreText(0.004)]).toEqual(['0', '0', '0', '0']);
+    expect(bucketText(at(300, 2, 10))).toBe('weekly 10% reported, available; 60% of the window elapsed, score +50');
+    expect(bucketText(at(300, 2, 10, [worker()]))).toBe('weekly 10% reported + 2.5 pp reserved (1 worker) = 12.5% effective, available; 60% of the window elapsed, score +47.5');
+    expect(bucketText(at(300, null, 0))).toBe('weekly 0% reported, available; no window clock (scored on the capacity left), score +100');
+    expect(bucketText(at(300, 2, null))).toBe('weekly usage not reported');
+    const u = usageOf('claude', [pool('weekly', 70, { windowMinutes: 300, resetsAt: NOW + 2 * HOUR })]);
+    const q = candidateQuota(u, ['weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    expect(candidateBucketText(q.buckets[0])).toBe('weekly 70% reported + 2.5 pp for this worker = 72.5% prospective (available), 60% of the window elapsed, score -12.5');
   });
 });
 

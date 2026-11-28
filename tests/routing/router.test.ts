@@ -5,25 +5,26 @@ import { fixture } from '../helpers/fakes.js';
 import { agentSkipReason, CHOSEN_UNVERIFIED, formatLaunch, planRoute, route } from '../../src/routing/router.js';
 import type { Config, Effort, Environment, LaunchModel, Reservation, RouteRequest } from '../../src/types.js';
 import {
-  CURSOR_AUTO, cursorVariant, machineEnv, onlyModels, placed, withCursorModels, withPool, withUsageStatus, withUsageUpdatedAt,
+  CURSOR_AUTO, cursorVariant, machineEnv, onlyModels, placed, resetOf, withCursorModels, withPool, withUsageStatus, withUsageUpdatedAt,
 } from '../helpers/env.js';
 
 const env = machineEnv();
 // Fable 5.1 clears 76/80/86; Sonnet misses only the agentic cut.
 const fableNeeds = { coding: 'mid', agentic: 'high', reasoning: 'high' } as const;
 const r = (req: RouteRequest) => route(req, env, DEFAULT_CONFIG);
-// Remaining capacity in the fixture: Cursor's Other Models 93.75%, Codex weekly 80%, Claude weekly 50% (Fable weekly 25%).
+// Every window of the fixture is 60% elapsed, so pace scores follow usage: Cursor's Other Models +53.75 (6.25% used),
+// Codex weekly +40 (20%), Claude weekly +10 (50%), Fable weekly -15 (75%); a route also loses its own buffer.
 const claude = ['claude'];
 const bucketOf = (d: { quota?: { buckets: { pool: string }[] } | null }, pool: string) => d.quota!.buckets.find((b) => b.pool === pool)!;
 
 describe('routing by cost tier', () => {
-  it('Daily takes the most economical eligible route in the bucket with the most remaining capacity', () => {
+  it('Daily takes the most economical eligible route in the bucket with the highest pace score', () => {
     const d = r({ tier: 'daily' });
-    // Cursor's Other Models bucket has the most room; in it Sonnet ($4/M, Daily) reserves less than Opus or Fable.
+    // Cursor's Other Models bucket scores highest; in it Sonnet ($4/M, Daily) reserves less than Opus or Fable.
     expect(d).toMatchObject({ status: 'ok', tier: 'daily', confidence: 'high', route: { agent: 'cursor', model: 'claude-sonnet-5-5-medium', effort: null } });
     expect(d.reasons.join('\n')).toContain('eligible routes: 9 across all cost tiers');
     expect(d.reasons).toContain('cost: daily ($4.00/M blended, maker price)');
-    // Alternatives follow the buckets: the rest of Cursor's, then Codex (80% left), then Claude (50% left).
+    // Alternatives follow the buckets: the rest of Cursor's, then Codex (+40), then Claude (+10).
     expect(d.alternatives.map((a) => `${a.agent} ${a.model}`)).toEqual([
       'cursor claude-opus-5-5-medium', 'cursor claude-fable-5-1-medium', 'codex gpt-6.1-terra', 'codex gpt-6.1-sol', 'codex gpt-6-astra',
     ]);
@@ -96,13 +97,13 @@ describe('per-axis routing', () => {
     expect(d).toMatchObject({ status: 'decide', downgraded: false });
     expect(d.route).toBeUndefined();
     expect(d.options).toMatchObject({
-      wait: { until: 1793282400000, reason: 'the earliest quota reset is in 14h' },
+      wait: { until: 1793473920000, reason: 'the earliest quota reset is in 2d' },
       use: [],
       // Nearest to the job first. With Opus 5.5 banned its predecessor is listed again, and it falls short too.
       lower: [{ agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', shortfall: 'below need on agentic (78.2 < 80)', use: '--use claude/claude-sonnet-5-5' }, { model: 'claude-opus-5' }, { model: 'claude-haiku-5-5' }],
     });
     expect(d.reasons[0]).toBe('no eligible route is below the 90% risk threshold: claude claude-fable-5-1 (fableWeekly 100% prospective, exhausted)');
-    expect(d.reasons).toContain('WAIT: until 2026-10-29T14:00:00.000Z (14h); the earliest quota reset is in 14h');
+    expect(d.reasons).toContain('WAIT: until 2026-10-31T19:12:00.000Z (2d); the earliest quota reset is in 2d');
     expect(d.reasons).toContain('to LOWER, route again with lower --need or --demand; to take one route as it is, add its --use flag');
     // The Orchestrator lowers the need explicitly, or takes the weaker route as it is.
     expect(route({ needs: { ...fableNeeds, agentic: 'mid' }, agents: claude }, blocked, config)).toMatchObject({ status: 'ok', downgraded: false, route: { model: 'claude-sonnet-5-5' } });
@@ -111,16 +112,17 @@ describe('per-axis routing', () => {
     expect(used.warnings).toContain("claude-sonnet-5-5 falls short of the job's needs by 1 band step (agentic); effort is not raised to make up for it: split the job or add stronger checks");
     expect(used.reasons).toContain('chosen by the Orchestrator (--use claude/claude-sonnet-5-5): risk thresholds and requirements were not applied');
   });
-  it('#21 moves on to the next bucket when the one with the most capacity has no eligible route', () => {
-    // Cursor has the most room but only Sonnet and Fable 5.1, which miss a Frontier job; Codex comes next and has none either.
+  it('#21 moves on to the next bucket when the one with the highest pace score has no eligible route', () => {
+    // Cursor scores highest but has only Sonnet and Fable 5.1, which miss a Frontier job; Codex comes next and has none either.
     const e = onlyModels(env, 'cursor', ['claude-sonnet-5-5', 'claude-fable-5-1']);
     const d = route({ tier: 'frontier' }, e, DEFAULT_CONFIG);
     expect(d).toMatchObject({ status: 'ok', tier: 'advanced', downgraded: false, upgraded: false, route: { agent: 'claude', model: 'claude-opus-5-5' } });
-    expect(d.buckets!.map((b) => `${b.agent} ${b.pool} ${b.remaining}`)).toEqual([
-      'cursor monthly 97.5', 'cursor bucket:Other Models 93.75', 'claude session 90', 'codex weekly 80', 'claude weekly 50', 'claude fableWeekly 25',
+    // The buckets are listed by pace score (60% elapsed minus effective usage), which no worker has been added to yet.
+    expect(d.buckets!.map((b) => `${b.agent} ${b.pool} ${b.elapsed} ${Number(b.score!.toFixed(2))}`)).toEqual([
+      'cursor monthly 60 57.5', 'cursor bucket:Other Models 60 53.75', 'claude session 60 50', 'codex weekly 60 40', 'claude weekly 60 10', 'claude fableWeekly 60 -15',
     ]);
     expect(d.reasons.find((line) => line.startsWith('selection:')))
-      .toBe('selection: quota bucket claude weekly has 50% effective capacity left (bucket 1 of 1 with an eligible route); most economical eligible route in it below the 85% caution threshold');
+      .toBe('selection: quota bucket claude weekly has pace score +7.5 with this worker (60% of the window elapsed - 52.5% prospective usage; bucket 1 of 1 with an eligible route); most economical eligible route in it below the 85% caution threshold');
     // An exhausted bucket is passed over the same way.
     const full = withPool(withPool(env, 'cursor', 'bucket:Other Models', { usedPercent: 100 }), 'codex', 'weekly', { usedPercent: 100 });
     expect(route({ tier: 'daily' }, full, DEFAULT_CONFIG)).toMatchObject({ status: 'ok', route: { agent: 'claude', model: 'claude-sonnet-5-5' } });
@@ -132,26 +134,27 @@ describe('per-axis routing', () => {
     expect(d.status).toBe('decide');
     expect(d.route).toBeUndefined();
     expect(d.launchArgs).toBeUndefined();
-    // Every eligible route is offered for USE, the least loaded bucket first; nothing was picked silently.
+    // Every eligible route is offered for USE, the highest pace score with its own buffer first (every window
+    // is 60% elapsed, so that is the lowest prospective usage); nothing was picked silently.
     expect(d.options!.use.map((u) => [u.use, u.reason])).toEqual([
       ['--use codex/gpt-6.1-terra', 'weekly 92.5% prospective, high risk'],
       ['--use codex/gpt-6.1-sol', 'weekly 92.5% prospective, high risk'],
       ['--use codex/gpt-6-astra', 'weekly 93.5% prospective, high risk'],
-      ['--use claude/claude-opus-5-5', 'weekly 95% prospective, high risk'],
       ['--use cursor/claude-sonnet-5-5-medium', 'Other Models 94.5% prospective, high risk'],
+      ['--use claude/claude-opus-5-5', 'weekly 95% prospective, high risk'],
     ]);
-    expect(d.options!.wait).toEqual({ until: tight.usage.claude.pools.weekly.resetsAt, reason: 'the earliest quota reset is in 14h' });
+    expect(d.options!.wait).toEqual({ until: tight.usage.claude.pools.weekly.resetsAt, reason: 'the earliest quota reset is in 2d' });
     // Haiku and Luna are below the job, and at high usage too: no LOWER option either.
     expect(d.options!.lower).toEqual([]);
     expect(d.reasons).toContain('USE: codex gpt-6.1-terra with --use codex/gpt-6.1-terra (weekly 92.5% prospective, high risk)');
     // USE proceeds despite the risk, saying so.
     const used = route({ tier: 'daily', use: { agent: 'claude', model: 'claude-opus-5-5' } }, tight, DEFAULT_CONFIG);
     expect(used).toMatchObject({ status: 'ok', route: { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }, quota: { status: 'high' } });
-    expect(used.warnings).toContain('weekly quota would be 95% used with this worker (high risk); resets in 14h');
+    expect(used.warnings).toContain('weekly quota would be 95% used with this worker (high risk); resets in 2d');
     // Actual exhaustion cannot be used: the decision stays with the Orchestrator.
     const exhausted = route({ tier: 'daily', use: { agent: 'claude', model: 'claude-opus-5-5' } }, withPool(tight, 'claude', 'weekly', { usedPercent: 100 }), DEFAULT_CONFIG);
     expect(exhausted.status).toBe('decide');
-    expect(exhausted.reasons[0]).toBe('--use claude/claude-opus-5-5: quota exhausted (weekly 100% used, resets in 14h)');
+    expect(exhausted.reasons[0]).toBe('--use claude/claude-opus-5-5: quota exhausted (weekly 100% used, resets in 2d)');
     expect(route({ tier: 'daily', use: { agent: 'claude', model: 'no-such-model' } }, tight, DEFAULT_CONFIG)).toMatchObject({ status: 'none', reasons: expect.arrayContaining(['--use claude/no-such-model: not available']) });
   });
   it('does not pass a group over for a pricier route whose usage is unknown', () => {
@@ -461,7 +464,7 @@ describe('route with synthetic usage', () => {
   it('offers WAIT with the earliest reset that frees an eligible route', () => {
     const blocked = withPool(onlyModels(env, 'claude', ['claude-fable-5-1']), 'claude', 'fableWeekly', { usedPercent: 100 });
     const d = route({ needs: fableNeeds, agents: claude }, blocked, DEFAULT_CONFIG);
-    expect(d).toMatchObject({ status: 'decide', downgraded: false, upgraded: false, options: { wait: { until: 1793282400000 }, use: [], lower: [] } });
+    expect(d).toMatchObject({ status: 'decide', downgraded: false, upgraded: false, options: { wait: { until: 1793473920000 }, use: [], lower: [] } });
     expect(d.route).toBeUndefined();
     expect(d.alternatives).toContainEqual(expect.objectContaining({ agent: 'claude', model: 'claude-fable-5-1', blocked: true }));
   });
@@ -473,12 +476,13 @@ describe('route with synthetic usage', () => {
     expect(d.options!.wait).toEqual({ reason: 'no reset time is reported for the quota holding these routes back' });
     expect(d.reasons).toContain('WAIT: no reset time is reported for the quota holding these routes back');
     expect(d.reasons[0]).toContain('fableWeekly 100% prospective, exhausted');
-    // A valid 0% without a reset time is simply available: the window has not started.
+    // A valid 0% without a reset time is simply available: the window has not started. It has no clock, so it
+    // is scored on the capacity it has left and does not hold the route back: the weekly window ranks it.
     const unstarted = withPool(env, 'claude', 'session', { usedPercent: 0, resetsAt: null });
     const ok = route({ tier: 'daily', agents: claude }, unstarted, DEFAULT_CONFIG);
-    expect(ok).toMatchObject({ status: 'ok', confidence: 'high', warnings: [] });
-    expect(bucketOf(ok, 'session')).toMatchObject({ reported: 0, prospective: 1.5, prospectiveStatus: 'available', resetsAt: null });
-    expect(ok.reasons[0]).toContain('session 0% reported + 1.5 pp for this worker = 1.5% prospective (available), no reset time reported');
+    expect(ok).toMatchObject({ status: 'ok', confidence: 'high', warnings: [], quota: { binding: 'claude:default:weekly', score: 8.5 } });
+    expect(bucketOf(ok, 'session')).toMatchObject({ reported: 0, prospective: 1.5, prospectiveStatus: 'available', resetsAt: null, elapsed: null, score: 100, prospectiveScore: 98.5 });
+    expect(ok.reasons[0]).toContain('session 0% reported + 1.5 pp for this worker = 1.5% prospective (available), no window clock (scored on the capacity left), score +98.5, no reset time reported');
   });
 
   it('hands a top/top/top job at 96% to the Orchestrator, and offers no USE at actual exhaustion', () => {
@@ -558,7 +562,7 @@ describe('route with synthetic usage', () => {
     const pinned: Config = { ...DEFAULT_CONFIG, preferRiskLimit: 100, pins: { daily: { agent: 'codex', model: 'gpt-6.1-terra' } } };
     const d = route({ tier: 'daily' }, withPool(env, 'codex', 'weekly', { usedPercent: 100 }), pinned);
     expect(d.route?.agent).toBe('cursor');
-    expect(d.warnings).toContain('preferred codex gpt-6.1-terra skipped: quota exhausted (weekly 100% used, resets in 5d)');
+    expect(d.warnings).toContain('preferred codex gpt-6.1-terra skipped: quota exhausted (weekly 100% used, resets in 2d)');
   });
 
   it('applies an explicit effort exactly, through the flag or the Cursor variant', () => {
@@ -705,17 +709,20 @@ describe('route with synthetic usage', () => {
 
   it('explains the pick with every quota it draws on, and names the runner-up and skipped agents', () => {
     const d = r({ tier: 'daily', excludeAgents: ['claude'] });
-    // The binding bucket (least room left) first, then the route's other window.
-    expect(d.reasons[0]).toBe('cursor claude-sonnet-5-5-medium: Other Models 6.25% reported + 1.5 pp for this worker = 7.75% prospective (available), resets in 22d; monthly 2.5% reported + 1.5 pp for this worker = 4% prospective (available), resets in 22d');
+    // The binding bucket (lowest pace score) first, then the route's other window.
+    expect(d.reasons[0]).toBe('cursor claude-sonnet-5-5-medium: Other Models 6.25% reported + 1.5 pp for this worker = 7.75% prospective (available), 60% of the window elapsed, score +52.25, resets in 12d; '
+      + 'monthly 2.5% reported + 1.5 pp for this worker = 4% prospective (available), 60% of the window elapsed, score +56, resets in 12d');
     expect(d.reasons.find((line) => line.startsWith('selection:')))
-      .toBe('selection: quota bucket cursor Other Models has 93.75% effective capacity left (bucket 1 of 2 with an eligible route); most economical eligible route in it below the 85% caution threshold');
-    expect(d.reasons.find((line) => line.startsWith('next best:'))).toBe('next best: cursor claude-opus-5-5-medium (Other Models 8.25% prospective, available, $8.00/M blended)');
+      .toBe('selection: quota bucket cursor Other Models has pace score +52.25 with this worker (60% of the window elapsed - 7.75% prospective usage; bucket 1 of 2 with an eligible route); most economical eligible route in it below the 85% caution threshold');
+    expect(d.reasons.find((line) => line.startsWith('next best:'))).toBe('next best: cursor claude-opus-5-5-medium (Other Models 8.25% prospective, available, Other Models pace score +51.75, $8.00/M blended)');
     expect(d.skipped).toContainEqual({ agent: 'muse', reason: 'not installed' });
     expect(d.alternatives[0]).toMatchObject({ agent: 'cursor', model: 'claude-opus-5-5-medium', blocked: false });
     // Reported, reserved, effective and prospective usage are kept apart for every bucket.
-    expect(d.quota).toMatchObject({ status: 'available', binding: 'cursor:default:bucket:other models', remaining: 93.75, prospective: 7.75 });
-    expect(bucketOf(d, 'bucket:Other Models')).toMatchObject({ reported: 6.25, reserved: 0, workers: 0, effective: 6.25, buffer: 1.5, prospective: 7.75, prospectiveStatus: 'available' });
-    expect(d.alternatives.find((a) => a.model === 'gpt-6.1-terra')?.quota).toMatchObject({ binding: 'codex:default:weekly', remaining: 80, prospective: 21.5 });
+    expect(d.quota).toMatchObject({ status: 'available', binding: 'cursor:default:bucket:other models', score: 52.25, remaining: 93.75, prospective: 7.75 });
+    expect(bucketOf(d, 'bucket:Other Models')).toMatchObject({
+      reported: 6.25, reserved: 0, workers: 0, effective: 6.25, elapsed: 60, score: 53.75, buffer: 1.5, prospective: 7.75, prospectiveStatus: 'available', prospectiveScore: 52.25,
+    });
+    expect(d.alternatives.find((a) => a.model === 'gpt-6.1-terra')?.quota).toMatchObject({ binding: 'codex:default:weekly', score: 38.5, remaining: 80, prospective: 21.5 });
   });
 
   it('is deterministic', () => {
@@ -725,28 +732,75 @@ describe('route with synthetic usage', () => {
   });
 });
 
-describe('ranking by remaining capacity', () => {
-  it('#2 with every provider at 0% routes normally, without a cold-start penalty', () => {
+describe('ranking by pace score', () => {
+  it('#2 with every provider at 0% routes normally, and a window that just started is ranked behind, never held back', () => {
     let fresh = env;
     for (const [agent, u] of Object.entries(env.usage)) for (const name of Object.keys(u.pools)) fresh = withPool(fresh, agent, name, { usedPercent: 0 });
     const d = route({ tier: 'daily' }, fresh, DEFAULT_CONFIG);
-    expect(d).toMatchObject({ status: 'ok', confidence: 'high', warnings: [], quota: { status: 'available', remaining: 100, prospective: 1.5 } });
-    expect(d.buckets!.every((b) => b.reported === 0 && b.effective === 0 && b.status === 'available')).toBe(true);
-    // Every bucket is equally free, so the order is the fixed bucket order and the cheapest route in it.
+    expect(d).toMatchObject({ status: 'ok', confidence: 'high', warnings: [], quota: { status: 'available', score: 58.5, remaining: 100, prospective: 1.5 } });
+    expect(d.buckets!.every((b) => b.reported === 0 && b.effective === 0 && b.status === 'available' && b.score === 60)).toBe(true);
+    // Every bucket has the same score, so the order is the fixed bucket order and the cheapest route in it.
     expect(d.route).toEqual({ agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' });
     expect(route({ tier: 'light' }, fresh, DEFAULT_CONFIG).route).toEqual({ agent: 'claude', model: 'claude-haiku-5-5', effort: 'low' });
-    // Where a window stands in time changes nothing: usage is not extrapolated.
+    // Where a window stands in time orders the routes and nothing else. Claude's windows just started: none of
+    // their capacity is at risk of going unused yet, so the agents whose windows are 60% through come first.
     const justStarted = withPool(withPool(fresh, 'claude', 'weekly', { resetsAt: env.now + 7 * 86_400_000 - 60_000 }), 'claude', 'session', { resetsAt: env.now + 299 * 60_000 });
+    const early = route({ tier: 'daily' }, justStarted, DEFAULT_CONFIG);
+    expect(early).toMatchObject({ status: 'ok', warnings: [], route: { agent: 'codex', model: 'gpt-6.1-terra' }, quota: { status: 'available', score: 58.5 } });
+    // Alone, the same Claude is routed as before: a score near 0, or below it, is no threshold.
+    const alone = route({ tier: 'daily', agents: claude }, justStarted, DEFAULT_CONFIG);
+    expect(alone).toMatchObject({ status: 'ok', warnings: [], route: d.route, quota: { status: 'available', binding: 'claude:default:weekly' } });
+    expect(alone.quota!.score).toBeCloseTo(-1.49, 2);
+    // Claude's windows are about to reset with everything unused: Claude comes first.
     const nearlyOver = withPool(withPool(fresh, 'claude', 'weekly', { resetsAt: env.now + 60_000 }), 'claude', 'session', { resetsAt: env.now + 60_000 });
-    for (const e of [justStarted, nearlyOver]) expect(route({ tier: 'daily' }, e, DEFAULT_CONFIG)).toMatchObject({ status: 'ok', warnings: [], route: d.route, quota: { status: 'available' } });
+    const late = route({ tier: 'daily' }, nearlyOver, DEFAULT_CONFIG);
+    expect(late).toMatchObject({ status: 'ok', warnings: [], route: d.route, quota: { status: 'available', binding: 'claude:default:session' } });
+    expect(late.quota!.score).toBeCloseTo(98.17, 2);
+  });
+
+  it('ranks by the clock against the usage, not by the capacity left', () => {
+    // Codex has less left (20% used against Cursor's 6.25%), but its week ends in under two hours: what it has
+    // left goes unused at the reset. Cursor's month has only begun.
+    const e = withPool(withPool(withPool(env, 'codex', 'weekly', { resetsAt: resetOf(10080, 99) }), 'cursor', 'monthly', { resetsAt: resetOf(44640, 5) }), 'cursor', 'bucket:Other Models', { resetsAt: resetOf(44640, 5) });
+    const d = route({ tier: 'daily', excludeAgents: ['claude'] }, e, DEFAULT_CONFIG);
+    expect(d).toMatchObject({ status: 'ok', warnings: [], route: { agent: 'codex', model: 'gpt-6.1-terra' }, quota: { status: 'available', binding: 'codex:default:weekly', remaining: 80 } });
+    expect(d.quota!.score).toBeCloseTo(77.5, 6);
+    expect(d.reasons.find((line) => line.startsWith('selection:')))
+      .toBe('selection: quota bucket codex weekly has pace score +77.5 with this worker (99% of the window elapsed - 21.5% prospective usage; bucket 1 of 2 with an eligible route); most economical eligible route in it below the 85% caution threshold');
+    // Cursor is ahead of its clock (7.75% prospective at 5% elapsed): a negative score, still available and still offered.
+    const cursor = d.alternatives.find((a) => a.agent === 'cursor')!;
+    expect(cursor.quota).toMatchObject({ status: 'available', binding: 'cursor:default:bucket:other models', remaining: 93.75 });
+    expect(cursor.quota!.score).toBeCloseTo(-2.75, 6);
+    expect(d.buckets!.map((b) => `${b.agent} ${b.pool}`)).toEqual(['codex weekly', 'cursor monthly', 'cursor bucket:Other Models']);
+    // With nothing else to take the job, the negative score routes all the same.
+    expect(route({ tier: 'daily', agents: ['cursor'] }, e, DEFAULT_CONFIG)).toMatchObject({ status: 'ok', warnings: [], route: { agent: 'cursor' }, quota: { status: 'available' } });
+  });
+
+  it('never lets a high score lift a route over a threshold', () => {
+    // Codex's week is 99% through with 91% used: a positive score (+6.5 with the worker), and at high risk.
+    const e = withPool(env, 'codex', 'weekly', { usedPercent: 91, resetsAt: resetOf(10080, 99) });
+    const d = route({ tier: 'daily', agents: ['codex', 'cursor'] }, e, DEFAULT_CONFIG);
+    expect(d.route?.agent).toBe('cursor');
+    const terra = d.alternatives.find((a) => a.model === 'gpt-6.1-terra')!;
+    expect(terra.quota).toMatchObject({ status: 'high', prospective: 92.5 });
+    expect(terra.quota!.score).toBeCloseTo(6.5, 6);
+    // Alone it is still not taken automatically.
+    expect(route({ tier: 'daily', agents: ['codex'] }, e, DEFAULT_CONFIG).status).toBe('decide');
+  });
+
+  it('reads the clock at the snapshot, so time passing does not flatter an old reading', () => {
+    const at = (age: number) => route({ tier: 'daily', agents: ['codex'] }, { ...withUsageUpdatedAt(env, env.now - age), now: env.now }, DEFAULT_CONFIG);
+    // 20 minutes are 0.2% of a week: the elapsed share is the one at the snapshot, 59.8%, not 60%.
+    expect(bucketOf(at(20 * 60_000), 'weekly').elapsed).toBeCloseTo(60 - 100 * 20 / 10080, 6);
+    expect(bucketOf(at(0), 'weekly').elapsed).toBeCloseTo(60, 6);
   });
 
   it('#15 ranks a route by its most restrictive window', () => {
-    // Claude's weekly is nearly empty, but its session is at 70%: 30% left binds it, behind Codex's 80%.
+    // Claude's weekly is nearly empty, but its session is at 70%: ahead of its clock (60% elapsed), it binds the route behind Codex.
     const hot = withPool(withPool(env, 'claude', 'session', { usedPercent: 70 }), 'claude', 'weekly', { usedPercent: 10 });
     const d = route({ tier: 'advanced', agents: ['claude', 'codex'] }, hot, DEFAULT_CONFIG);
     expect(d.route?.agent).toBe('codex');
-    expect(d.alternatives.find((a) => a.agent === 'claude')?.quota).toMatchObject({ binding: 'claude:default:session', remaining: 30, prospective: 71.5, status: 'available' });
+    expect(d.alternatives.find((a) => a.agent === 'claude')?.quota).toMatchObject({ binding: 'claude:default:session', score: -11.5, remaining: 30, prospective: 71.5, status: 'available' });
     // A full session blocks every Claude model, however empty the weekly is.
     const full = route({ tier: 'advanced', agents: claude }, withPool(hot, 'claude', 'session', { usedPercent: 100 }), DEFAULT_CONFIG);
     expect(full.status).toBe('decide');
@@ -761,13 +815,14 @@ describe('ranking by remaining capacity', () => {
     expect(d.route).toEqual({ agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' });
     expect(d.quota).toMatchObject({ status: 'available', prospective: 84.7 });
     expect(d.warnings).toEqual([]);
+    // The rest by pace score with their own buffer: every window is 60% elapsed, so by prospective usage, across both buckets.
     expect(d.alternatives.map((a) => [a.model, a.quota!.status, a.quota!.prospective])).toEqual([
-      ['claude-opus-5-5', 'caution', 85.2], ['claude-fable-5-1', 'caution', 85.7], ['gpt-6.1-terra', 'caution', 85.5], ['gpt-6.1-sol', 'caution', 85.5], ['gpt-6-astra', 'caution', 86.5],
+      ['claude-opus-5-5', 'caution', 85.2], ['gpt-6.1-terra', 'caution', 85.5], ['gpt-6.1-sol', 'caution', 85.5], ['claude-fable-5-1', 'caution', 85.7], ['gpt-6-astra', 'caution', 86.5],
     ]);
-    // Without Sonnet nothing is below 85%: the bucket with the most room is used in the caution range, with a warning.
+    // Without Sonnet nothing is below 85%: the route with the highest score is used in the caution range, with a warning.
     const caution = route({ tier: 'advanced', agents: ['claude', 'codex'] }, e, { ...DEFAULT_CONFIG, banModels: ['claude-sonnet'] });
     expect(caution).toMatchObject({ status: 'ok', route: { agent: 'claude', model: 'claude-opus-5-5' }, quota: { status: 'caution' } });
-    expect(caution.warnings).toEqual(['weekly quota would be 85.2% used with this worker (caution); resets in 14h']);
+    expect(caution.warnings).toEqual(['weekly quota would be 85.2% used with this worker (caution); resets in 2d']);
     expect(caution.reasons.find((line) => line.startsWith('selection:'))).toContain('in the caution range (no route is below 85%)');
   });
 
@@ -779,7 +834,7 @@ describe('ranking by remaining capacity', () => {
     expect(d).toMatchObject({ status: 'ok', route: { model: 'claude-sonnet-5-5-medium' }, quota: { status: 'unknown', binding: 'cursor:default:bucket:other models' } });
     expect(bucketOf(d, 'bucket:Other Models')).toMatchObject({ prospective: 85.5, prospectiveStatus: 'caution' });
     const selection = d.reasons.find((line) => line.startsWith('selection:'))!;
-    expect(selection).toBe('selection: quota bucket cursor Other Models has 16% effective capacity left (bucket 1 of 1 with an eligible route); '
+    expect(selection).toBe('selection: quota bucket cursor Other Models has pace score -25.5 with this worker (60% of the window elapsed - 85.5% prospective usage; bucket 1 of 1 with an eligible route); '
       + 'most economical eligible route in it in the caution range; 1 other window could not be read (monthly), so the route counts as unknown');
     expect(selection).not.toContain('no route is below');
     expect(d.warnings).toContainEqual(expect.stringMatching(/^usage of cursor is unknown: .*; routed without a complete quota check$/));
@@ -822,7 +877,7 @@ describe('ranking by remaining capacity', () => {
     expect(d.status).toBe('decide');
     expect(d.buckets!.find((b) => b.pool === 'weekly')).toMatchObject({ reported: 94, reserved: 6, workers: 2, effective: 100, status: 'reserved' });
     expect(d.options!.use[0]).toMatchObject({ model: 'claude-sonnet-5-5', reason: 'weekly 100% prospective, fully reserved' });
-    expect(d.options!.wait!.reason).toBe('the earliest quota reset is in 14h; up to 6 pp is temporarily reserved for allocated workers and frees with a fresh usage snapshot after they finish');
+    expect(d.options!.wait!.reason).toBe('the earliest quota reset is in 2d; up to 6 pp is temporarily reserved for allocated workers and frees with a fresh usage snapshot after they finish');
     expect(route({ tier: 'daily', agents: claude, use: { agent: 'claude', model: 'claude-sonnet-5-5' } }, reserved, DEFAULT_CONFIG).status).toBe('ok');
     const exhausted = route({ tier: 'daily', agents: claude }, withPool(env, 'claude', 'weekly', { usedPercent: 100 }), DEFAULT_CONFIG);
     expect(exhausted.buckets!.find((b) => b.pool === 'weekly')).toMatchObject({ status: 'exhausted' });
@@ -859,7 +914,9 @@ describe('stale usage (graduated)', () => {
     const d = route({ tier: 'daily' }, withUsageUpdatedAt(env, env.now - 45 * 60_000), DEFAULT_CONFIG);
     expect(d.route).toEqual(fresh.route);
     expect(d.confidence).toBe('medium');
-    expect(d.reasons[0]).toBe(`${fresh.reasons[0]}; usage 45m old`);
+    // The clock is read at the snapshot, 45 minutes (0.1% of the month) earlier than the fresh one: 59.9% elapsed, not 60%.
+    expect(d.reasons[0]).toBe('cursor claude-sonnet-5-5-medium: Other Models 6.25% reported + 1.5 pp for this worker = 7.75% prospective (available), 59.9% of the window elapsed, score +52.15, resets in 12d; '
+      + 'monthly 2.5% reported + 1.5 pp for this worker = 4% prospective (available), 59.9% of the window elapsed, score +55.9, resets in 12d; usage 45m old');
     expect(d.alternatives.map((a) => a.quota!.prospective)).toEqual(fresh.alternatives.map((a) => a.quota!.prospective));
     expect(d.alternatives.every((a) => a.confidence === 'medium')).toBe(true);
     expect(d.buckets!.every((b) => b.stale && b.reported !== null)).toBe(true);
@@ -979,7 +1036,7 @@ describe('Grok, Antigravity and Muse', () => {
     ],
     usage: {
       ...env.usage,
-      // An hour before the weekly reset with 10% used: headroom 90%, more than any other agent.
+      // An hour before the weekly reset with 10% used: 90% is about to go unused, the highest pace score of any agent.
       grok: { agent: 'grok', status: 'ok', updatedAt: env.now, pools: { weekly: weekly(10, env.now + 3_600_000) } },
       antigravity: {
         agent: 'antigravity', status: 'ok', updatedAt: env.now, pools: {
@@ -1025,13 +1082,14 @@ describe('Grok, Antigravity and Muse', () => {
     expect(route({ tier: 'advanced', agents: ['grok'], effort: 'xhigh' }, ext, config).route).toEqual({ agent: 'grok', model: 'grok-4.7', effort: 'xhigh' });
   });
 
-  it('competes with the other agents by remaining capacity', () => {
-    // Grok's weekly has 90% left: behind Cursor's 93.75%, ahead of Codex, Antigravity and Claude.
-    expect(route({ tier: 'advanced' }, ext, config).route?.agent).toBe('cursor');
-    const d = route({ tier: 'advanced', excludeAgents: ['cursor'] }, ext, config);
+  it('competes with the other agents by pace score', () => {
+    // Grok's weekly resets in an hour with 90% unused: the highest score of all, ahead of Cursor's +52.25.
+    const d = route({ tier: 'advanced' }, ext, config);
     expect(d.route).toMatchObject({ agent: 'grok', model: 'grok-4.7' });
     expect(d.confidence).toBe('high');
-    expect(d.reasons[0]).toBe('grok grok-4.7: weekly 10% reported + 1.5 pp for this worker = 11.5% prospective (available), resets in 1h');
+    expect(d.reasons[0]).toBe('grok grok-4.7: weekly 10% reported + 1.5 pp for this worker = 11.5% prospective (available), 99.4% of the window elapsed, score +87.9, resets in 1h');
+    expect(route({ tier: 'advanced', excludeAgents: ['grok'] }, ext, config).route?.agent).toBe('cursor');
+    // Antigravity's weekly (30% used, 57% elapsed) scores +25.64 with the worker, behind Codex's +38.5.
     expect(route({ tier: 'advanced', excludeAgents: ['cursor', 'grok'] }, ext, config).route?.agent).toBe('codex');
   });
 
@@ -1142,11 +1200,11 @@ describe('preferences', () => {
     const near = withPool(env, 'codex', 'weekly', { usedPercent: 89 });
     const d = route({ tier: 'daily' }, near, terra);
     expect(d.route?.agent).toBe('cursor');
-    expect(d.warnings).toContain('preferred codex gpt-6.1-terra skipped: weekly would be 90.5% used with this worker (limit 90%); resets in 5d');
+    expect(d.warnings).toContain('preferred codex gpt-6.1-terra skipped: weekly would be 90.5% used with this worker (limit 90%); resets in 2d');
     // Below the limit it is kept, in the caution range, with the usual warning.
     const kept = route({ tier: 'daily' }, withPool(env, 'codex', 'weekly', { usedPercent: 87 }), terra);
     expect(kept.route?.agent).toBe('codex');
-    expect(kept.warnings).toEqual(['weekly quota would be 88.5% used with this worker (caution); resets in 5d']);
+    expect(kept.warnings).toEqual(['weekly quota would be 88.5% used with this worker (caution); resets in 2d']);
   });
 
   it('keeps an over-threshold favorite when the user raised the limit', () => {
@@ -1154,21 +1212,21 @@ describe('preferences', () => {
     const d = route({ tier: 'daily' }, near, pin('codex', 'gpt-6.1-terra', { preferRiskLimit: 100 }));
     expect(d.route?.agent).toBe('codex');
     expect(d.quota).toMatchObject({ status: 'high', prospective: 94.5 });
-    expect(d.warnings).toContain('weekly quota would be 94.5% used with this worker (high risk); resets in 5d');
+    expect(d.warnings).toContain('weekly quota would be 94.5% used with this worker (high risk); resets in 2d');
   });
 
   it('hands the decision back when the favorite is over the limit and nothing else is below the threshold', () => {
     const tight = withPool(env, 'codex', 'weekly', { usedPercent: 93 });
     const d = route({ tier: 'daily', agents: ['codex'] }, tight, terra);
     expect(d.status).toBe('decide');
-    expect(d.warnings).toContain('preferred codex gpt-6.1-terra skipped: weekly would be 94.5% used with this worker (limit 90%); resets in 5d');
+    expect(d.warnings).toContain('preferred codex gpt-6.1-terra skipped: weekly would be 94.5% used with this worker (limit 90%); resets in 2d');
     expect(d.options!.use.map((u) => u.model)).toContain('gpt-6.1-terra');
   });
 
   it('never uses an exhausted or banned favorite', () => {
     const blocked = route({ tier: 'daily' }, withPool(env, 'codex', 'weekly', { usedPercent: 100 }), pin('codex', 'gpt-6.1-terra', { preferRiskLimit: 1000 }));
     expect(blocked.route?.agent).toBe('cursor');
-    expect(blocked.warnings).toContain('preferred codex gpt-6.1-terra skipped: quota exhausted (weekly 100% used, resets in 5d)');
+    expect(blocked.warnings).toContain('preferred codex gpt-6.1-terra skipped: quota exhausted (weekly 100% used, resets in 2d)');
     const banned = route({ tier: 'daily' }, env, pin('codex', 'gpt-6.1-terra', { banModels: ['gpt-6.1-terra'] }));
     expect(banned.route?.agent).toBe('cursor');
     expect(banned.warnings).toContain('preferred codex gpt-6.1-terra skipped: not available (banned by you)');
@@ -1657,7 +1715,7 @@ describe('final audit: the hard cutoff, preferred variants and last resorts', ()
     const d = route({ tier: 'advanced', agents: claude }, e, DEFAULT_CONFIG);
     expect(d).toMatchObject({ status: 'ok', route: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, quota: { status: 'caution' } });
     expect(d.quota!.prospective).toBeCloseTo(89.7, 10);
-    expect(d.warnings).toEqual(['weekly quota would be 89.7% used with this worker (caution); resets in 14h']);
+    expect(d.warnings).toEqual(['weekly quota would be 89.7% used with this worker (caution); resets in 2d']);
     expect(d.alternatives.map((a) => [a.model, a.quota!.status, Number(a.quota!.prospective!.toFixed(2))])).toEqual([
       ['claude-opus-5-5', 'high', 90.2], ['claude-fable-5-1', 'high', 90.7],
     ]);
@@ -1723,7 +1781,7 @@ describe('final audit: the hard cutoff, preferred variants and last resorts', ()
       // 88% reported: the planned medium (1.5 pp) stays below the 90% limit, the preferred high (1.75 pp) does not.
       const near = withPool(env, 'cursor', 'bucket:Other Models', { usedPercent: 88.25 });
       const d = route({ ...daily, agents: ['cursor'] }, near, prefer('claude-sonnet-5-5-high'));
-      expect(d.warnings).toContain('preferred cursor claude-sonnet-5-5-high skipped: Other Models would be 90% used with this worker (limit 90%); resets in 22d');
+      expect(d.warnings).toContain('preferred cursor claude-sonnet-5-5-high skipped: Other Models would be 90% used with this worker (limit 90%); resets in 12d');
       // Automatic routing goes on with the model at the planned effort.
       expect(d).toMatchObject({ status: 'ok', route: { agent: 'cursor', model: 'claude-sonnet-5-5-medium' }, quota: { status: 'caution', prospective: 89.75 } });
       // Nothing automatic left: the preferred variant is the model's one USE option, first in the list.
@@ -1749,7 +1807,7 @@ describe('final audit: the hard cutoff, preferred variants and last resorts', ()
       for (const limit of [101, 150, 1000]) {
         const d = route({ tier: 'daily' }, codexAt(99), terra(limit));
         expect(d.route?.agent, String(limit)).toBe('cursor');
-        expect(d.warnings, String(limit)).toContain(`preferred codex gpt-6.1-terra skipped: weekly would be 100% used with this worker (limit 100%: preferRiskLimit ${limit}% never takes a fully reserved quota); resets in 5d`);
+        expect(d.warnings, String(limit)).toContain(`preferred codex gpt-6.1-terra skipped: weekly would be 100% used with this worker (limit 100%: preferRiskLimit ${limit}% never takes a fully reserved quota); resets in 2d`);
       }
       // With nothing else to route to, it is the Orchestrator's call: WAIT or USE.
       const alone = route({ tier: 'daily', agents: ['codex'] }, codexAt(99), terra(150));
@@ -1777,7 +1835,7 @@ describe('final audit: the hard cutoff, preferred variants and last resorts', ()
         expect(d, String(limit)).toMatchObject({ status: 'ok', route: { agent: 'codex', model: 'gpt-6.1-terra' }, quota: { status: 'high', prospective: 98.5 } });
       }
       // The limit itself is unchanged below 100%.
-      expect(route({ tier: 'daily' }, codexAt(89), terra(90)).warnings).toContain('preferred codex gpt-6.1-terra skipped: weekly would be 90.5% used with this worker (limit 90%); resets in 5d');
+      expect(route({ tier: 'daily' }, codexAt(89), terra(90)).warnings).toContain('preferred codex gpt-6.1-terra skipped: weekly would be 90.5% used with this worker (limit 90%); resets in 2d');
     });
   });
 

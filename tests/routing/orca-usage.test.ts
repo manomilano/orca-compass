@@ -30,8 +30,8 @@ describe('readOrcaUsage', () => {
       agent: 'claude', status: 'ok', updatedAt: 1793232000000, scope: SCOPE, account: ACCOUNT,
       pools: {
         session: { name: 'session', kind: 'session', usedPercent: 10, windowMinutes: 300, resetsAt: 1793239200000 },
-        weekly: { name: 'weekly', kind: 'long', usedPercent: 50, windowMinutes: 10080, resetsAt: 1793282400000 },
-        fableWeekly: { name: 'fableWeekly', kind: 'long', usedPercent: 75, windowMinutes: 10080, resetsAt: 1793282400000 },
+        weekly: { name: 'weekly', kind: 'long', usedPercent: 50, windowMinutes: 10080, resetsAt: 1793473920000 },
+        fableWeekly: { name: 'fableWeekly', kind: 'long', usedPercent: 75, windowMinutes: 10080, resetsAt: 1793473920000 },
       },
     });
   });
@@ -40,7 +40,7 @@ describe('readOrcaUsage', () => {
     const usage = await readOrcaUsage(fake(fixtureText));
     expect(usage.codex).toEqual({
       agent: 'codex', status: 'ok', updatedAt: 1793232000000, scope: SCOPE, account: ACCOUNT,
-      pools: { weekly: { name: 'weekly', kind: 'long', usedPercent: 20, windowMinutes: 10080, resetsAt: 1793736000000 } },
+      pools: { weekly: { name: 'weekly', kind: 'long', usedPercent: 20, windowMinutes: 10080, resetsAt: 1793473920000 } },
     });
   });
 
@@ -58,9 +58,9 @@ describe('readOrcaUsage', () => {
     expect(usage.cursor).toEqual({
       agent: 'cursor', status: 'ok', updatedAt: 1793232000000, scope: SCOPE, account: ACCOUNT, source: 'cli',
       pools: {
-        monthly: { name: 'monthly', kind: 'long', usedPercent: 2.5, windowMinutes: 44640, resetsAt: 1795132800000 },
-        'bucket:Cursor Models': { name: 'bucket:Cursor Models', kind: 'long', usedPercent: 1.25, windowMinutes: 44640, resetsAt: 1795132800000 },
-        'bucket:Other Models': { name: 'bucket:Other Models', kind: 'long', usedPercent: 6.25, windowMinutes: 44640, resetsAt: 1795132800000 },
+        monthly: { name: 'monthly', kind: 'long', usedPercent: 2.5, windowMinutes: 44640, resetsAt: 1794303360000 },
+        'bucket:Cursor Models': { name: 'bucket:Cursor Models', kind: 'long', usedPercent: 1.25, windowMinutes: 44640, resetsAt: 1794303360000 },
+        'bucket:Other Models': { name: 'bucket:Other Models', kind: 'long', usedPercent: 6.25, windowMinutes: 44640, resetsAt: 1794303360000 },
       },
     });
     expect(usage.cursor.pools['bucket:Other Models'].usedPercent).toBeCloseTo(6.25, 2);
@@ -210,8 +210,8 @@ describe('readOrcaUsage', () => {
     const usage = await readOrcaUsage(fake(JSON.stringify(data)));
     expect(usage.claude.pools).toEqual({
       session: { name: 'session', kind: 'session', usedPercent: 10, windowMinutes: 300, resetsAt: null },
-      weekly: { name: 'weekly', kind: 'long', usedPercent: 50, windowMinutes: null, resetsAt: 1793282400000 },
-      fableWeekly: { name: 'fableWeekly', kind: 'long', usedPercent: null, windowMinutes: 10080, resetsAt: 1793282400000 },
+      weekly: { name: 'weekly', kind: 'long', usedPercent: 50, windowMinutes: null, resetsAt: 1793473920000 },
+      fableWeekly: { name: 'fableWeekly', kind: 'long', usedPercent: null, windowMinutes: 10080, resetsAt: 1793473920000 },
     });
     expect(usage.codex.pools.weekly.usedPercent).toBeNull();
     expect(usage.cursor.pools.monthly.usedPercent).toBeNull();
@@ -236,9 +236,9 @@ describe('readOrcaUsage', () => {
   it('#29 folds two names of one window into one pool, keeping the tighter known reading', async () => {
     const data = fixture();
     data.result.rateLimits.cursor.buckets = [
-      { name: 'Other Models', usedPercent: 6.25, windowMinutes: 44640, resetsAt: 1795132800000 },
-      { name: 'other  models', usedPercent: 9, windowMinutes: 44640, resetsAt: 1795132800000 },
-      { name: 'OTHER MODELS', usedPercent: null, windowMinutes: 44640, resetsAt: 1795132800000 },
+      { name: 'Other Models', usedPercent: 6.25, windowMinutes: 44640, resetsAt: 1794303360000 },
+      { name: 'other  models', usedPercent: 9, windowMinutes: 44640, resetsAt: 1794303360000 },
+      { name: 'OTHER MODELS', usedPercent: null, windowMinutes: 44640, resetsAt: 1794303360000 },
     ];
     const usage = await readOrcaUsage(fake(JSON.stringify(data)));
     expect(Object.keys(usage.cursor.pools)).toEqual(['monthly', 'bucket:other  models']);
@@ -320,9 +320,9 @@ describe('readOrcaUsage', () => {
   it('#7 trims bucket names and skips empty ones', async () => {
     const data = fixture();
     data.result.rateLimits.cursor.buckets = [
-      { name: '  Other Models ', usedPercent: 6.25, windowMinutes: 44640, resetsAt: 1795132800000 },
-      { name: '   ', usedPercent: 50, windowMinutes: 44640, resetsAt: 1795132800000 },
-      { name: '', usedPercent: 50, windowMinutes: 44640, resetsAt: 1795132800000 },
+      { name: '  Other Models ', usedPercent: 6.25, windowMinutes: 44640, resetsAt: 1794303360000 },
+      { name: '   ', usedPercent: 50, windowMinutes: 44640, resetsAt: 1794303360000 },
+      { name: '', usedPercent: 50, windowMinutes: 44640, resetsAt: 1794303360000 },
     ];
     const usage = await readOrcaUsage(fake(JSON.stringify(data)));
     expect(Object.keys(usage.cursor.pools)).toEqual(['monthly', 'bucket:Other Models']);
@@ -348,7 +348,7 @@ describe('readOrcaUsage', () => {
     const before = await readOrcaUsage(fake(JSON.stringify(data)));
     data.result.rateLimits.opencodeGo = {
       provider: 'opencode-go', status: 'ok', updatedAt: 1793232000000, error: null,
-      session: { usedPercent: 99, windowMinutes: 300, resetsAt: 1793239200000 }, weekly: { usedPercent: 99, windowMinutes: 10080, resetsAt: 1793282400000 }, monthly: null,
+      session: { usedPercent: 99, windowMinutes: 300, resetsAt: 1793239200000 }, weekly: { usedPercent: 99, windowMinutes: 10080, resetsAt: 1793473920000 }, monthly: null,
     };
     const after = await readOrcaUsage(fake(JSON.stringify(data)));
     expect(after).toEqual(before);
