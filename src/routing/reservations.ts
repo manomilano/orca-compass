@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { cacheDir } from '../paths.js';
 import { readCostTier, type AgentId, type AgentUsage, type Config, type UsagePool } from '../types.js';
 import {
-  applyWorkerStates, BUFFER_EFFORTS, BUFFER_TIERS, confirmedLiveDispatches, isCarried, isLive, poolKey, reconcile, RESERVATION_STATES, scopeOf,
+  applyWorkerStates, BUFFER_EFFORTS, BUFFER_TIERS, confirmedLiveDispatches, isCarried, isLive, isPoolTotal, poolKey, reconcile, RESERVATION_STATES, scopeOf,
   type BufferEffort, type BufferTier, type Reservation, type ReservationState, type WorkerState,
 } from './quota.js';
 
@@ -100,6 +100,12 @@ function parseWindow(p: Record<string, unknown> & { name: string; kind: UsagePoo
   };
 }
 
+/** Removes a window that is only the total of the pools beside it (see `isPoolTotal`). */
+function dropPoolTotals(agent: AgentId, pools: Record<string, UsagePool>): void {
+  const all = Object.values(pools);
+  for (const [key, p] of Object.entries(pools)) if (isPoolTotal(agent, p.name, all)) delete pools[key];
+}
+
 function parseSnapshot(v: unknown): AgentUsage | undefined {
   if (!isObj(v) || typeof v.agent !== 'string' || v.status !== 'ok' || !finite(v.updatedAt) || !isObj(v.pools)) return undefined;
   const updatedAt = v.updatedAt;
@@ -108,6 +114,9 @@ function parseSnapshot(v: unknown): AgentUsage | undefined {
     if (!isObj(p) || typeof p.name !== 'string' || (p.kind !== 'session' && p.kind !== 'long')) continue;
     pools[name] = parseWindow(p as Record<string, unknown> & { name: string; kind: UsagePool['kind'] }, updatedAt);
   }
+  // A ledger written when Cursor's total still counted holds `monthly` beside the pools. It is dropped on load:
+  // a reading of the same snapshot, or a stand-in while Orca cannot be read, returns the stored windows as they are.
+  dropPoolTotals(v.agent, pools);
   return {
     agent: v.agent, status: 'ok', pools, updatedAt,
     ...(typeof v.scope === 'string' ? { scope: v.scope } : {}),
@@ -456,7 +465,8 @@ const AGGREGATE_WINDOWS: readonly string[] = ['session', 'weekly'];
  * - Not kept: the ungrouped `session` and `weekly` of a reading without quota groups, once a reading reports
  *   grouped windows (Antigravity). They were only the tightest value across the groups, and the groups now say
  *   it themselves; kept, a stale aggregate would stand against a group that is empty again.
- * - Not kept either: Cursor's `monthly` once a reading reports its named pools, of which it is only the total.
+ * - Never beside Cursor's named pools: its `monthly`, which is only their total. It goes when a reading reports
+ *   the pools, and a reading of `monthly` alone does not bring it back while stored pools are still kept.
  * - A window that already carries `seenAt` comes from an earlier merge and is kept as it is.
  */
 function mergedSnapshot(u: AgentUsage & { updatedAt: number }, prev: AgentUsage | undefined, now: number, config: Config): AgentUsage {
@@ -480,15 +490,14 @@ function mergedSnapshot(u: AgentUsage & { updatedAt: number }, prev: AgentUsage 
   }
   const keepMs = 4 * config.usageStaleMinutes * 60_000;
   const grouped = Object.values(u.pools).some((p) => p.group !== undefined);
-  const cursorPools = u.agent === 'cursor' && Object.values(u.pools).some((p) => poolKey(p.name).startsWith('bucket:'));
   for (const old of Object.values(prev?.pools ?? {})) {
     if (Object.values(pools).some((p) => poolKey(p.name) === poolKey(old.name))) continue;
     if (grouped && old.group === undefined && AGGREGATE_WINDOWS.includes(poolKey(old.name))) continue;
-    if (cursorPools && poolKey(old.name) === 'monthly') continue;
     const seen = old.seenAt ?? prev!.updatedAt ?? 0;
     if ((old.resetsAt !== null && old.resetsAt <= now) || now - seen > keepMs) continue;
     pools[old.name] = old;
   }
+  dropPoolTotals(u.agent, pools);
   return {
     agent: u.agent, status: 'ok', pools, updatedAt: at,
     ...(u.scope !== undefined ? { scope: u.scope } : {}),

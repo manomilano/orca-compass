@@ -156,7 +156,8 @@ function bufferCells(v: unknown, key: string): Partial<Record<BufferTier, Partia
       }
       target[column as BufferEffort] = percent(value, `${key}.${row}.${column}`);
     }
-    out[tier] = target;
+    // A file may name one row twice, by its cost tier and by the tier name it went by: the cells of both count.
+    out[tier] = { ...out[tier], ...target };
   }
   return out;
 }

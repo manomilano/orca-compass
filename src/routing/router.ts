@@ -901,15 +901,20 @@ function selectionText(c: Candidate, eligible: Candidate[], config: Config): str
   // The binding bucket is described by its own status; the route's may be worse when another window is unreadable.
   const own = binding.prospectiveStatus;
   const caution = config.riskThresholds.cautionPercent;
-  const limit = own === 'available' ? `below the ${caution}% caution threshold`
-    : own === 'caution' ? `in the caution range${state === 'caution' ? ` (no route is below ${caution}%)` : ''}`
+  // The thresholds read every window of the route and the binding bucket only ranks it: a window close to its
+  // reset can be in the caution range and still score higher than the binding one. It is named then.
+  const others = c.quota.buckets.filter((b) => b.id !== binding.id && b.prospectiveStatus === 'caution');
+  const elsewhere = own === 'available' && others.length > 0 ? ` on ${others.map((b) => displayPool(b.pool)).join(', ')}` : '';
+  const limit = own === 'available' && others.length === 0 ? `below the ${caution}% caution threshold`
+    : own === 'caution' || others.length > 0 ? `in the caution range${elsewhere}${state === 'caution' ? ` (no route is below ${caution}%)` : ''}`
     : `at ${statusText(own)}`;
   const unread = c.quota.status === 'unknown' ? c.quota.buckets.filter((b) => b.prospectiveStatus === 'unknown') : [];
   const unreadText = unread.length > 0
     ? `; ${unread.length} other window${unread.length === 1 ? '' : 's'} could not be read (${unread.map((b) => displayPool(b.pool)).join(', ')}), so the route counts as unknown`
     : '';
   // The score is the window's clock minus its effective usage; a window without a clock scores what it has left.
-  const clock = binding.elapsed === null ? 'no reset time reported: 100%' : `${percentText(binding.elapsed)} of the window elapsed`;
+  const clock = binding.elapsed !== null ? `${percentText(binding.elapsed)} of the window elapsed`
+    : binding.resetsAt === null ? 'no reset time reported: 100%' : 'no window length reported: 100%';
   const pace = `${clock} - ${percentText(binding.effective!)} effective usage`;
   return `selection: quota bucket ${c.model.agent} ${displayPool(binding.pool)} has pace score ${scoreText(binding.score!)} (${pace}; bucket ${position} of ${ranked.length} with an eligible route); most economical eligible route in it ${limit}${unreadText}`;
 }

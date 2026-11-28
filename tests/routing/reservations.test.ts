@@ -803,6 +803,34 @@ describe('final audit: stored snapshots', () => {
     expect(Object.keys(grok.usage.grok.pools)).toEqual(['weekly', 'monthly']);
   });
 
+  it('drops a stored monthly total of Cursor on load, so the same snapshot and a stand-in do not bring it back', () => {
+    const month = (name: string, usedPercent: number) => ({ name, kind: 'long' as const, usedPercent, windowMinutes: 43200, resetsAt: NOW + 20 * 86_400_000 });
+    const cursor = (updatedAt: number, pools: ReturnType<typeof month>[]): AgentUsage =>
+      ({ agent: 'cursor', status: 'ok', updatedAt, account: 'C', scope: 'scope-C', pools: Object.fromEntries(pools.map((p) => [p.name, p])) });
+    const POOLS = ['bucket:Cursor Models', 'bucket:Other Models'];
+    // The ledger as the release before wrote it: `monthly` beside the two pools, all read at NOW.
+    writeFileSync(join(dir, LEDGER_FILE), JSON.stringify({
+      version: 2, reservations: [],
+      snapshots: { cursor: cursor(NOW, [month('monthly', 60), month('bucket:Cursor Models', 0), month('bucket:Other Models', 46)]) },
+    }));
+    expect(Object.keys(readLedger(dir).snapshots.cursor.pools)).toEqual(POOLS);
+    // Orca still holds that snapshot: the reading is not newer than the stored one, which is returned as it is.
+    const same = syncReservations({ cursor: cursor(NOW, [month('bucket:Cursor Models', 0), month('bucket:Other Models', 46)]) }, NOW + MIN, config, dir);
+    expect(Object.keys(same.usage.cursor.pools)).toEqual(POOLS);
+    // Orca cannot be read: the stored snapshot stands in, without the total.
+    const down = syncReservations({ cursor: { agent: 'cursor', status: 'unknown', pools: {}, account: 'C', unreachable: true } }, NOW + 2 * MIN, config, dir);
+    expect(down.usage.cursor).toMatchObject({ status: 'ok', retained: true, standIn: true });
+    expect(Object.keys(down.usage.cursor.pools)).toEqual(POOLS);
+    expect(Object.keys(readLedger(dir).snapshots.cursor.pools)).toEqual(POOLS);
+    // A later reading of `monthly` alone does not stand beside pools that are still kept...
+    const alone = syncReservations({ cursor: cursor(NOW + 5 * MIN, [month('monthly', 61)]) }, NOW + 5 * MIN, config, dir);
+    expect(Object.keys(alone.usage.cursor.pools)).toEqual(POOLS);
+    // ...and is the account's window once they have aged out (more than four times usageStaleMinutes).
+    const later = NOW + 3 * 3_600_000;
+    const single = syncReservations({ cursor: cursor(later, [month('monthly', 62)]) }, later, config, dir);
+    expect(Object.keys(single.usage.cursor.pools)).toEqual(['monthly']);
+  });
+
   it('keeps the stored session and weekly of a provider without quota groups when a reading misses them', () => {
     syncReservations(claudeAs('A'), NOW, config, dir);
     const { session: _session, weekly: _weekly, ...rest } = poolsAt(62);

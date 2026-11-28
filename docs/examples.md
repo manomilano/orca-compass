@@ -429,7 +429,7 @@ eligible route was available below that. From 90% nothing is picked
 automatically and the result is `decide`; follow
 [the decision example](#_4-when-the-decision-comes-back), where there are no
 launch arguments to use. A pick from a pricier cost tier than expected needs no
-warning: its quota had more room, and `reasons` shows its `selection` line
+warning: its quota had a higher pace score, and `reasons` shows its `selection` line
 and the `next best` route. `upgraded` is `true` only when no route at or
 below the cost tier at the step of the requested tier is eligible (`standard`
 for this `daily` job); its warning then reads

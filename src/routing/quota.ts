@@ -172,6 +172,15 @@ export const CARRIED_WINDOWS: Readonly<Record<AgentId, { source: string; keys: r
   claude: { source: 'live-session', keys: ['fableweekly', 'monthly'] },
 };
 
+/**
+ * Whether a window is only the combined total of other windows beside it, so no limit of its own: Cursor's
+ * `monthly` next to one of its named pools (see orca-usage.ts). Checked wherever Cursor windows are put
+ * together (a reading, a stored snapshot, a merge), so the total never stands beside a pool.
+ */
+export function isPoolTotal(agent: AgentId, name: string, beside: readonly Pick<UsagePool, 'name'>[]): boolean {
+  return agent === 'cursor' && poolKey(name) === 'monthly' && beside.some((p) => poolKey(p.name).startsWith('bucket:'));
+}
+
 /** Whether `name` is a window Orca carries forward for this agent and reading source. */
 export function isCarried(agent: AgentId, source: string | undefined, name: string): boolean {
   const carried = Object.hasOwn(CARRIED_WINDOWS, agent) ? CARRIED_WINDOWS[agent] : undefined;

@@ -278,9 +278,10 @@ reservation. See
   Claude's weekly, and its most economical route is Sonnet 5.5.
 - **The job needs more coding.** At `coding=high` (82 or more), Sol (79.8)
   is no longer eligible. Astra (83.8), on the same bucket, takes the job.
-- **Another quota has more room.** If Claude's weekly had 95% left and Codex's
-  90%, Claude's bucket would come first and Sonnet 5.5, its most economical
-  route, would win; Opus on the same bucket would not.
+- **Another quota scores higher.** If Claude's week were the one about to end
+  with most of it unused, its bucket would score higher than Codex's and come
+  first, and Sonnet 5.5, its most economical route, would win; Opus on the
+  same bucket would not.
 - **Several workers are routed at once.** Each reserves its buffer, so the
   bucket's effective usage rises with every route and later workers move to
   the next bucket once the threshold is near. Reservations are released as
@@ -289,8 +290,8 @@ reservation. See
   tier. The route is marked `upgraded` only when the pick costs more than the
   cost tier at the step of the requested tier (`premium` for this Advanced
   job) and no eligible model exists at or below that cost tier.
-- **Every eligible route is in the caution range.** The bucket with the most
-  room is used, and the pick carries a warning.
+- **Every eligible route is in the caution range.** The bucket with the
+  highest pace score is used, and the pick carries a warning.
 - **Every eligible route is at 90% or more, or exhausted.** Nothing is picked.
   The result is `decide`: wait for the reset, use a route at elevated risk
   with `--use`, or lower the needs. Models that fall short are listed there

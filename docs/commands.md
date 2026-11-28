@@ -271,7 +271,7 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 | `launchArgs` | Array to append to `orca orchestration worker-start --spec "<task>"`, one argument per element |
 | `launch` | Readable template with a `<task>` placeholder; not shell-escaped, not for automation; `null` without a route |
 | `confidence` | `high`, `medium`, `low` |
-| `quota` | The route's quota: `status` (the most restrictive prospective status), `binding` (the bucket with the lowest [pace score](tiers-and-routing.md#pace-score)), `score` (that score, before this worker: what the route is ranked by), `remaining`, `prospective`, and `buckets`: for every bucket the route draws on `id`, `pool`, `reported`, `reserved`, `workers`, `effective`, `remaining`, `elapsed` (percent of the window elapsed at the snapshot, or `null` without a reset time), `score`, `buffer`, `prospective`, `prospectiveStatus`, `resetsAt` (or `null`), `snapshotAt`, `stale`. `null` for a route without a usage window |
+| `quota` | The route's quota: `status` (the most restrictive prospective status), `binding` (the bucket with the lowest [pace score](tiers-and-routing.md#pace-score)), `score` (that score, before this worker: what the route is ranked by), `remaining`, `prospective`, and `buckets`: for every bucket the route draws on `id`, `pool`, `reported`, `reserved`, `workers`, `effective`, `remaining`, `elapsed` (percent of the window elapsed at the snapshot, or `null` without a reset time or a window length), `score`, `buffer`, `prospective`, `prospectiveStatus`, `resetsAt` (or `null`), `snapshotAt`, `stale`. `null` for a route without a usage window |
 | `reservation` | With `ok`: `{ id, state: "pending", buckets: [{ bucket, percentPoints }], expiresAt }`. Absent with `--dry-run` and for a route without a usage window |
 | `buckets` | Every quota bucket of the agents considered, highest pace score first, with the same reported, reserved, effective, `elapsed` and `score` fields |
 | `options` | With `decide`: `wait` (`{ until?, reason }` or `null`; `until` only when a reset time is reported), `use` and `lower` (routes with `agent`, `model`, `effort`, `tier` (the model's cost tier, or `null`), `quota`, `reason`, the `use` flag that takes them, optional `lastResort: true` for last-resort agents, and for `lower` the `shortfall`). A preference held back only by `preferRiskLimit` that automatic routing never offers (unranked, older release, or effort variant) comes first under `use` with `preferred: true`, plus `coverageNote` when its coverage is unknown |
@@ -420,7 +420,10 @@ Text output contains:
   kept from an earlier reading because Orca's refresh failed—with or without
   windows left—or Orca could not be read) and, per quota, a line
   such as `weekly 50% reported + 3 pp reserved (2 workers) = 53% effective,
-  available; resets in 14h`.
+  available; 91.67% of the window elapsed, score +38.67; resets in 14h`: the
+  clock of the window and its [pace score](tiers-and-routing.md#pace-score).
+  A window without a reset time or a length says `no window clock (scored on
+  the capacity left)` instead of the elapsed share.
 - The reservations that count against quota: id, route, state and the points
   held on each reported window not yet settled (or `none of its windows is
   reported now`).
@@ -455,7 +458,7 @@ Text output contains:
 | `evidenceWarning` | `null`, or a warning when the evidence in use is older than the snapshot bundled with the installed release. The same text is added to `route` warnings; `orcacompass refresh` clears it |
 | `placements` | `builtAt`, `age` in ms, `version`, `rebuilt` (why this call rebuilt it, or `null`), `saveError` (or `null`) |
 | `orcaAgents` | Orca's agent switches as read, or `null` |
-| `agents` | One row per agent: `agent`, `installed`, `enabledInOrca`, `models` (count), `usage` (`null` or `status`, `updatedAt`, `plan`, `error`, `retained` when the windows are kept from an earlier reading (Orca's refresh failed—including an empty-window failure standing in from the stored snapshot of the same account—or Orca could not be read), and `pools`: per quota bucket `name`, `reported` (also as `usedPercent`), `reserved`, `workers`, `effective`, `remaining`, `status`, `resetsAt`, `snapshotAt`, `stale`), plus `note` and `skipped` when they apply |
+| `agents` | One row per agent: `agent`, `installed`, `enabledInOrca`, `models` (count), `usage` (`null` or `status`, `updatedAt`, `plan`, `error`, `retained` when the windows are kept from an earlier reading (Orca's refresh failed—including an empty-window failure standing in from the stored snapshot of the same account—or Orca could not be read), and `pools`: per quota bucket `name`, `reported` (also as `usedPercent`), `reserved`, `workers`, `effective`, `remaining`, `elapsed` (percent of the window elapsed at the snapshot, or `null` without a reset time or a window length), `score` (the pace score, or `null` when usage is unknown), `status`, `resetsAt`, `snapshotAt`, `stale`), plus `note` and `skipped` when they apply |
 | `banned` | `{ agent, model }` pairs |
 | `rejected` | Active refusals |
 | `tiers` | Per tier: `status`, `pick` (with `note` when the pick's task coverage could not be verified, see `coverageNote` under `route`), `alternatives`, `warnings`, and `options` when the status is `decide` |

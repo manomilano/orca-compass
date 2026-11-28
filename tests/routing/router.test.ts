@@ -823,6 +823,40 @@ describe('ranking by pace score', () => {
     expect(open.alternatives.find((a) => a.agent === 'claude')?.quota).toMatchObject({ status: 'available', binding: 'claude:default:session', score: 10 });
   });
 
+  it('says which window puts a route in the caution range when another window ranks it', () => {
+    // The session is 95% through at 88% used: a higher score (+7) than the weekly (+2), and one worker from 90%.
+    const e = withPool(withPool(env, 'claude', 'session', { usedPercent: 88, resetsAt: resetOf(300, 95) }), 'claude', 'weekly', { usedPercent: 20, resetsAt: resetOf(10080, 22) });
+    const d = route({ tier: 'daily', agents: claude }, e, DEFAULT_CONFIG);
+    expect(d).toMatchObject({ status: 'ok', route: { model: 'claude-sonnet-5-5' }, quota: { status: 'caution', binding: 'claude:default:weekly', prospective: 89.5 } });
+    expect(bucketOf(d, 'session')).toMatchObject({ prospectiveStatus: 'caution' });
+    expect(bucketOf(d, 'weekly')).toMatchObject({ prospectiveStatus: 'available' });
+    expect(d.warnings).toEqual(['session quota would be 89.5% used with this worker (caution); resets in 15m']);
+    const selection = d.reasons.find((line) => line.startsWith('selection:'))!;
+    expect(selection).toBe('selection: quota bucket claude weekly has pace score +2 (22% of the window elapsed - 20% effective usage; bucket 1 of 2 with an eligible route); '
+      + 'most economical eligible route in it in the caution range on session (no route is below 85%)');
+    expect(selection).not.toContain('below the 85% caution threshold');
+    // With the session clear of it, the same route is below the threshold again.
+    const clear = route({ tier: 'daily', agents: claude }, withPool(e, 'claude', 'session', { usedPercent: 60 }), DEFAULT_CONFIG);
+    expect(clear.reasons.find((line) => line.startsWith('selection:'))).toContain('most economical eligible route in it below the 85% caution threshold');
+    // A window at high risk that does not rank the route still keeps it from being taken automatically.
+    const high = route({ tier: 'daily', agents: claude }, withPool(e, 'claude', 'session', { usedPercent: 89 }), DEFAULT_CONFIG);
+    expect(high.status).toBe('decide');
+    expect(high.options!.use[0]).toMatchObject({ model: 'claude-sonnet-5-5', quota: { status: 'high', binding: 'claude:default:weekly' } });
+  });
+
+  it('says what is missing when the window that ranks a route has no clock', () => {
+    // A reset time and no length: ranked on the capacity left, +30, below the session's +50.
+    const noLength = withPool(env, 'claude', 'weekly', { usedPercent: 70, windowMinutes: null });
+    const d = route({ tier: 'daily', agents: claude }, noLength, DEFAULT_CONFIG);
+    expect(d.quota).toMatchObject({ status: 'available', binding: 'claude:default:weekly', score: 30 });
+    expect(d.reasons[0]).toContain('weekly 70% reported + 1.5 pp for this worker = 71.5% prospective (available), no window clock (scored on the capacity left), score +30, resets in 2d');
+    expect(d.reasons.find((line) => line.startsWith('selection:')))
+      .toBe('selection: quota bucket claude weekly has pace score +30 (no window length reported: 100% - 70% effective usage; bucket 1 of 2 with an eligible route); most economical eligible route in it below the 85% caution threshold');
+    // A length and no reset time.
+    const noReset = route({ tier: 'daily', agents: claude }, withPool(env, 'claude', 'weekly', { usedPercent: 70, resetsAt: null }), DEFAULT_CONFIG);
+    expect(noReset.reasons.find((line) => line.startsWith('selection:'))).toContain('has pace score +30 (no reset time reported: 100% - 70% effective usage;');
+  });
+
   it('reads the clock at the snapshot, so time passing does not flatter an old reading', () => {
     const at = (age: number) => route({ tier: 'daily', agents: ['codex'] }, { ...withUsageUpdatedAt(env, env.now - age), now: env.now }, DEFAULT_CONFIG);
     // 20 minutes are 0.2% of a week: the elapsed share is the one at the snapshot, 59.8%, not 60%.

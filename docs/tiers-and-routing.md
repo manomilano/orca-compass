@@ -606,7 +606,7 @@ With `decide`, `options` holds:
   `--demand`, or take one as it is with its `use` flag.
 
 A cheaper route that covers the needs is not a downgrade, and a pricier route
-picked because its bucket has more room is not an upgrade.
+picked because its bucket scores higher is not an upgrade.
 
 `orcacompass status` routes each tier without reserving anything. It shows a
 pick only when a route can be taken automatically, and leaves automatic

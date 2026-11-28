@@ -62,6 +62,8 @@ export function placed(env: RawEnv, opts: PlaceOpts = {}): Environment {
 export function machineEnv(opts: PlaceOpts = {}): Environment {
   // As the Claude adapter declares them: `monthly` exists only on a monthly-only account.
   const claudePools = ['session', 'weekly', 'monthly'];
+  // Cursor's reader no longer gives `monthly` beside a named pool (it is their total). The scenario keeps both
+  // as one route on two windows of one agent, which the router handles the same whatever the windows are called.
   const cursorPools = ['monthly', 'bucket:Other Models'];
   const discoveries: AgentDiscovery[] = [
     {

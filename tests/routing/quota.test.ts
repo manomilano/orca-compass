@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../../src/config.js';
 import {
   applyWorkerStates, bucketQuota, bucketText, bufferEffortOf, bufferFor, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, CARRIED_SETTLE_MS, classify,
-  DEFAULT_BUFFERS, drawsOn, elapsedPercent, isLive, paceScore, poolKey, reconcile, reservationsOn, scopeOf, scoreText, type Reservation,
+  DEFAULT_BUFFERS, drawsOn, elapsedPercent, isLive, isPoolTotal, paceScore, poolKey, reconcile, reservationsOn, scopeOf, scoreText, type Reservation,
 } from '../../src/routing/quota.js';
 import type { AgentUsage, Config, UsagePool } from '../../src/types.js';
 
@@ -236,6 +236,29 @@ describe('a bucket: the clock and the pace score', () => {
     const p = candidateQuota(partly, ['session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
     expect(p).toMatchObject({ status: 'unknown', binding: 'claude:acct-a:weekly' });
     expect(candidateQuota(usageOf('claude', [pool('weekly', null)]), ['weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW)).toMatchObject({ status: 'unknown', binding: null, score: null });
+  });
+
+  it('ranks a Cursor model on its own pool, and leaves it unknown when that pool is not reported', () => {
+    // As the reader gives them: the named pools, never their `monthly` total beside them.
+    const both = usageOf('cursor', [pool('bucket:Cursor Models', 0, { windowMinutes: 43200 }), pool('bucket:Other Models', 46, { windowMinutes: 43200 })]);
+    const own = candidateQuota(both, ['monthly', 'bucket:Cursor Models'], { tier: 'standard', effort: 'medium' }, [], config, NOW);
+    expect(own.buckets.map((b) => b.pool)).toEqual(['bucket:Cursor Models']);
+    expect(own).toMatchObject({ status: 'available', binding: 'cursor:acct-a:bucket:cursor models', prospective: 1.5 });
+    const other = candidateQuota(both, ['monthly', 'bucket:Other Models'], { tier: 'standard', effort: 'medium' }, [], config, NOW);
+    expect(other).toMatchObject({ status: 'available', binding: 'cursor:acct-a:bucket:other models', prospective: 47.5 });
+    expect(own.score!).toBeGreaterThan(other.score!);
+    // Only one pool reported: a model of the other pool has no reading at all, and is not scored on anything else.
+    const one = usageOf('cursor', [pool('bucket:Other Models', 46, { windowMinutes: 43200 })]);
+    expect(candidateQuota(one, ['monthly', 'bucket:Cursor Models'], { tier: 'standard', effort: 'medium' }, [], config, NOW))
+      .toMatchObject({ status: 'unknown', binding: null, score: null, note: 'usage unknown (no matching usage pool)' });
+    // No named pool reported: the account has the one shared window, and every model draws on it.
+    const shared = usageOf('cursor', [pool('monthly', 30, { windowMinutes: 43200 })]);
+    expect(candidateQuota(shared, ['monthly', 'bucket:Cursor Models'], { tier: 'standard', effort: 'medium' }, [], config, NOW))
+      .toMatchObject({ status: 'available', binding: 'cursor:acct-a:monthly', prospective: 31.5 });
+    expect(isPoolTotal('cursor', 'monthly', Object.values(both.pools))).toBe(true);
+    expect(isPoolTotal('cursor', 'monthly', Object.values(shared.pools))).toBe(false);
+    expect(isPoolTotal('claude', 'monthly', Object.values(both.pools))).toBe(false);
+    expect(isPoolTotal('cursor', 'bucket:Other Models', Object.values(both.pools))).toBe(false);
   });
 
   it('never lets the score change a status: the thresholds read usage alone', () => {

@@ -199,6 +199,11 @@ describe('loadConfig', () => {
     expect(Object.keys(cfg.reservations.buffers)).toEqual(['minimal', 'economy', 'standard', 'premium', 'xpremium']);
     expect(cfg.reservations.overrides).toEqual([{ pool: 'session', buffers: { xpremium: { xhigh: 5 } } }]);
     expect(cfg.reservations.modelTiers).toEqual({ 'gpt-luna': 'economy', 'claude-fable': 'xpremium', 'gpt-terra': 'standard' });
+    // One row named both ways in a half-migrated file: the cells of both count.
+    write(JSON.stringify({ reservations: { buffers: { daily: { low: 0.8 }, standard: { high: 2.5 } }, overrides: [{ pool: 'session', buffers: { frontier: { xhigh: 5 }, xpremium: { low: 1 } } }] } }));
+    const mixed = loadConfig().reservations;
+    expect(mixed.buffers.standard).toEqual({ low: 0.8, medium: 1.5, high: 2.5, xhigh: 2 });
+    expect(mixed.overrides).toEqual([{ pool: 'session', buffers: { xpremium: { xhigh: 5, low: 1 } } }]);
     // An override names a cost tier and is held as the tier at the same step, under either spelling.
     expect(cfg.tierOverrides).toEqual({ 'grok-4.7': 'advanced', 'gemma4:12b': 'light', 'claude-opus': 'frontier' });
     write('{"tierOverrides":{"grok-4.7":"huge"}}');
