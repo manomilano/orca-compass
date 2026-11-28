@@ -264,7 +264,7 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     const limitNote = config.preferRiskLimit === DEFAULT_CONFIG.preferRiskLimit ? 'the default' : `the default is ${DEFAULT_CONFIG.preferRiskLimit}%`;
     say('A favorite is used for its tier while its usage, counting reserved workers and one more,');
     say(`stays below ${config.preferRiskLimit}% (${limitNote}) on every quota it draws on. At or above it, routing goes on`);
-    say('without the favorite. Without a favorite, the quota with the most room left decides.');
+    say('without the favorite. Without a favorite, the quota with the most capacity to spare for its time left decides.');
     const pins: Partial<Record<Tier, Preference>> = { ...config.pins };
     let riskLimit = config.preferRiskLimit;
     if (await yesNo('Set favorites?', Object.keys(config.pins).length > 0)) {
@@ -357,7 +357,7 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     const favs = TIERS.filter((t) => pins[t]).map((t) => `${TIER_NAMES[t]} ${prefLabel(pins[t])}`);
     say(favs.length > 0
       ? `Favorites: ${favs.join('; ')}; used while their usage stays below ${riskLimit}%`
-      : 'Favorites: none; every tier takes the route with the most room');
+      : 'Favorites: none; every tier takes the route with the most capacity to spare');
     say(`Never used: ${bans.join(', ') || 'nothing'}`);
     say('Example routes:');
     for (const tier of TIERS) {

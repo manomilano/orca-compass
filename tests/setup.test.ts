@@ -249,9 +249,9 @@ describe('setup wizard', () => {
     expect(screen).toMatch(/^ {2}\d+\s+claude-haiku\s+claude-haiku-5-5, /m);
     expect(screen).toMatch(/^Agents used: claude, codex$/m);
     expect(screen).toMatch(/^Not used: cursor \(not enabled in Orca\), grok \(not signed in or unavailable\), /m);
-    expect(screen).toMatch(/^Favorites: none; every tier takes the route with the most room$/m);
+    expect(screen).toMatch(/^Favorites: none; every tier takes the route with the most capacity to spare$/m);
     expect(screen).toMatch(/^Never used: nothing$/m);
-    // Codex's weekly quota has more room left (80%) than Claude's (50%), so every tier starts there.
+    // Every window is 60% elapsed: Codex's weekly (20% used) scores higher than Claude's (50%), so every tier starts there.
     expect(screen).toMatch(/^ {2}light\s+codex · gpt-6-luna · low$/m);
     expect(screen).toMatch(/^ {2}frontier\s+codex · gpt-6-astra · high$/m);
     expect(screen).toMatch(/^ {2}advanced\s+codex · gpt-6\.1-sol · medium \(standard cost tier\)$/m);

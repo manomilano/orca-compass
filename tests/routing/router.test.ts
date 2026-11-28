@@ -294,7 +294,7 @@ describe('stored placement routing', () => {
 });
 
 describe('route with synthetic usage', () => {
-  it('Frontier: the Advanced-cost Opus, on the bucket with the most room', () => {
+  it('Frontier: the premium-cost Opus, on the bucket with the highest pace score', () => {
     expect(r({ tier: 'frontier' })).toMatchObject({
       status: 'ok', tier: 'premium', downgraded: false, upgraded: false,
       route: { agent: 'cursor', model: 'claude-opus-5-5-high', effort: null }, confidence: 'high',
@@ -1008,7 +1008,7 @@ describe('Cursor auto is not a ranked model', () => {
     expect(route({ tier: 'daily', agents: ['cursor'], effort: 'high' }, auto, DEFAULT_CONFIG).route).toEqual({ agent: 'cursor', model: 'claude-sonnet-5-5-high', effort: null });
   });
 
-  it('compares named models with other agents by remaining capacity', () => {
+  it('compares named models with other agents by pace score', () => {
     expect(route({ tier: 'advanced' }, auto, DEFAULT_CONFIG).route).toEqual({ agent: 'cursor', model: 'claude-sonnet-5-5-medium', effort: null });
     const decision = route({ tier: 'advanced' }, withPool(auto, 'cursor', 'bucket:Other Models', { usedPercent: 60 }), DEFAULT_CONFIG);
     expect(decision.route).toEqual({ agent: 'codex', model: 'gpt-6.1-terra', effort: 'medium' });
@@ -1672,7 +1672,7 @@ describe('eligibility is all or nothing', () => {
     const d = r({ needs: { coding: 'mid', agentic: 'high', reasoning: 'low' } });
     expect(d).toMatchObject({ status: 'ok', downgraded: false, quality: { covers: true, shortfall: 0 } });
     expect(d.route?.model).toBe('claude-opus-5-5-high');
-    // It is the cheapest model on the bucket with the most room, and still not a candidate: not picked, not a runner-up.
+    // It is the cheapest model on the bucket with the highest pace score, and still not a candidate: not picked, not a runner-up.
     for (const agent of ['claude', 'cursor']) expect(d.skipped).toContainEqual({ agent, model: 'claude-sonnet-5-5', reason: 'below need on agentic (78.2 < 80)' });
     expect([d.route!.model, ...d.alternatives.map((a) => a.model)].some((model) => model.includes('sonnet'))).toBe(false);
     expect(d.alternatives.every((a) => a.quality.covers)).toBe(true);
@@ -1685,7 +1685,7 @@ describe('eligibility is all or nothing', () => {
   });
 
   it('#27 treats a model without capability scores as unclassified and invents none', () => {
-    // On the bucket with the most room, with nothing known about it.
+    // On the bucket with the highest pace score, with nothing known about it.
     const mystery: LaunchModel = { agent: 'cursor', modelId: 'mystery-9', efforts: [], launch: { kind: 'flag', model: 'mystery-9' }, poolNames: ['monthly', 'bucket:Other Models'] };
     const e = withCursorModels(env, [mystery]);
     const profile = e.discoveries.find((a) => a.agent === 'cursor')!.models.find((m) => m.modelId === 'mystery-9')!.profile;
