@@ -32,7 +32,7 @@ const needs = `{
   "launchArgs": ["--agent", "claude", "--model", "claude-sonnet-5-5", "--effort", "medium"]
 }`
 const readable = `daily → claude · claude-sonnet-5-5 · medium (high confidence)
-  claude claude-sonnet-5-5: weekly 40% reported + 1.5 pp reserved (1 worker) + 1.5 pp for this worker = 43% prospective (available), 71.43% of the window elapsed, score +28.43, resets in 2d
+  claude claude-sonnet-5-5: weekly 40% reported + 1.5 pp reserved (1 worker) + 1.5 pp for this worker = 43% prospective (available), 71.43% of the window elapsed, score +29.93, resets in 2d
   cost: daily ($4.00/M blended, maker price)
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10`
 </script>

@@ -212,25 +212,25 @@ describe('a bucket: the clock and the pace score', () => {
       .toEqual([['monthly', 90, 90], ['weekly', 50, 42.86], ['session', 70, -20], ['fableWeekly', null, null]]);
   });
 
-  it('ranks a route by the lowest score among its windows, with its own buffer', () => {
+  it('ranks a route by the lowest score among its windows, before its own buffer', () => {
     const u = usageOf('claude', [
       pool('session', 30, { windowMinutes: 300, resetsAt: NOW + 4.5 * HOUR }),
       pool('weekly', 50, { resetsAt: NOW + 12 * HOUR }),
     ]);
     const q = candidateQuota(u, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
-    expect(q.buckets.map((b) => [b.pool, b.prospective, Number(b.prospectiveScore!.toFixed(2))])).toEqual([['session', 32.5, -22.5], ['weekly', 52.5, 40.36]]);
+    expect(q.buckets.map((b) => [b.pool, b.prospective, Number(b.score!.toFixed(2))])).toEqual([['session', 32.5, -20], ['weekly', 52.5, 42.86]]);
     // The session binds it, though the weekly has less capacity left.
-    expect(q).toMatchObject({ status: 'available', binding: 'claude:acct-a:session', score: -22.5, remaining: 70, prospective: 52.5 });
+    expect(q).toMatchObject({ status: 'available', binding: 'claude:acct-a:session', score: -20, remaining: 70, prospective: 52.5 });
     // A window that has not started does not hold the route back: the weekly ranks it.
     const unstarted = usageOf('claude', [pool('session', 0, { windowMinutes: 300, resetsAt: null }), pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]);
     const free = candidateQuota(unstarted, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
     expect(free).toMatchObject({ status: 'available', binding: 'claude:acct-a:weekly', remaining: 50 });
-    expect(free.score).toBeCloseTo(40.357, 3);
-    expect(free.buckets[0]).toMatchObject({ pool: 'session', elapsed: null, prospectiveScore: 97.5 });
+    expect(free.score).toBeCloseTo(42.857, 3);
+    expect(free.buckets[0]).toMatchObject({ pool: 'session', elapsed: null, score: 100 });
     // A window that is not reported at all is no bucket: the route is ranked by the ones that are.
     const absent = candidateQuota(usageOf('codex', [pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]), ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
     expect(absent.buckets.map((b) => b.pool)).toEqual(['weekly']);
-    expect(absent.score).toBeCloseTo(40.357, 3);
+    expect(absent.score).toBeCloseTo(42.857, 3);
     // Unknown usage has no score: the route keeps the score of the window that is known, and counts as unknown.
     const partly = usageOf('claude', [pool('session', null, { windowMinutes: 300 }), pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]);
     const p = candidateQuota(partly, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
@@ -258,7 +258,7 @@ describe('a bucket: the clock and the pace score', () => {
     expect(bucketText(at(300, 2, null))).toBe('weekly usage not reported');
     const u = usageOf('claude', [pool('weekly', 70, { windowMinutes: 300, resetsAt: NOW + 2 * HOUR })]);
     const q = candidateQuota(u, ['weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
-    expect(candidateBucketText(q.buckets[0])).toBe('weekly 70% reported + 2.5 pp for this worker = 72.5% prospective (available), 60% of the window elapsed, score -12.5');
+    expect(candidateBucketText(q.buckets[0])).toBe('weekly 70% reported + 2.5 pp for this worker = 72.5% prospective (available), 60% of the window elapsed, score -10');
   });
 });
 

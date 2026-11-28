@@ -40,11 +40,10 @@ import {
 //      an effort that satisfies the request. Nothing is scored down for falling short: it is left out.
 //   2. Quota. Each eligible route gets the reported, reserved, effective and prospective usage of every
 //      quota bucket it draws on, and each bucket a pace score: the percent of its window that has elapsed
-//      minus its prospective usage. The bucket with the lowest score is the route's binding bucket.
-//   3. Quota first. Routes are ranked by the pace score of their binding bucket, highest first. In the best
-//      bucket the most economical route is taken whose prospective usage, on all of its buckets, is below
-//      the threshold; a route over it is passed over for the next route in the same bucket, then for the
-//      next bucket.
+//      minus its effective usage. The bucket with the lowest score is the route's binding bucket.
+//   3. Quota first. Buckets are ranked by pace score, highest first. In the best bucket the most economical
+//      route is taken whose prospective usage, on all of its buckets, is below the threshold; a route over
+//      it is passed over for the next route in the same bucket, then for the next bucket.
 //   4. No route below the automatic threshold: the decision goes back to the Orchestrator (WAIT, USE, LOWER).
 // Usage is never extrapolated: only what is reported now, what is reserved now and how much of the window
 // has passed count. The score only orders routes; the thresholds alone decide what may be taken.
@@ -379,7 +378,7 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
       const cost = price == null ? `${next.tier} cost tier` : `$${price.toFixed(2)}/M blended`;
       // The score it was ranked by, which may come from another window than the one closest to a threshold.
       const ranked = next.quota?.buckets.find((b) => b.id === next.quota!.binding);
-      const score = ranked && ranked.prospectiveScore !== null ? `, ${displayPool(ranked.pool)} pace score ${scoreText(ranked.prospectiveScore)}` : '';
+      const score = ranked && ranked.score !== null ? `, ${displayPool(ranked.pool)} pace score ${scoreText(ranked.score)}` : '';
       reasons.push(`next best: ${next.model.agent} ${next.launch.model} (${summary(next)}${score}, ${cost})`);
     }
     reasons.push(...skippedLine(finalSkipped));
@@ -757,10 +756,9 @@ function bindingBuffer(c: Candidate): number {
 }
 
 /**
- * Quota first. Routes that may be taken automatically come before the rest; among them the route whose binding
- * bucket has the highest pace score with this worker comes first. The score already counts the worker's own
- * buffer, so inside a bucket the route that reserves least comes first (also when the bucket is full and the
- * scores are level), then the lowest price. The order is total, so equal inputs give equal results.
+ * Quota first. Routes that may be taken automatically come before the rest; among them the bucket with the
+ * highest pace score comes first; inside a bucket the most economical route comes first (the smallest
+ * reservation, then the lowest price). The order is total, so equal inputs give equal results.
  */
 function rankCandidates(candidates: Candidate[]): Candidate[] {
   return [...candidates].sort(compareRanked);
@@ -904,8 +902,8 @@ function selectionText(c: Candidate, eligible: Candidate[], config: Config): str
   const unreadText = unread.length > 0
     ? `; ${unread.length} other window${unread.length === 1 ? '' : 's'} could not be read (${unread.map((b) => displayPool(b.pool)).join(', ')}), so the route counts as unknown`
     : '';
-  // The score is the window's clock minus the usage with this worker; a window without a clock scores what it has left.
+  // The score is the window's clock minus its effective usage; a window without a clock scores what it has left.
   const clock = binding.elapsed === null ? 'no reset time reported: 100%' : `${percentText(binding.elapsed)} of the window elapsed`;
-  const pace = `${clock} - ${percentText(binding.prospective!)} prospective usage`;
-  return `selection: quota bucket ${c.model.agent} ${displayPool(binding.pool)} has pace score ${scoreText(binding.prospectiveScore!)} with this worker (${pace}; bucket ${position} of ${ranked.length} with an eligible route); most economical eligible route in it ${limit}${unreadText}`;
+  const pace = `${clock} - ${percentText(binding.effective!)} effective usage`;
+  return `selection: quota bucket ${c.model.agent} ${displayPool(binding.pool)} has pace score ${scoreText(binding.score!)} (${pace}; bucket ${position} of ${ranked.length} with an eligible route); most economical eligible route in it ${limit}${unreadText}`;
 }

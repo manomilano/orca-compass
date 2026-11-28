@@ -171,7 +171,7 @@ describe('route', () => {
     // Every window is 60% elapsed: Cursor's Other Models bucket scores highest (6.25% used), ahead of Codex (20%) and Claude (50%).
     expect(d.route).toEqual({ agent: 'cursor', model: 'claude-opus-5-5-high', effort: null });
     expect(d.launch).toBe('orca orchestration worker-start --spec "<task>" --agent cursor --model claude-opus-5-5-high');
-    expect(d.quota).toMatchObject({ status: 'available', binding: expect.stringMatching(/^cursor:[0-9a-f]{12}:bucket:other models$/), score: 51.25, remaining: 93.75 });
+    expect(d.quota).toMatchObject({ status: 'available', binding: expect.stringMatching(/^cursor:[0-9a-f]{12}:bucket:other models$/), score: 53.75, remaining: 93.75 });
     expect(d.buckets.map((b: { agent: string; pool: string; reported: number }) => `${b.agent} ${b.pool} ${b.reported}`)).toContain('claude fableWeekly 75');
     expect(d.skipped.some((x: { agent: string }) => x.agent === 'gemini')).toBe(false);
     // Orca's "unavailable" outranks "not installed".
@@ -186,7 +186,7 @@ describe('route', () => {
     // Sonnet competes at Daily cost, on the bucket with the most room left.
     expect(lines[0]).toBe('daily → cursor · claude-sonnet-5-5-medium (high confidence)');
     expect(lines.slice(1, -1).every((l) => l.startsWith('  '))).toBe(true);
-    expect(lines[1]).toBe('  cursor claude-sonnet-5-5-medium: Other Models 6.25% reported + 1.5 pp for this worker = 7.75% prospective (available), 60% of the window elapsed, score +52.25, resets in 12d; monthly 2.5% reported + 1.5 pp for this worker = 4% prospective (available), 60% of the window elapsed, score +56, resets in 12d');
+    expect(lines[1]).toBe('  cursor claude-sonnet-5-5-medium: Other Models 6.25% reported + 1.5 pp for this worker = 7.75% prospective (available), 60% of the window elapsed, score +53.75, resets in 12d; monthly 2.5% reported + 1.5 pp for this worker = 4% prospective (available), 60% of the window elapsed, score +57.5, resets in 12d');
     expect(lines.at(-2)).toMatch(/^ {2}reserved rsv_[0-9a-f]{12}: monthly \+1\.5 pp, Other Models \+1\.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_[0-9a-f]{12}$/);
     expect(lines.at(-1)).toBe('orca orchestration worker-start --spec "<task>" --agent cursor --model claude-sonnet-5-5-medium');
   });
@@ -675,7 +675,7 @@ describe('prefer', () => {
     expect(d.route).toMatchObject({ agent: 'claude', model: 'claude-fable-5-2' });
     expect(d.reasons).toContain('preferred route, available');
     // Fable's own weekly quota binds it: 75% reported, 3 pp for a Frontier worker at high effort.
-    expect(d.quota).toMatchObject({ status: 'available', binding: expect.stringMatching(/:fableweekly$/), score: -18, remaining: 25, prospective: 78 });
+    expect(d.quota).toMatchObject({ status: 'available', binding: expect.stringMatching(/:fableweekly$/), score: -15, remaining: 25, prospective: 78 });
     expect(d.alternatives[0].quota).toMatchObject({ prospective: expect.any(Number), buckets: expect.any(Array) });
     expect(d).not.toHaveProperty('risk');
 

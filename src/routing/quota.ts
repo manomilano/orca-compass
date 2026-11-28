@@ -10,6 +10,8 @@ import type { AgentId, AgentUsage, Config, Effort, ReservationConfig, Tier, Usag
 // Buckets are ranked by a pace score, which compares usage with the clock of the window:
 //   elapsed    percent of the window that had passed when the snapshot was taken
 //   score      elapsed - effective
+// The score belongs to the bucket, so every route in it shares it: the buffer of the worker being routed is
+// not part of it. That buffer orders the routes inside a bucket and counts for the thresholds.
 // A positive score is capacity that would go unused at the reset; a negative one is usage ahead of the clock.
 // It is a difference, never a ratio, so it stays within -100..100 and is never a forecast. It only ranks: the
 // thresholds on reported and prospective usage decide whether a bucket may be used at all.
@@ -376,16 +378,14 @@ export interface CandidateBucket extends BucketQuota {
   prospective: number | null;
   /** The status at the prospective usage: what routing checks against the thresholds. */
   prospectiveStatus: QuotaStatus;
-  /** The pace score with this worker, `elapsed - prospective`; null when reported is unknown. */
-  prospectiveScore: number | null;
 }
 
 export interface CandidateQuota {
   /** The most restrictive prospective status across every quota the route draws on. */
   status: QuotaStatus;
-  /** The bucket with the lowest pace score with this worker: it ranks the route. Null when none is known. */
+  /** The bucket with the lowest pace score: it ranks the route. Null when none is known. */
   binding: string | null;
-  /** The pace score of the binding bucket with this worker: what the route is ranked by. Null when none is known. */
+  /** The pace score of the binding bucket, before this worker: what the route is ranked by. Null when none is known. */
   score: number | null;
   /** Remaining effective capacity of the binding bucket, before this worker. */
   remaining: number | null;
@@ -421,22 +421,20 @@ export function candidateQuota(
       seen.add(b.id);
       const buffer = bufferFor(config.reservations, { agent: usage.agent, plan: usage.plan, pool: pool.name, ...worker });
       const prospective = b.reported === null ? null : clampPercent(b.reported + b.reserved + buffer);
-      buckets.push({
-        ...b, buffer, prospective, prospectiveStatus: classify(b.reported, prospective, config.riskThresholds),
-        prospectiveScore: paceScore(b.elapsed, prospective),
-      });
+      buckets.push({ ...b, buffer, prospective, prospectiveStatus: classify(b.reported, prospective, config.riskThresholds) });
     }
   }
   if (buckets.length === 0) return unknown('usage unknown (no matching usage pool)');
-  // The most restrictive bucket: the one with the lowest pace score with this worker, then by id.
-  const binding = buckets.filter((b) => b.prospectiveScore !== null)
-    .sort((a, b) => a.prospectiveScore! - b.prospectiveScore! || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
+  // The most restrictive bucket: the one with the lowest pace score. Level scores go to the last id, as level
+  // capacities did: `weekly` after `fableweekly` and `session`, `monthly` after a named bucket, so the routes of
+  // one agent land in the window they share and the cheaper one goes first.
+  const binding = buckets.filter((b) => b.score !== null).sort(byScore).reverse()[0];
   const prospectives = buckets.map((b) => b.prospective).filter((p): p is number => p !== null);
   const firstUnknown = buckets.find((b) => b.reported === null);
   return {
     status: buckets.map((b) => b.prospectiveStatus).reduce(worseStatus),
     binding: binding?.id ?? null,
-    score: binding?.prospectiveScore ?? null,
+    score: binding?.score ?? null,
     remaining: binding?.remaining ?? null,
     prospective: prospectives.length === buckets.length ? Math.max(...prospectives) : null,
     buckets,
@@ -620,12 +618,12 @@ export function bucketText(b: BucketQuota): string {
 
 /**
  * e.g. "weekly 50% reported + 5 pp reserved (2 workers) + 1.5 pp for this worker = 56.5% prospective
- * (available), 60% of the window elapsed, score +3.5".
+ * (available), 60% of the window elapsed, score +5". The score is the bucket's, before this worker.
  */
 export function candidateBucketText(b: CandidateBucket): string {
   if (b.reported === null || b.prospective === null) return `${displayPool(b.pool)} ${b.note ?? 'usage unknown'}`;
   const reserved = b.reserved > 0 ? ` + ${pointsText(b.reserved)} reserved (${workersText(b.workers)})` : '';
-  return `${displayPool(b.pool)} ${percentText(b.reported)} reported${reserved} + ${pointsText(b.buffer)} for this worker = ${percentText(b.prospective)} prospective (${statusText(b.prospectiveStatus)}), ${clockText(b)}, score ${scoreText(b.prospectiveScore!)}`;
+  return `${displayPool(b.pool)} ${percentText(b.reported)} reported${reserved} + ${pointsText(b.buffer)} for this worker = ${percentText(b.prospective)} prospective (${statusText(b.prospectiveStatus)}), ${clockText(b)}, score ${scoreText(b.score!)}`;
 }
 
 const workersText = (n: number): string => `${n} worker${n === 1 ? '' : 's'}`;

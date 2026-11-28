@@ -29,9 +29,10 @@ lists what every call reads and caches.
   That prospective usage is checked on each bucket separately. Nothing is
   forecast.
 - **Route quota first.** Give each bucket a **pace score**: the share of its
-  window that has elapsed, minus its prospective usage. Capacity that would go
-  unused at the reset scores high; a bucket used faster than its clock scores
-  below zero. In the best bucket, take the most economical eligible route
+  window that has elapsed, minus the usage reported and reserved on it.
+  Capacity that would go unused at the reset scores high; a bucket used faster
+  than its clock scores below zero. In the best bucket, take the most
+  economical eligible route
   whose prospective usage is below the risk threshold; a route over it is
   passed over for the next route in the same bucket, then for the next bucket.
   The score only orders the routes; the thresholds decide what may be used. See
@@ -169,8 +170,12 @@ and 30% left of a month that began yesterday has to last. So each bucket gets
 a **pace score**:
 
 ```text
-score = share of the window that has elapsed (%) - prospective usage (%)
+score = share of the window that has elapsed (%) - reported usage (%) - reserved (pp)
 ```
+
+The score belongs to the bucket: every route that draws on it shares it. The
+buffer of the worker being routed is not part of it; it decides which route
+goes first inside the bucket and whether a threshold is crossed.
 
 Above zero, the bucket is being used more slowly than its clock runs, and the
 difference would go unused at the reset. Below zero, it is being used faster
@@ -181,22 +186,22 @@ In the example a worker is already running on Codex, whose week ends in two
 days; Claude's week began two days ago; Cursor offers Sonnet 5.5 and Gemini 4
 Carbon, twelve days before its month ends:
 
-| Route | Binding bucket | Window elapsed | Reported | Reserved | This worker | Prospective | Score | Status |
+| Route | Binding bucket | Window elapsed | Reported | Reserved | Bucket score | This worker | Prospective | Status |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Codex, Sol (Daily) | Codex weekly | 71.4% | 8% | 2 pp | 1.5 pp | 11.5% | +59.9 | available |
-| Codex, Astra (Frontier) | same | 71.4% | 8% | 2 pp | 2.5 pp | 12.5% | +58.9 | available |
-| Claude Code, Sonnet 5.5 (Daily) | Claude weekly | 28.6% | 30% | 0 | 1.5 pp | 31.5% | -2.9 | available |
-| Claude Code, Opus 5.5 (Advanced) | same | 28.6% | 30% | 0 | 2 pp | 32% | -3.4 | available |
-| Claude Code, Fable 5.2 (Frontier) | Fable weekly | 28.6% | 62% | 0 | 2.5 pp | 64.5% | -35.9 | available |
-| Cursor, Sonnet 5.5 or Gemini 4 Carbon (Daily) | Cursor Other Models | 60% | 84% | 0 | 1.5 pp | 85.5% | -25.5 | caution |
+| Codex, Sol (Daily) | Codex weekly | 71.4% | 8% | 2 pp | +61.4 | 1.5 pp | 11.5% | available |
+| Codex, Astra (Frontier) | same | 71.4% | 8% | 2 pp | +61.4 | 2.5 pp | 12.5% | available |
+| Claude Code, Sonnet 5.5 (Daily) | Claude weekly | 28.6% | 30% | 0 | -1.4 | 1.5 pp | 31.5% | available |
+| Claude Code, Opus 5.5 (Advanced) | same | 28.6% | 30% | 0 | -1.4 | 2 pp | 32% | available |
+| Claude Code, Fable 5.2 (Frontier) | Fable weekly | 28.6% | 62% | 0 | -33.4 | 2.5 pp | 64.5% | available |
+| Cursor, Sonnet 5.5 or Gemini 4 Carbon (Daily) | Cursor Other Models | 60% | 84% | 0 | -24 | 1.5 pp | 85.5% | caution |
 
-- **The highest score comes first.** Codex has used little of a week that is
-  mostly over: +59.9. Claude has 70% left, but of a week that has only begun,
-  and is slightly ahead of its clock: -2.9. A route on several windows is
-  ranked by its lowest-scoring one, its binding bucket.
+- **The bucket with the highest score comes first.** Codex has used little
+  of a week that is mostly over: +61.4. Claude has 70% left, but of a week
+  that has only begun, and is slightly ahead of its clock: -1.4. A route on
+  several windows is ranked by its lowest-scoring one, its binding bucket.
 - **Inside a bucket the most economical route wins.** Sol reserves 1.5
-  points, Astra 2.5, so Sol scores a point higher and goes first. A stronger
-  model is not preferred when a cheaper one meets the needs.
+  points, Astra 2.5: Sol goes first. A stronger model is not preferred when a
+  cheaper one meets the needs.
 - **The score orders, the thresholds decide.** They apply to the prospective
   usage, whatever the score. Below 85% is available. From 85% to below 90% is
   caution: used only when nothing is available, with a warning. Cursor's
@@ -234,13 +239,13 @@ The route comes back with launch arguments and the reasons behind it. Without
 
 ```text
 daily → codex · gpt-6.1-sol · medium (high confidence)
-  codex gpt-6.1-sol: weekly 8% reported + 2 pp reserved (1 worker) + 1.5 pp for this worker = 11.5% prospective (available), 71.43% of the window elapsed, score +59.93, resets in 2d
+  codex gpt-6.1-sol: weekly 8% reported + 2 pp reserved (1 worker) + 1.5 pp for this worker = 11.5% prospective (available), 71.43% of the window elapsed, score +61.43, resets in 2d
   needs coding=mid agentic=mid reasoning=low; eligible routes: 7 across all cost tiers
   cost: daily ($4.00/M blended, maker price)
   coding 79.8 measured, agentic 75.5 measured, reasoning 88.7 measured
   effort: medium from moderate effort demand (balanced policy), passed as --effort
-  selection: quota bucket codex weekly has pace score +59.93 with this worker (71.43% of the window elapsed - 11.5% prospective usage; bucket 1 of 4 with an eligible route); most economical eligible route in it below the 85% caution threshold
-  next best: codex gpt-6-astra (weekly 12.5% prospective, available, weekly pace score +58.93, $20.00/M blended)
+  selection: quota bucket codex weekly has pace score +61.43 (71.43% of the window elapsed - 10% effective usage; bucket 1 of 4 with an eligible route); most economical eligible route in it below the 85% caution threshold
+  next best: codex gpt-6-astra (weekly 12.5% prospective, available, weekly pace score +61.43, $20.00/M blended)
   skipped: …
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
 orca orchestration worker-start --spec "<task>" --agent codex --model gpt-6.1-sol --effort medium

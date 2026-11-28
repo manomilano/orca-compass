@@ -224,13 +224,13 @@ Text output (illustrative; values vary):
 
 ```text
 daily → codex · gpt-6.1-terra · medium (high confidence)
-  codex gpt-6.1-terra: weekly 20% reported + 1.5 pp reserved (1 worker) + 1.5 pp for this worker = 23% prospective (available), 28.57% of the window elapsed, score +5.57, resets in 5d
+  codex gpt-6.1-terra: weekly 20% reported + 1.5 pp reserved (1 worker) + 1.5 pp for this worker = 23% prospective (available), 28.57% of the window elapsed, score +7.07, resets in 5d
   needs coding=low agentic=low reasoning=low from tier daily; eligible routes: 9 across all cost tiers
   cost: daily ($2.00/M blended, maker price)
   coding 77.5 measured, agentic 70 measured, reasoning 78 measured
   effort: medium from tier default, passed as --effort
-  selection: quota bucket codex weekly has pace score +5.57 with this worker (28.57% of the window elapsed - 23% prospective usage; bucket 1 of 2 with an eligible route); most economical eligible route in it below the 85% caution threshold
-  next best: codex gpt-6.1-sol (weekly 23% prospective, available, weekly pace score +5.57, $4.00/M blended)
+  selection: quota bucket codex weekly has pace score +7.07 (28.57% of the window elapsed - 21.5% effective usage; bucket 1 of 2 with an eligible route); most economical eligible route in it below the 85% caution threshold
+  next best: codex gpt-6.1-sol (weekly 23% prospective, available, weekly pace score +7.07, $4.00/M blended)
   skipped: grok (not enabled in Orca), opencode (last resort: used only when no other agent can take the job)
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
 orca orchestration worker-start --spec "<task>" --agent codex --model gpt-6.1-terra --effort medium
@@ -267,7 +267,7 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 | `launchArgs` | Array to append to `orca orchestration worker-start --spec "<task>"`, one argument per element |
 | `launch` | Readable template with a `<task>` placeholder; not shell-escaped, not for automation; `null` without a route |
 | `confidence` | `high`, `medium`, `low` |
-| `quota` | The route's quota: `status` (the most restrictive prospective status), `binding` (the bucket with the lowest [pace score](tiers-and-routing.md#pace-score) with this worker), `score` (that score: what the route is ranked by), `remaining`, `prospective`, and `buckets`: for every bucket the route draws on `id`, `pool`, `reported`, `reserved`, `workers`, `effective`, `remaining`, `elapsed` (percent of the window elapsed at the snapshot, or `null` without a reset time), `score`, `buffer`, `prospective`, `prospectiveStatus`, `prospectiveScore`, `resetsAt` (or `null`), `snapshotAt`, `stale`. `null` for a route without a usage window |
+| `quota` | The route's quota: `status` (the most restrictive prospective status), `binding` (the bucket with the lowest [pace score](tiers-and-routing.md#pace-score)), `score` (that score, before this worker: what the route is ranked by), `remaining`, `prospective`, and `buckets`: for every bucket the route draws on `id`, `pool`, `reported`, `reserved`, `workers`, `effective`, `remaining`, `elapsed` (percent of the window elapsed at the snapshot, or `null` without a reset time), `score`, `buffer`, `prospective`, `prospectiveStatus`, `resetsAt` (or `null`), `snapshotAt`, `stale`. `null` for a route without a usage window |
 | `reservation` | With `ok`: `{ id, state: "pending", buckets: [{ bucket, percentPoints }], expiresAt }`. Absent with `--dry-run` and for a route without a usage window |
 | `buckets` | Every quota bucket of the agents considered, highest pace score first, with the same reported, reserved, effective, `elapsed` and `score` fields |
 | `options` | With `decide`: `wait` (`{ until?, reason }` or `null`; `until` only when a reset time is reported), `use` and `lower` (routes with `agent`, `model`, `effort`, `tier`, `quota`, `reason`, the `use` flag that takes them, optional `lastResort: true` for last-resort agents, and for `lower` the `shortfall`). A preference held back only by `preferRiskLimit` that automatic routing never offers (unranked, older release, or effort variant) comes first under `use` with `preferred: true`, plus `coverageNote` when its coverage is unknown |
