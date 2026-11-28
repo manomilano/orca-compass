@@ -396,7 +396,7 @@ constraints. Do not assume `none` satisfies a user's exact effort or model reque
 {
   "status": "ok",
   "confidence": "low",
-  "quota": { "status": "unknown", "binding": null, "remaining": null, "prospective": null, "buckets": [] },
+  "quota": { "status": "unknown", "binding": null, "score": null, "remaining": null, "prospective": null, "buckets": [] },
   "reasons": ["claude claude-haiku-5-5: usage unknown (Orca not reachable)"],
   "warnings": ["usage of claude is unknown: usage unknown (Orca not reachable); routed without a quota check"]
 }

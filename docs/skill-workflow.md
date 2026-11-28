@@ -137,10 +137,12 @@ Valid explicit effort levels are `none`, `minimal`, `low`, `medium`, `high`,
 exit 1. If no route supports the exact requested level, ask the user or route
 without `--effort`.
 
-Routing is quota first: the quota bucket with the most capacity left decides,
-and in it the most economical eligible route below the risk threshold is
-taken. Usage is what Orca reports plus what is reserved for workers already
-routed, plus this worker's own buffer; nothing is forecast. A quota is
+Routing is quota first: the quota bucket with the highest
+[pace score](tiers-and-routing.md#pace-score) decides (the share of its window
+that has elapsed minus its usage), and in it the most economical eligible
+route below the risk threshold is taken. Usage is what Orca reports plus what
+is reserved for workers already routed, plus this worker's own buffer; nothing
+is forecast. The score only orders routes: a negative one is no warning. A quota is
 exhausted only when Orca reports it as 100% used. A pick in the caution range
 (85% to below 90%) carries a warning; relay it. From 90% nothing is picked
 automatically. Prices never change evidence scores or need cuts.

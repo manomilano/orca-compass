@@ -148,7 +148,7 @@ your environment):
 
 ```text
 light → claude · claude-haiku-5-5 · medium (high confidence)
-  claude claude-haiku-5-5: weekly 20% reported + 0.5 pp for this worker = 20.5% prospective (available), resets in 3d
+  claude claude-haiku-5-5: weekly 20% reported + 0.5 pp for this worker = 20.5% prospective (available), 57.14% of the window elapsed, score +36.64, resets in 3d
   cost: light ($0.20/M blended, maker price)
   effort: medium from tier default, passed as --effort
   reserved rsv_3f9a1c2b7d10: weekly +0.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
@@ -156,7 +156,8 @@ orca orchestration worker-start --spec "<task>" --agent claude --model claude-ha
 ```
 
 The first word is the pick's cost tier. It is `light` here because a
-Light-cost model covers an everyday job and its quota had the most room; a
+Light-cost model covers an everyday job and its quota had the best pace
+score (the most capacity to spare for the time left in its window); a
 cheaper covering tier is not a downgrade. The `reserved` line is the quota
 this route set aside for its worker; `--dry-run` routes without reserving.
 

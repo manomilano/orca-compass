@@ -215,9 +215,12 @@ Ask the user before relaxing or removing their explicit effort requirement.
    can apply the effort. For every quota bucket a route draws on (provider,
    account and usage window) it adds up `reported` usage, what is `reserved`
    for workers already allocated, and the `buffer` this worker would reserve:
-   the `prospective` usage. The bucket with the most capacity left comes
-   first; in it the most economical eligible route below the risk threshold is
-   taken. Below 85% is available, 85% to below 90% is caution (used only when
+   the `prospective` usage. Each bucket gets a pace score: the percent of its
+   window that has elapsed minus that usage (`score`; positive is capacity
+   that would go unused at the reset, negative is usage ahead of the clock).
+   The bucket with the highest score comes first; in it the most economical
+   eligible route below the risk threshold is taken. The score only orders
+   routes: a negative score is not a warning and blocks nothing. Below 85% is available, 85% to below 90% is caution (used only when
    nothing is available, with a warning), 90% and above is never routed
    automatically. A quota is exhausted only at 100% reported usage.
    Parse JSON and inspect `status`, `reasons`, `warnings`, `confidence`,
@@ -391,8 +394,10 @@ Ask the user before relaxing or removing their explicit effort requirement.
   `ranking` and `tiers` list it as `unranked` with no price, and it never
   competes with ranked models in any cost tier.
 - `quota` holds, for each bucket the route draws on, `reported`, `reserved`,
-  `effective`, `buffer` and `prospective` usage and its status; `buckets`
-  lists every quota bucket considered, most capacity left first.
+  `effective`, `buffer` and `prospective` usage, its status, and the pace
+  score (`elapsed`, `score`, `prospectiveScore`); `quota.score` is what the
+  route was ranked by. `buckets` lists every quota bucket considered, highest
+  pace score first.
 
 Use `orcacompass status --json` to inspect discovery, pools, live reservations, and skipped agents
 (each skipped agent carries its reason, such as `excluded by config` or

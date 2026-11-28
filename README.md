@@ -38,9 +38,10 @@ as an Agent Skill backed by a small TypeScript CLI.
 3. **It routes by quota, on what is known now.** Only models that meet all three
    needs and can apply the effort are eligible. For each quota a route draws
    on, it adds up the usage Orca reports, what is reserved for workers already
-   routed, and this worker's own buffer. The quota with the most capacity left
-   comes first, and in it the most economical eligible model. Nothing is
-   forecast.
+   routed, and this worker's own buffer, and compares the total with how much
+   of the quota's window has passed. The quota with the most capacity to
+   spare for the time it has left comes first, and in it the most economical
+   eligible model. Nothing is forecast.
 4. **It reserves what it hands out.** Each routed worker holds a small,
    per-quota reservation until Orca's usage covers it, so parallel routes
    cannot overbook a quota. When no route is below the risk threshold (90% by
@@ -154,7 +155,7 @@ For example, a routing decision can look like this (illustrative numbers, shorte
 ```text
 $ orcacompass route --tier advanced
 daily → claude · claude-sonnet-5-5 · medium (high confidence)
-  claude claude-sonnet-5-5: weekly 40% reported + 1.5 pp reserved (1 worker) + 1.5 pp for this worker = 43% prospective (available), resets in 2d
+  claude claude-sonnet-5-5: weekly 40% reported + 1.5 pp reserved (1 worker) + 1.5 pp for this worker = 43% prospective (available), 71.43% of the window elapsed, score +28.43, resets in 2d
   cost: daily ($4.00/M blended, maker price)
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
 ```

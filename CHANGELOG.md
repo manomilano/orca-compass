@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Quota buckets are ranked by a pace score instead of the capacity left.**
+  Windows of different lengths (a five-hour session, a week, a month) were
+  compared by the raw percentage left, so 30% left of a week that ends tonight
+  ranked the same as 30% left of a month that began yesterday. Each bucket now
+  scores `elapsed - usage`: the percent of its window that has passed, minus
+  the reported usage, what is reserved and the worker's own buffer. Capacity
+  that would go unused at the reset ranks first; a bucket used faster than its
+  clock ranks after it. The score is a difference held between -100 and 100,
+  not a projection, and it only orders routes: the risk thresholds, the
+  reservations and the choice of the most economical route inside a bucket
+  are unchanged. A route on several windows is ranked by its lowest-scoring
+  one. A window Orca reports without a reset time or a length is scored on the
+  capacity it has left, as before, and a window Orca does not report is not
+  counted. The clock is read at the snapshot, like the usage. `status`, the
+  route reasons and the `selection:` line show the clock and the score; the
+  JSON adds `elapsed` and `score` to every bucket, `prospectiveScore` to a
+  route's buckets and `score` to `quota`. Because the worker's own buffer is
+  part of the score, a route that reserves less can come before a route in a
+  bucket that scores slightly higher.
+
 ## 0.2.6
 
 - **Routing is quota first, and no longer forecasts usage.** The headroom

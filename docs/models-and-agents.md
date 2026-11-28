@@ -98,7 +98,7 @@ Each model has two separate profiles:
 The job's needs and effort select the eligible models, from every cost tier.
 Their routes are [ranked](tiers-and-routing.md#ranking-covering-routes) by
 [quota](tiers-and-routing.md#quota-reservations-and-risk): the bucket with the
-most capacity left comes first, and in it the most economical route.
+highest pace score comes first, and in it the most economical route.
 `orcacompass ranking` shows the evidence and `orcacompass tiers`
 shows the cost tiers. Cursor `auto` has no profile and is only offered as an option.
 See [How it works](how-it-works.md) for a worked example and

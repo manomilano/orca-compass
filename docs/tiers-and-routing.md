@@ -203,13 +203,16 @@ ordered by:
    then *caution*, then routes whose usage is unknown, then routes without a
    usage window (pay per use, local). Routes at high risk, fully reserved or
    exhausted come last and are never picked automatically.
-2. **Remaining capacity.** The quota bucket with the most effective capacity
-   left comes first. A route that draws on several windows is ranked by its
-   most restrictive one, its **binding bucket**.
-3. **Economy, inside one bucket.** The route that reserves the fewest
-   percentage points comes first (a Daily model before a Frontier one at the
-   same effort), then the lower blended price. A model is not preferred for
-   being stronger than the job needs.
+2. **Pace score.** The route whose quota bucket has the highest
+   [pace score](#pace-score) with this worker comes first: the share of the
+   window that has elapsed minus the prospective usage. A route that draws on
+   several windows is ranked by its lowest-scoring one, its **binding
+   bucket**.
+3. **Economy, inside one bucket.** The score already counts the worker's own
+   buffer, so the route that reserves the fewest percentage points comes first
+   (a Daily model before a Frontier one at the same effort), then the lower
+   blended price. A model is not preferred for being stronger than the job
+   needs.
 4. Ties: higher usage confidence, stronger evidence, the higher need-weighted
    score, a standard model before a fast variant, the newer release, then
    agent and model id, so equal inputs always give the same route.
@@ -220,14 +223,16 @@ Frontier worker reserving 2.5 points may cross 85% where a Daily worker
 reserving 1.5 does not.
 
 A route that returns this pick adds a line such as `selection: quota bucket
-codex weekly has 80% effective capacity left (bucket 2 of 3 with an eligible
-route); most economical eligible route in it below the 85% caution threshold`
-to its reasons, and `next best` names the runner-up.
+codex weekly has pace score +38.5 with this worker (60% of the window elapsed
+- 21.5% prospective usage; bucket 2 of 3 with an eligible route); most
+economical eligible route in it below the 85% caution threshold` to its
+reasons, and `next best` names the runner-up.
 
 ## Quota buckets, reservations and risk {#quota-reservations-and-risk}
 
 OrcaCompass does not forecast how much quota you will use. It routes on what
-Orca reports now and on what is reserved now.
+Orca reports now, on what is reserved now, and on how much of each window has
+passed.
 
 ### Buckets
 
@@ -258,6 +263,59 @@ A window without a reset time (Orca reports `0` or `null` before a window has
 started) keeps its usage and simply has no reset time. A window whose reset
 passed since the snapshot, a snapshot more than four times `usageStaleMinutes`
 old, and a window Orca gave no number for are **unknown**.
+
+### Pace score {#pace-score}
+
+Windows differ in length: Claude and Codex have a five-hour session and a
+week, Cursor a month. The percentage left does not compare them. 30% left of a
+week that ends tonight is about to be lost; 30% left of a month that began
+yesterday has to last. The pace score puts every window on one scale by
+comparing its usage with its clock:
+
+```text
+elapsed = 100 × (1 - time until the reset / length of the window)
+score   = elapsed - reported - reserved - this worker's buffer
+```
+
+| Score | Meaning |
+| --- | --- |
+| Above 0 | Used more slowly than the clock runs. The difference is capacity that would go unused at the reset: the higher, the sooner it should be used |
+| 0 | Exactly on pace, for example an untouched window whose clock has just started |
+| Below 0 | Used faster than the clock runs. Still usable, and ranked after the buckets that have capacity to spare |
+
+Three windows side by side:
+
+| Window | Time until the reset | Elapsed | Usage and buffers | Score |
+| --- | --- | ---: | ---: | ---: |
+| 5-hour session | 5 hours | 0% | 0% | 0 |
+| Week | 11.8 hours | 93% | 13% | +80 |
+| 30-day month | 705.6 hours | 2% | 25% | -23 |
+
+The week is taken first, then the session, then the month.
+
+- **It is a difference, not a forecast.** It stays between -100 and 100. It is
+  never a ratio such as "on pace for 300%", which early in a window turns a
+  few percent of usage into a very large number.
+- **It orders routes and holds nothing back.** A negative score does not make
+  a bucket caution, high risk or exhausted, and a high score does not lift a
+  bucket over a threshold: 92% used in a window that is 95% over scores +3 and
+  is still high risk. [Risk thresholds](#risk-thresholds) read the usage alone.
+- **The clock is read at the snapshot,** like the usage, so time passing since
+  Orca's last reading does not make an old number look better.
+- **A window without a clock is scored on the capacity it has left.** When
+  Orca reports a window without a reset time or without a length, it counts as
+  fully elapsed: `score = 100 - reported - reserved - buffer`, the capacity
+  left, which is how every bucket was ranked before pace scores. An untouched
+  window that has not started scores close to +100, so it does not hold its
+  route back and the route's other windows rank it. A window Orca does not
+  report at all (Codex's session between two sessions, for example) is not
+  counted.
+- A bucket whose usage is **unknown** has no score. Its route is ranked by
+  the buckets that have one and counts as unknown.
+
+`orcacompass status` prints the clock and the score of every bucket, and the
+JSON carries them as `elapsed` and `score` (for a route, `prospectiveScore`
+on each bucket and `score` on its quota).
 
 ### Reservations {#reservations}
 

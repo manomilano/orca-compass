@@ -27,7 +27,7 @@ const waypoints: Waypoint[] = [
   },
   {
     title: 'Choose a route',
-    text: [{ value: 'Among the routes that can take the job, the quota with the most room left comes first, then the most economical model on it.' }],
+    text: [{ value: 'Among the routes that can take the job, the quota with the most capacity to spare for the time left in its window comes first, then the most economical model on it.' }],
     link: { href: '/tiers-and-routing#ranking-covering-routes', label: 'Routing rules' },
   },
   {
