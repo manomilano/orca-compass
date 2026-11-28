@@ -19,6 +19,27 @@
   counted. The clock is read at the snapshot, like the usage. `status`, the
   route reasons and the `selection:` line show the clock and the score; the
   JSON adds `elapsed` and `score` to every bucket and `score` to `quota`.
+- **Cost tiers have names of their own: `economy`, `standard`, `premium` and
+  `xpremium`.** They shared `light`, `daily`, `advanced` and `frontier` with
+  the tier a job requests and with the evidence class, so one model could be
+  `daily` by price and `frontier` by strength. Those four words now name only
+  the job tier (`--tier`, `requestedTier`, preferences, `defaultEffort`) and
+  the strength of a model (axis bands, evidence class, evidence cuts). With
+  the default `costBands`, `economy` is under $1 per million blended tokens,
+  `standard` $1 to under $5, `premium` $5 to under $12 and `xpremium` $12 and
+  up; each cost tier corresponds to the tier at the same step. The new names
+  appear in `tiers`, `ranking`, `status` (`(standard cost tier)`), the route
+  reasons (`cost: standard ($4.00/M blended, maker price)`), the upgrade
+  messages, the JSON `tier` of a decision, of its `alternatives` and of its
+  `options`, `quality.cost.tier`, the rows of the buffer table
+  (`reservations.buffers`; `minimal` keeps its name) and the `tier` of a
+  reservation record. Config files and stored reservation records that use
+  the old names are still read: in `tierOverrides`, `reservations.buffers`,
+  `reservations.overrides[].buffers` and `reservations.modelTiers` an old
+  name means the cost tier at the same step. The text output of `route` now
+  starts with the requested tier (`advanced → codex · gpt-6.1-sol · medium`)
+  instead of the pick's cost tier, which is on the `cost:` line.
+  `placements.json` is schema 6 and is rebuilt once, on the first run.
 
 ## 0.2.6
 

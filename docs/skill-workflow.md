@@ -92,8 +92,9 @@ demand or the need. A rename across fifty files can be `low`; a subtle race in
 one file can be `high`. Costly failure also calls for tests and review in the
 task spec.
 
-Full tier and demand tables: [Tiers and routing](tiers-and-routing.md#the-four-tiers)
-and [Effort](effort.md#reasoning-demand).
+Full need, tier and demand tables:
+[Tiers and routing](tiers-and-routing.md#needs-and-ranking) and
+[Effort](effort.md#reasoning-demand).
 
 ### 2. Route
 
@@ -222,7 +223,7 @@ closed when Orca reports it finished.
 | --- | --- |
 | `downgraded: true` | Only for a route chosen explicitly (a preferred model, or `--use`). Mention the downgrade and reason in the worker's task spec. Effort is not raised to make up for a weaker model; narrow the task or add checks |
 | `coverageNote` | The preferred or `--use` model has no benchmark data on an axis the job needs, so task coverage could not be verified. Not a downgrade. Mention it in the worker's task spec and add checks |
-| `upgraded: true` | Surface the warning. No route at or below the requested tier is eligible, so a pricier cost tier was used. See [Outcomes](tiers-and-routing.md#outcomes-ok-decide-none) |
+| `upgraded: true` | Surface the warning. No route at or below the cost tier at the step of the requested tier is eligible (`standard` for a `daily` job), so a pricier cost tier was used. See [Outcomes](tiers-and-routing.md#outcomes-ok-decide-none) |
 | warning `<window> quota would be N% used with this worker (caution); …` | The pick is in the caution range because no route was available below it (`riskThresholds`). Relay it and keep the job small |
 | warning `usage of <agent> is unknown: …` | The route was taken without a quota check. Say so |
 | `effort.applied` | `flag`, `model-id`, or `provider-default` (the agent decides). Never claim an effort was set when it is `provider-default` |
@@ -270,10 +271,12 @@ that decision's arguments.
 Inspect `quality` for evidence class, cost (`tier`, `blended`, `source`),
 coverage, shortfall, overshoot, axis scores and evidence. Labels include
 `measured`, `partial`, `estimated`, `assumed` and `unranked`; estimated and
-assumed placements are provisional. A cheaper covering pick is not a
-downgrade. Price uses a 3:1 input/output blend with default `costBands`
-`[1, 5, 12]`; user overrides precede price, then family/model-line hints,
-provider lineup and evidence class provide fallbacks.
+assumed placements are provisional. The cost `tier` is `economy`, `standard`,
+`premium` or `xpremium`, names kept apart from the tier a job requests and
+from the evidence class. A cheaper covering pick is not a downgrade. Price
+uses a 3:1 input/output blend with default `costBands` `[1, 5, 12]`; user
+overrides precede price, then family/model-line hints, provider lineup and
+evidence class provide fallbacks.
 
 Use `orcacompass status --json` for discovery, usage pools and skips,
 `orcacompass rejected` for saved refusals, and `orcacompass rejected --clear`

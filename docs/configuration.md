@@ -48,7 +48,7 @@ milliseconds), and `models`: an array of `{ "id": "..." }` objects with an optio
 provider `label` (Cursor keeps its labels, including `NO ZDR`). They store provider
 observations only. Computed tiers live in `placements.json`, which records the
 OrcaCompass version and the placement keys of the configuration
-(`tierOverrides`, `costBands`) in `builtWith` (schema 5), so a change
+(`tierOverrides`, `costBands`) in `builtWith` (schema 6), so a change
 to any of them rebuilds it. OrcaCompass reads usage on each run and keeps
 worker reservations until Orca's usage covers them. User preferences remain in
 `config.json`.
@@ -87,6 +87,19 @@ present they produce a warning and are ignored; use `costBands` and
 `evidenceTtlHours` instead.
 :::
 
+::: info Earlier cost tier names
+The cost tiers are `economy`, `standard`, `premium` and `xpremium`. They used
+to share the tier names `light`, `daily`, `advanced` and `frontier`, and a
+config written then is still read: as a value of `tierOverrides` or
+`reservations.modelTiers`, and as a row name in `reservations.buffers` or
+`reservations.overrides[].buffers`, each old name means the cost tier at the
+same step (`light` is `economy`, `daily` is `standard`, `advanced` is
+`premium`, `frontier` is `xpremium`). Any other value is a config error, such
+as `tierOverrides.grok-4.7 must be one of economy, standard, premium, xpremium
+(got "huge")`. The keys of `pins` and `defaultEffort` are job tiers and keep
+the names `light` to `frontier`.
+:::
+
 ## Keys and defaults
 
 ### Which agents and models
@@ -99,7 +112,7 @@ present they produce a warning and are ignored; use `costBands` and
 | `preferRiskLimit` | `90` | A favorite is skipped once its prospective usage (reported + reserved + its own buffer) reaches `min(preferRiskLimit, 100)` on a quota it draws on, and never takes a fully `reserved` quota. Values above `100` are accepted for compatibility but capped at `100` at route time; values above `riskThresholds.highPercent` warn on load and keep a favorite in use in the high-risk range (below 100%) | `prefer --risk-limit` |
 | `banModels` | `[]` | Model ids or families never routed | `ban`, `unban` |
 | `lastResortAgents` | `["opencode"]` | Agents used only when no other agent can take the job (instead of waiting, never ahead of a route the Orchestrator could still use). `--agent <id>` or a preference for the tier lifts it; `[]` makes them ordinary | by hand |
-| `tierOverrides` | `{}` | Model id or family to a tier: `{ "gemma4:12b": "light", "grok": "daily" }`. Sets the cost tier, leaving a model's own evidence bands and coverage unchanged. A model with no scores of its own and a known maker also inherits assumed scores through the override; with no known maker it stays unranked. An `auto` override is ignored with a warning | by hand |
+| `tierOverrides` | `{}` | Model id or family to a cost tier (`economy`, `standard`, `premium` or `xpremium`): `{ "gemma4:12b": "economy", "grok": "standard" }`. Sets the cost tier, leaving a model's own evidence bands and coverage unchanged. A model with no scores of its own and a known maker also inherits assumed scores through the override; with no known maker it stays unranked. An `auto` override is ignored with a warning | by hand |
 | `excludeNoZdr` | `false` | Exclude models marked no-ZDR (zero data retention). Relies on Cursor's `NO ZDR` labels only | by hand |
 | `cursorAuto` | `true` | List Cursor `auto` as an option when the decision comes back to the Orchestrator. It is never routed on its own | by hand |
 
@@ -121,7 +134,7 @@ exhaustion is always 100% reported usage.
 | --- | --- | --- |
 | `reservations.buffers` | the table below | Percentage points a worker reserves on each quota bucket it draws on, by buffer tier (row) and effort (column). Given cells replace the defaults; the rest keep theirs |
 | `reservations.overrides` | `[]` | Changes for some workers or buckets, applied in order. Each rule matches by any of `agent`, `plan` (Orca's plan type, such as `max_5x`) and `pool` (a usage window, such as `session` or `bucket:Other Models`), and gives a `scale` (between `0` and `100`) to multiply by, `buffers` cells to replace, or both |
-| `reservations.modelTiers` | `{}` | Model id or family to a buffer tier, when a model should reserve another row than its cost tier's: `{ "claude-haiku-5-5": "minimal" }` |
+| `reservations.modelTiers` | `{}` | Model id or family to a buffer tier (`minimal` or a cost tier), when a model should reserve another row than its cost tier's: `{ "claude-haiku-5-5": "minimal" }` |
 | `reservations.pendingMinutes` | `10` | A reservation whose launch nobody confirmed (`verify`) is abandoned after this long (`inferred: true`), then released by the next fresh usage snapshot unless later proof (live worker list, late `verify`, or explicit `release`) overrides it |
 | `reservations.settleSeconds` | `60` | A finished worker's reservation is released, window by window, by readings with valid percentages that Orca took at least this long after the worker ended (a window Claude's live session carries forward unchanged waits at least 20 minutes) |
 | `reservations.maxRunningHours` | `24` | A running reservation is closed (`inferred: true`) after this long, in case its worker was never released and Orca no longer lists it. A worker Orca confirms is still live is never closed (and revives a timeout-inferred end). A finished record still held is dropped seven days after the worker ended |
@@ -131,13 +144,13 @@ Default `buffers`, in percentage points per worker:
 | Buffer tier | `low` | `medium` | `high` | `xhigh` |
 | --- | ---: | ---: | ---: | ---: |
 | `minimal` | 0.5 | 0.5 | 0.75 | 1.0 |
-| `light` | 0.5 | 1.0 | 1.25 | 1.5 |
-| `daily` | 1.0 | 1.5 | 1.75 | 2.0 |
-| `advanced` | 1.5 | 2.0 | 2.5 | 3.0 |
-| `frontier` | 2.0 | 2.5 | 3.0 | 3.5 |
+| `economy` | 0.5 | 1.0 | 1.25 | 1.5 |
+| `standard` | 1.0 | 1.5 | 1.75 | 2.0 |
+| `premium` | 1.5 | 2.0 | 2.5 | 3.0 |
+| `xpremium` | 2.0 | 2.5 | 3.0 | 3.5 |
 
 A model reserves the row of its cost tier. No model uses `minimal` unless
-`modelTiers` maps it there; a model without a cost tier uses `frontier`.
+`modelTiers` maps it there; a model without a cost tier uses `xpremium`.
 Efforts `none` and `minimal` use the `low` column and `max` uses `xhigh`.
 The values are starting heuristics, not measured token costs: compare them
 with how much your usage really moves per worker and adjust. A 5-hour session
@@ -147,7 +160,7 @@ it; an override can say so:
 ```json
 {
   "reservations": {
-    "buffers": { "frontier": { "xhigh": 4 } },
+    "buffers": { "xpremium": { "xhigh": 4 } },
     "overrides": [
       { "agent": "claude", "pool": "session", "scale": 3 },
       { "agent": "claude", "plan": "max_20x", "scale": 0.5 }
@@ -186,7 +199,7 @@ the spelling `xhigh` (the `--effort` flag also accepts `extra-high`).
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `costBands` | `[1, 5, 12]` | USD per million blended tokens: Light below 1, Daily below 5, Advanced below 12, Frontier at or above 12; blend `(3 × input + output) / 4` |
+| `costBands` | `[1, 5, 12]` | USD per million blended tokens: `economy` below 1, `standard` below 5, `premium` below 12, `xpremium` at or above 12; blend `(3 × input + output) / 4` |
 | `evidenceTtlHours` | `24` | Manifest check interval |
 | `placementsTtlHours` | `5` | Placement cache lifetime; `0` rebuilds on every command. Changed snapshot or placement settings rebuild it, and `refresh` forces a rebuild |
 | `rejectionTtlHours` | `168` | How long a model an agent refused at launch (found by `verify`) is skipped |
@@ -201,7 +214,7 @@ A hand-written config (illustrative):
   "pins": { "daily": { "agent": "codex" } },
   "preferRiskLimit": 95,
   "banModels": ["claude-haiku"],
-  "tierOverrides": { "gemma4:12b": "light" },
+  "tierOverrides": { "gemma4:12b": "economy" },
   "effortPolicy": "quality"
 }
 ```
@@ -211,14 +224,14 @@ This config:
 - excludes Grok Build and all Haiku models;
 - prefers Codex for everyday jobs while its usage, with reserved workers and
   one more, stays below 95% on every quota it draws on;
-- treats a local Gemma model as Light;
+- treats a local Gemma model as economy cost;
 - gives high as well as exceptional demand `xhigh`.
 
 ::: details The shipped config.example.json
 [`config.example.json`](https://github.com/manomilano/orca-compass/blob/main/config.example.json)
 shows a typical setup rather than the defaults. It limits routing to Claude,
 Codex and Cursor (`allowAgents`), pins Claude Sonnet for Daily and adds one tier
-override (treating `grok-4.7` as Advanced cost without changing its evidence).
+override (treating `grok-4.7` as premium cost without changing its evidence).
 Remove the agent restriction, pin and override to keep automatic selection. The
 other keys it lists are at their defaults, and keys it omits (`effortPolicy`,
 `placementsTtlHours`, `rejectionTtlHours`, `lastResortAgents`) keep theirs.

@@ -43,7 +43,7 @@ orcacompass route --tier daily --demand moderate --tier-reason "Familiar validat
   "requestedTier": "daily",
   "needs": { "coding": "low", "agentic": "low", "reasoning": "low" },
   "needsSource": "tier",
-  "tier": "light",
+  "tier": "economy",
   "downgraded": false,
   "upgraded": false,
   "route": { "agent": "claude", "model": "claude-haiku-5-5", "effort": "medium" },
@@ -54,8 +54,10 @@ orcacompass route --tier daily --demand moderate --tier-reason "Familiar validat
 }
 ```
 
-`tier` is the pick's cost tier. It is `light` here because a Light-cost model
-covers the `low` needs; a cheaper covering tier is not a downgrade.
+`requestedTier` is the tier that was asked for; `tier` is the pick's cost
+tier, which has names of its own (`economy`, `standard`, `premium`,
+`xpremium`). It is `economy` here because an economy-cost model covers the
+`low` needs; a cheaper covering cost tier is not a downgrade.
 `reservation` is the quota this route set aside for its worker: one
 percentage point of Claude's weekly window, counted by every later route until
 Orca's usage covers it.
@@ -173,7 +175,7 @@ of each option):
     "wait": { "until": 1793282400000, "reason": "the earliest quota reset is in 14h" },
     "use": [],
     "lower": [
-      { "agent": "claude", "model": "claude-sonnet-5-5", "effort": "high", "tier": "daily", "shortfall": "below need on agentic (78.2 < 80)", "reason": "weekly 51.75% prospective, available", "use": "--use claude/claude-sonnet-5-5" }
+      { "agent": "claude", "model": "claude-sonnet-5-5", "effort": "high", "tier": "standard", "shortfall": "below need on agentic (78.2 < 80)", "reason": "weekly 51.75% prospective, available", "use": "--use claude/claude-sonnet-5-5" }
     ]
   }
 }
@@ -199,7 +201,7 @@ orcacompass route --need coding=mid,agentic=high,reasoning=high --demand high --
 ```json
 {
   "status": "ok",
-  "tier": "daily",
+  "tier": "standard",
   "downgraded": true,
   "route": { "agent": "claude", "model": "claude-sonnet-5-5", "effort": "high" },
   "warnings": ["claude-sonnet-5-5 falls short of the job's needs by 1 band step (agentic); effort is not raised to make up for it: split the job or add stronger checks"]
@@ -413,7 +415,7 @@ reason.
 ```json
 {
   "status": "ok",
-  "tier": "light",
+  "tier": "economy",
   "downgraded": false,
   "upgraded": false,
   "quota": { "status": "caution", "prospective": 87.5 },
@@ -429,8 +431,9 @@ automatically and the result is `decide`; follow
 launch arguments to use. A pick from a pricier cost tier than expected needs no
 warning: its quota had more room, and `reasons` shows its `selection` line
 and the `next best` route. `upgraded` is `true` only when no route at or
-below the requested tier is eligible; its warning reads
-`no model in the <tier> cost tier covers the job; using <tier>`. See
+below the cost tier at the step of the requested tier is eligible (`standard`
+for this `daily` job); its warning then reads
+`no model in the standard cost tier covers the job; using premium`. See
 [troubleshooting](troubleshooting.md#a-route-says-decide-or-none).
 
 ## 8. Inspect the decision's inputs
@@ -455,13 +458,13 @@ orcacompass ranking --axis coding
 **Illustrative `tiers` text excerpt** (… model rows):
 
 ```text
-cost: light < $1 ≤ daily < $5 ≤ advanced < $12 ≤ frontier (per million tokens, 3:1 blended)
+cost: economy < $1 ≤ standard < $5 ≤ premium < $12 ≤ xpremium (per million tokens, 3:1 blended)
 ```
 
 **Illustrative `ranking --axis coding` text excerpt** (… other model rows):
 
 ```text
-gpt-6.1-sol  daily $4.00/M price  evidence frontier  coding 79.8 A measured(5)  agents: codex
+gpt-6.1-sol  standard $4.00/M price  evidence frontier  coding 79.8 A measured(5)  agents: codex
 ```
 
 **Next:** use `status` for availability and usage, `tiers` for cost grouping,

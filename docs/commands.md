@@ -226,7 +226,7 @@ Text output (illustrative; values vary):
 daily → codex · gpt-6.1-terra · medium (high confidence)
   codex gpt-6.1-terra: weekly 20% reported + 1.5 pp reserved (1 worker) + 1.5 pp for this worker = 23% prospective (available), 28.57% of the window elapsed, score +7.07, resets in 5d
   needs coding=low agentic=low reasoning=low from tier daily; eligible routes: 9 across all cost tiers
-  cost: daily ($2.00/M blended, maker price)
+  cost: standard ($2.00/M blended, maker price)
   coding 77.5 measured, agentic 70 measured, reasoning 78 measured
   effort: medium from tier default, passed as --effort
   selection: quota bucket codex weekly has pace score +7.07 (28.57% of the window elapsed - 21.5% effective usage; bucket 1 of 2 with an eligible route); most economical eligible route in it below the 85% caution threshold
@@ -235,6 +235,10 @@ daily → codex · gpt-6.1-terra · medium (high confidence)
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
 orca orchestration worker-start --spec "<task>" --agent codex --model gpt-6.1-terra --effort medium
 ```
+
+The first line always starts with the requested tier, whatever the pick
+costs: an `advanced` request served by a $4 model prints `advanced → …`. The
+pick's cost tier is on the `cost:` line.
 
 When no eligible route is below the risk threshold, nothing is picked and the
 decision comes back:
@@ -257,10 +261,10 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 | Field | Meaning |
 | --- | --- |
 | `status` | `ok` (routed and reserved), `decide` (the Orchestrator chooses; see `options`), or `none` |
-| `requestedTier`, `tier` | Requested needs shorthand and the pick's cost tier (absent without a route and for Cursor `auto`); an eligible pick from a cheaper tier is not a downgrade, and one from a pricier tier is an upgrade only when no cheaper route is eligible |
-| `source` | Where the pick's cost tier came from: `override`, `lineup`, `family` or `evidence`; `auto` for Cursor `auto` |
+| `requestedTier`, `tier` | Requested needs shorthand (`light`, `daily`, `advanced` or `frontier`) and the pick's cost tier (`economy`, `standard`, `premium` or `xpremium`; absent without a route and for Cursor `auto`); an eligible pick from a cheaper cost tier is not a downgrade, and one from a pricier cost tier is an upgrade only when no cheaper route is eligible |
+| `source` | Where the pick's tier hint came from: `override`, `lineup` or `family`; `evidence` when it has none; `auto` for Cursor `auto`. Where its cost tier came from is `quality.cost.source` |
 | `tierReason` | The coordinator's explanation of the requested tier, when supplied. Also included in `reasons`, even when there is no route |
-| `downgraded`, `upgraded` | A downgrade falls short of the requested needs; it only happens for a route chosen explicitly (`--use`, or a preferred model). An upgrade is an eligible pick from a pricier cost tier than the requested tier, when no route at or below the requested tier is eligible |
+| `downgraded`, `upgraded` | A downgrade falls short of the requested needs; it only happens for a route chosen explicitly (`--use`, or a preferred model). An upgrade is an eligible pick from a pricier cost tier than the one at the step of the requested tier (`economy` for `light`, `standard` for `daily`, `premium` for `advanced`, `xpremium` for `frontier`), when no route at or below that cost tier is eligible |
 | `coverageNote` | Informational, not a downgrade: the explicitly chosen model has no benchmark data on an axis the job needs, so task coverage could not be verified. `Manually preferred model; benchmark data unavailable. Task coverage could not be verified.` for the tier's preferred model (also with `--use`), `Explicitly chosen model (--use); benchmark data unavailable. Task coverage could not be verified.` for another `--use` model. Absent when coverage was checked |
 | `route` | `{ agent, model, effort }`; `effort` is `null` when it is in the model id or not set |
 | `effort` | How the effort was chosen and applied; see [Effort](effort.md#the-effort-object-in-route-json) |
@@ -270,15 +274,15 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 | `quota` | The route's quota: `status` (the most restrictive prospective status), `binding` (the bucket with the lowest [pace score](tiers-and-routing.md#pace-score)), `score` (that score, before this worker: what the route is ranked by), `remaining`, `prospective`, and `buckets`: for every bucket the route draws on `id`, `pool`, `reported`, `reserved`, `workers`, `effective`, `remaining`, `elapsed` (percent of the window elapsed at the snapshot, or `null` without a reset time), `score`, `buffer`, `prospective`, `prospectiveStatus`, `resetsAt` (or `null`), `snapshotAt`, `stale`. `null` for a route without a usage window |
 | `reservation` | With `ok`: `{ id, state: "pending", buckets: [{ bucket, percentPoints }], expiresAt }`. Absent with `--dry-run` and for a route without a usage window |
 | `buckets` | Every quota bucket of the agents considered, highest pace score first, with the same reported, reserved, effective, `elapsed` and `score` fields |
-| `options` | With `decide`: `wait` (`{ until?, reason }` or `null`; `until` only when a reset time is reported), `use` and `lower` (routes with `agent`, `model`, `effort`, `tier`, `quota`, `reason`, the `use` flag that takes them, optional `lastResort: true` for last-resort agents, and for `lower` the `shortfall`). A preference held back only by `preferRiskLimit` that automatic routing never offers (unranked, older release, or effort variant) comes first under `use` with `preferred: true`, plus `coverageNote` when its coverage is unknown |
-| `reasons` | One line per fact behind the choice; the first names the route and, for each bucket it draws on, reported usage, what is reserved, this worker's buffer and the prospective result; the needs line includes `eligible routes: 3 across all cost tiers`, a route adds `cost: daily ($4.00/M blended, maker price)`, and an automatic pick adds a `selection:` line with its bucket's rank and the threshold it passed; a `decide` adds `WAIT:`, `USE:` (including any appended last-resort option) and `LOWER:` lines |
+| `options` | With `decide`: `wait` (`{ until?, reason }` or `null`; `until` only when a reset time is reported), `use` and `lower` (routes with `agent`, `model`, `effort`, `tier` (the model's cost tier, or `null`), `quota`, `reason`, the `use` flag that takes them, optional `lastResort: true` for last-resort agents, and for `lower` the `shortfall`). A preference held back only by `preferRiskLimit` that automatic routing never offers (unranked, older release, or effort variant) comes first under `use` with `preferred: true`, plus `coverageNote` when its coverage is unknown |
+| `reasons` | One line per fact behind the choice; the first names the route and, for each bucket it draws on, reported usage, what is reserved, this worker's buffer and the prospective result; the needs line includes `eligible routes: 3 across all cost tiers`, a route adds `cost: standard ($4.00/M blended, maker price)`, and an automatic pick adds a `selection:` line with its bucket's rank and the threshold it passed; a `decide` adds `WAIT:`, `USE:` (including any appended last-resort option) and `LOWER:` lines |
 | `warnings` | Downgrade, upgrade, skipped preference (with `(limit 100%: preferRiskLimit <N>% never takes a fully reserved quota)` when `preferRiskLimit > 100` hits a fully reserved quota), last-resort use or handoff (`<agent> is a last-resort agent (lastResortAgents), offered as nothing else can take the job`), and on the picked route: a bucket in the caution range or above (`weekly quota would be 87.5% used with this worker (caution); resets in 14h`) or unknown usage (`usage of codex is unknown: …; routed without a quota check`) |
-| `alternatives` | Up to five other eligible routes in rank order, from all cost tiers: `agent`, `model`, `effort`, `tier`, `quota`, `confidence`, `blocked` (a quota is exhausted), `reason` |
+| `alternatives` | Up to five other eligible routes in rank order, from all cost tiers: `agent`, `model`, `effort`, `tier` (the model's cost tier), `quota`, `confidence`, `blocked` (a quota is exhausted), `reason` |
 | `skipped` | `{ agent, model?, reason }` for excluded agents (including an unknown `--agent`), banned and refused models, unranked models, models below the requested needs and models that cannot apply the effort, in every tier. Superseded releases and no-ZDR exclusions are omitted. Preference exclusions appear in `warnings` |
 | `needs`, `needsSource` | The three requested levels and whether they came from `need` or `tier` |
 | `quality` | Evidence class, cost, coverage, shortfall or overshoot, evidence and per-axis scores, bands, needs and cuts; also on alternatives |
 | `quality.class` | Highest evidence band across the axes; independent of cost |
-| `quality.cost` | `{ tier, blended, source }` or `null`; `blended` is USD per million tokens, `(3 × inputPerM + outputPerM) / 4`, rounded to two decimals, or `null` without a price; `source` is `override`, `price`, `family`, `lineup`, or `evidence` |
+| `quality.cost` | `{ tier, blended, source }` or `null`; `tier` is the cost tier (`economy`, `standard`, `premium` or `xpremium`); `blended` is USD per million tokens, `(3 × inputPerM + outputPerM) / 4`, rounded to two decimals, or `null` without a price; `source` is `override`, `price`, `family`, `lineup`, or `evidence` |
 | `evidenceSource` | `network`, `cache`, or `snapshot`; `catalogSource` and `scoreSource` are compatibility aliases |
 | `placementsBuiltAt` | Epoch ms when the placement table this route read was built (see [`tiers`](#tiers)); the evidence source says what that build used |
 
@@ -425,12 +429,14 @@ Text output contains:
 - The pick and up to three alternatives per requested tier, from any cost
   tier that is eligible, or the decision that would come back. Explicitly
   preferred routes remain visible on their tier even when `upgraded: true`
-  (automatic structural upgrades stay on their own tier). A pick with no
-  benchmark data on a needed axis gets a `note:` line with the informational
-  reason. On `decide`, the decision line names each kind of `USE` option, for
-  example `nothing is routed automatically; your decision: …, use 1 route
-  (held only by preferRiskLimit)` or `(last resort)`, reserving `nothing below
-  the risk threshold` for routes above the risk threshold.
+  (automatic structural upgrades stay on their own tier). A pick whose cost
+  tier is not the one at the step of its tier names it: the pick for
+  `advanced` ends with `(standard cost tier)` when a $4 model serves it. A
+  pick with no benchmark data on a needed axis gets a `note:` line with the
+  informational reason. On `decide`, the decision line names each kind of
+  `USE` option, for example `nothing is routed automatically; your decision:
+  …, use 1 route (held only by preferRiskLimit)` or `(last resort)`, reserving
+  `nothing below the risk threshold` for routes above the risk threshold.
 - Banned and refused models.
 - Unclassified models, under `unclassified (not routed automatically)`: the
   first 15 per agent (the JSON has all of them), preferred ones first and
@@ -442,7 +448,7 @@ Text output contains:
 | --- | --- |
 | `now` | Epoch ms of the call |
 | `riskThresholds` | The configured `cautionPercent` and `highPercent` |
-| `reservations` | Every reservation record: `id`, `state`, `live` (whether it counts), `agent`, `model`, `tier`, `effort`, `pools` (every window the model is declared to draw on), `settled` (windows a fresh reading already covers), `inferred` (`true` when closed or abandoned only by timeout), `plan`, `dispatchId`, timestamps, and `buckets` with the `percentPoints` held on each: when a readable snapshot of the record's quota identity exists, `buckets` lists the actual reported windows the record draws on (every window of a declared Antigravity group including dynamic lengths such as 1-day, with no unreported `session`/`weekly` alongside quota groups and no Claude `monthly` on accounts without one); otherwise it falls back to declared `pools` with the buffer of the reserved plan. `percentPoints` is `0` when the record is not live or the window is settled (`settled: true`) |
+| `reservations` | Every reservation record: `id`, `state`, `live` (whether it counts), `agent`, `model`, `tier` (the buffer row: `minimal` or a cost tier), `effort`, `pools` (every window the model is declared to draw on), `settled` (windows a fresh reading already covers), `inferred` (`true` when closed or abandoned only by timeout), `plan`, `dispatchId`, timestamps, and `buckets` with the `percentPoints` held on each: when a readable snapshot of the record's quota identity exists, `buckets` lists the actual reported windows the record draws on (every window of a declared Antigravity group including dynamic lengths such as 1-day, with no unreported `session`/`weekly` alongside quota groups and no Claude `monthly` on accounts without one); otherwise it falls back to declared `pools` with the buffer of the reserved plan. `percentPoints` is `0` when the record is not live or the window is settled (`settled: true`) |
 | `ledgerError` | Present when the reservation ledger could not be written |
 | `ledgerRecovered` | Present when the ledger file was unreadable: it was kept as `reservations.json.corrupt` and rebuilt, and this says what was reconstructed |
 | `evidence` | The evidence summary: `source`, `fetchedAt`, `models`, `generatedAt` |
@@ -465,14 +471,29 @@ tier with their evidence profiles. The header shows the configured `costBands`,
 by default:
 
 ```text
-cost: light < $1 ≤ daily < $5 ≤ advanced < $12 ≤ frontier (per million tokens, 3:1 blended)
+cost: economy < $1 ≤ standard < $5 ≤ premium < $12 ≤ xpremium (per million tokens, 3:1 blended)
+```
+
+The models follow under the headers `economy:`, `standard:`, `premium:` and
+`xpremium:`, one line each:
+
+```text
+standard:
+  claude claude-sonnet-5-5  standard $4.00/M price  evidence frontier  coding 84.3 F measured(5)  …
 ```
 
 `--axis <coding|agentic|reasoning>` instead groups by that axis's evidence bands
-and prints its capability cuts. The table is rebuilt first when stale (see
+and prints its capability cuts. Those keep the tier names, because they
+measure strength, not cost:
+
+```text
+coding: light < 60 ≤ daily < 75 ≤ advanced < 82 ≤ frontier; the top need takes 87 or more
+```
+
+The table is rebuilt first when stale (see
 [Tiers and routing](tiers-and-routing.md#when-placement-runs)).
 
-`--json` prints the table file plus `age` in milliseconds: `schemaVersion: 5`,
+`--json` prints the table file plus `age` in milliseconds: `schemaVersion: 6`,
 `version`, `builtAt`, `builtWith` (containing `tierOverrides` and `costBands`),
 `sources`, `bands`, `topBands`, and `agents` with each model's `profile`.
 

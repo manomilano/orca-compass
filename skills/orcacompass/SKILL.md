@@ -342,7 +342,9 @@ Ask the user before relaxing or removing their explicit effort requirement.
   because nothing else can take the job); tell the user before launching
   several workers on it.
 - `upgraded: true`: surface the warning. The covering pick's cost tier is
-  higher than the requested tier because no cheaper route covers the job.
+  higher than the one at the step of the requested tier (`economy` for
+  `light`, `standard` for `daily`, `premium` for `advanced`, `xpremium` for
+  `frontier`) because no cheaper route covers the job.
 - A warning `<window> quota would be N% used with this worker (caution)`: the
   route is in the caution range because nothing was available below it. Relay
   the warning and keep the job small.
@@ -390,9 +392,14 @@ Ask the user before relaxing or removing their explicit effort requirement.
 - `quality` reports evidence class, cost (`tier`, `blended`, `source`), coverage,
   shortfall, overshoot, axis scores and evidence. Labels include `measured`, `partial`, `estimated`, `assumed` and
   `unranked`; estimated and assumed placements are provisional and worth
-  mentioning when asked why a model was chosen. `tier` is the pick's cost tier;
-  a cheaper covering pick is not a downgrade. Setup and status label it with
-  `(daily cost tier)`, for example. Cursor auto has no quality or cost tier;
+  mentioning when asked why a model was chosen. `tier` is the pick's cost tier:
+  `economy`, `standard`, `premium` or `xpremium`, by price. These names are
+  kept apart from `light`, `daily`, `advanced` and `frontier`, which name the
+  tier a job requests (`requestedTier`) and the strength of a model (its
+  evidence class and bands). A cheaper covering pick is not a downgrade. Setup
+  and status label it with `(standard cost tier)`, for example. In text
+  output the first line starts with the requested tier and the `cost:` line
+  gives the cost tier. Cursor auto has no quality or cost tier;
   `ranking` and `tiers` list it as `unranked` with no price, and it never
   competes with ranked models in any cost tier.
 - `quota` holds, for each bucket the route draws on, `reported`, `reserved`,

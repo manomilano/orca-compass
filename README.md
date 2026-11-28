@@ -33,8 +33,9 @@ as an Agent Skill backed by a small TypeScript CLI.
 
 1. **Rate the job** on coding, agentic and reasoning needs.
 2. **OrcaCompass builds profiles** with raw LLMBenchmark capability evidence
-   and separate cost tiers from price (3:1 input/output blend, `costBands`
-   default `[1, 5, 12]`; hints are the fallback when price is missing).
+   and separate cost tiers from price: `economy`, `standard`, `premium` and
+   `xpremium` (3:1 input/output blend, `costBands` default `[1, 5, 12]`;
+   hints are the fallback when price is missing).
 3. **It routes by quota, on what is known now.** Only models that meet all three
    needs and can apply the effort are eligible. For each quota a route draws
    on, it adds up the usage Orca reports, what is reserved for workers already
@@ -155,11 +156,14 @@ For example, a routing decision can look like this (illustrative numbers, shorte
 
 ```text
 $ orcacompass route --tier advanced
-daily → claude · claude-sonnet-5-5 · medium (high confidence)
+advanced → claude · claude-sonnet-5-5 · medium (high confidence)
   claude claude-sonnet-5-5: weekly 40% reported + 1.5 pp reserved (1 worker) + 1.5 pp for this worker = 43% prospective (available), 71.43% of the window elapsed, score +29.93, resets in 2d
-  cost: daily ($4.00/M blended, maker price)
+  cost: standard ($4.00/M blended, maker price)
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
 ```
+
+The first word is the tier that was requested. The `cost:` line gives the
+pick's cost tier: here a `standard`-cost model covers the advanced job.
 
 ## User guide
 

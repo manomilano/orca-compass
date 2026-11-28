@@ -144,10 +144,15 @@ subscription a model consumes.
 
 | Cost tier | Blended $/M | Qualifying models in the example |
 | --- | --- | --- |
-| Light | below 1 | none |
-| Daily | 1 to below 5 | Sol ($4), Sonnet 5.5 ($4), Gemini 4 Carbon ($4) |
-| Advanced | 5 to below 12 | Opus 5.5 ($8) |
-| Frontier | 12 or above | Fable 5.2 ($16), Astra ($20) |
+| `economy` | below 1 | none |
+| `standard` | 1 to below 5 | Sol ($4), Sonnet 5.5 ($4), Gemini 4 Carbon ($4) |
+| `premium` | 5 to below 12 | Opus 5.5 ($8) |
+| `xpremium` | 12 or above | Fable 5.2 ($16), Astra ($20) |
+
+The cost tiers have names of their own. `light`, `daily`, `advanced` and
+`frontier` say what a job asks for and how strong a model is; a cost tier
+says only what the model costs. Sonnet 5.5 is Frontier by evidence and
+`standard` by price.
 
 Every qualifying model stays eligible, including Opus, Fable and Astra. The
 cost tier sets how much quota a worker on that model reserves in the next
@@ -186,14 +191,14 @@ In the example a worker is already running on Codex, whose week ends in two
 days; Claude's week began two days ago; Cursor offers Sonnet 5.5 and Gemini 4
 Carbon, twelve days before its month ends:
 
-| Route | Binding bucket | Window elapsed | Reported | Reserved | Bucket score | This worker | Prospective | Status |
+| Route (cost tier) | Binding bucket | Window elapsed | Reported | Reserved | Bucket score | This worker | Prospective | Status |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Codex, Sol (Daily) | Codex weekly | 71.4% | 8% | 2 pp | +61.4 | 1.5 pp | 11.5% | available |
-| Codex, Astra (Frontier) | same | 71.4% | 8% | 2 pp | +61.4 | 2.5 pp | 12.5% | available |
-| Claude Code, Sonnet 5.5 (Daily) | Claude weekly | 28.6% | 30% | 0 | -1.4 | 1.5 pp | 31.5% | available |
-| Claude Code, Opus 5.5 (Advanced) | same | 28.6% | 30% | 0 | -1.4 | 2 pp | 32% | available |
-| Claude Code, Fable 5.2 (Frontier) | Fable weekly | 28.6% | 62% | 0 | -33.4 | 2.5 pp | 64.5% | available |
-| Cursor, Sonnet 5.5 or Gemini 4 Carbon (Daily) | Cursor Other Models | 60% | 84% | 0 | -24 | 1.5 pp | 85.5% | caution |
+| Codex, Sol (standard) | Codex weekly | 71.4% | 8% | 2 pp | +61.4 | 1.5 pp | 11.5% | available |
+| Codex, Astra (xpremium) | same | 71.4% | 8% | 2 pp | +61.4 | 2.5 pp | 12.5% | available |
+| Claude Code, Sonnet 5.5 (standard) | Claude weekly | 28.6% | 30% | 0 | -1.4 | 1.5 pp | 31.5% | available |
+| Claude Code, Opus 5.5 (premium) | same | 28.6% | 30% | 0 | -1.4 | 2 pp | 32% | available |
+| Claude Code, Fable 5.2 (xpremium) | Fable weekly | 28.6% | 62% | 0 | -33.4 | 2.5 pp | 64.5% | available |
+| Cursor, Sonnet 5.5 or Gemini 4 Carbon (standard) | Cursor Other Models | 60% | 84% | 0 | -24 | 1.5 pp | 85.5% | caution |
 
 - **The bucket with the highest score comes first.** Codex has used little
   of a week that is mostly over: +61.4. Claude has 70% left, but of a week
@@ -238,10 +243,10 @@ The route comes back with launch arguments and the reasons behind it. Without
 `--json` it prints like this (illustrative, `skipped` list shortened):
 
 ```text
-daily → codex · gpt-6.1-sol · medium (high confidence)
+advanced → codex · gpt-6.1-sol · medium (high confidence)
   codex gpt-6.1-sol: weekly 8% reported + 2 pp reserved (1 worker) + 1.5 pp for this worker = 11.5% prospective (available), 71.43% of the window elapsed, score +61.43, resets in 2d
   needs coding=mid agentic=mid reasoning=low; eligible routes: 7 across all cost tiers
-  cost: daily ($4.00/M blended, maker price)
+  cost: standard ($4.00/M blended, maker price)
   coding 79.8 measured, agentic 75.5 measured, reasoning 88.7 measured
   effort: medium from moderate effort demand (balanced policy), passed as --effort
   selection: quota bucket codex weekly has pace score +61.43 (71.43% of the window elapsed - 10% effective usage; bucket 1 of 4 with an eligible route); most economical eligible route in it below the 85% caution threshold
@@ -251,9 +256,12 @@ daily → codex · gpt-6.1-sol · medium (high confidence)
 orca orchestration worker-start --spec "<task>" --agent codex --model gpt-6.1-sol --effort medium
 ```
 
-The first line shows the pick's cost tier. "7" counts the eligible routes in
-the table above. `next best` is the runner-up: here the pricier model on the
-same quota. The `reserved` line names the reservation this route took.
+The first line starts with the requested tier: `advanced`, from the highest
+need, `mid`. The pick's cost tier is on the `cost:` line: `standard`, a step
+below what an Advanced job is expected to cost. "7" counts the eligible
+routes in the table above. `next best` is the runner-up: here the pricier
+model on the same quota. The `reserved` line names the reservation this route
+took.
 
 The orchestrator appends `launchArgs` to `orca orchestration worker-start`,
 then runs `orcacompass verify --dispatch <id> --reservation <id>` to confirm
@@ -277,9 +285,10 @@ reservation. See
   bucket's effective usage rises with every route and later workers move to
   the next bucket once the threshold is near. Reservations are released as
   Orca's refreshes cover the finished workers.
-- **No Daily model qualifies.** The pick comes from a pricier tier. When the
-  requested tier is cheaper than the pick and has no eligible model, the route
-  is marked `upgraded`.
+- **No standard-cost model qualifies.** The pick comes from a pricier cost
+  tier. The route is marked `upgraded` only when the pick costs more than the
+  cost tier at the step of the requested tier (`premium` for this Advanced
+  job) and no eligible model exists at or below that cost tier.
 - **Every eligible route is in the caution range.** The bucket with the most
   room is used, and the pick carries a warning.
 - **Every eligible route is at 90% or more, or exhausted.** Nothing is picked.
@@ -356,7 +365,7 @@ model competes, from all cost tiers, and the quota bucket with the highest
 pace score decides. `route` then repeats that decision under the ledger's
 lock and reserves the pick's quota (`src/routing/allocate.ts`). Setup and
 status show a pick from another cost tier with a label such as
-`(daily cost tier)` for Advanced needs; a cheaper covering pick is not a
+`(standard cost tier)` for Advanced needs; a cheaper covering pick is not a
 downgrade. See
 [Tiers and routing](tiers-and-routing.md).
 
