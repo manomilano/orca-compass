@@ -27,7 +27,7 @@ const fable: PlacedModel = {
 
 function tableFixture(patch: Partial<PlacementTable> = {}): PlacementTable {
   return {
-    schemaVersion: 5,
+    schemaVersion: 6,
     version: '0.1.0',
     builtAt: NOW,
     builtWith: builtWith(DEFAULT_CONFIG),
@@ -84,7 +84,7 @@ describe('parseTable', () => {
     expect(parseTable(JSON.stringify({ ...tableFixture(), builtWith: { tierOverrides: {}, costBands } }))).toBeUndefined();
   });
 
-  it.each([undefined, {}, { tier: 'ultra', blended: 4, source: 'price' }, { tier: 'daily', blended: -1, source: 'price' }, { tier: 'daily', blended: '4', source: 'price' }, { tier: 'daily', blended: null, source: 'unknown' }])('rejects invalid cached cost %j', (cost) => {
+  it.each([undefined, {}, { tier: 'ultra', blended: 4, source: 'price' }, { tier: 'daily', blended: 4, source: 'price' }, { tier: 'standard', blended: -1, source: 'price' }, { tier: 'standard', blended: '4', source: 'price' }, { tier: 'standard', blended: null, source: 'unknown' }])('rejects invalid cached cost %j', (cost) => {
     const table = tableFixture();
     expect(parseTable(JSON.stringify({ ...table, agents: [{ ...table.agents[0], models: [{ ...fable, profile: { ...fable.profile, cost } }] }] }))).toBeUndefined();
   });
@@ -96,6 +96,7 @@ describe('parseTable', () => {
   it.each([
     ['not JSON', 'not json'],
     ['legacy placement schema', JSON.stringify({ ...tableFixture(), schemaVersion: 2 })],
+    ['the schema whose cost tiers still had tier names', JSON.stringify({ ...tableFixture(), schemaVersion: 5 })],
     ['a bare schema', '{"schemaVersion":1}'],
     ['another schema version', JSON.stringify({ ...tableFixture(), schemaVersion: 99 })],
     ['a row without a profile', JSON.stringify(tableFixture({ agents: [{ agent: 'claude', installed: true, models: [{ ...fable, profile: undefined } as unknown as PlacedModel] }] }))],

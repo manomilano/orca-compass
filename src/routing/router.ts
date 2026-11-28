@@ -11,6 +11,8 @@ import type { Rejection } from './rejection.js';
 import { FAMILY_TIERS, knownModelVersion, modelFamily } from '../placements/tiers.js';
 import {
   AGENT_IDS,
+  COST_TIERS,
+  costTierOf,
   DEMANDS,
   TIERS,
   type AgentId,
@@ -18,6 +20,7 @@ import {
   type Quality,
   type Config,
   type Confidence,
+  type CostTier,
   type Decision,
   type DecisionOptions,
   type Effort,
@@ -50,7 +53,8 @@ import {
 
 interface Candidate {
   model: PlacedModel;
-  tier: Tier | null;
+  /** The model's cost tier. */
+  tier: CostTier | null;
   quality: Quality | null;
   below: ReturnType<typeof coverage>['below'];
   unknown: ReturnType<typeof coverage>['unknown'];
@@ -329,8 +333,10 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
     const quality = cand.quality;
     const down = quality !== null && quality.covers === false;
     const note = coverageNote(cand, how);
-    const up = quality?.covers === true && cand.tier !== null && TIERS.indexOf(cand.tier) > TIERS.indexOf(requested)
-      && !eligible.some((c) => TIERS.indexOf(c.tier!) <= TIERS.indexOf(requested));
+    // A job is expected to be served at the cost tier at the step of its requested tier, or below it.
+    const step = TIERS.indexOf(requested);
+    const up = quality?.covers === true && cand.tier !== null && COST_TIERS.indexOf(cand.tier) > step
+      && !eligible.some((c) => COST_TIERS.indexOf(c.tier!) <= step);
     const others = eligible.filter((c) => c !== automaticSelf(cand));
     const finalSkipped = skipped.filter((s) => !(s.agent === cand.model.agent && s.model === cand.model.modelId));
     const reasons = [`${cand.model.agent} ${chosen.model}: ${describe(cand, env.now)}`, needLine];
@@ -359,8 +365,8 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
     }
     if (cand.effortShort && how !== 'automatic') warnings.push(`${cand.model.modelId} ${cand.effortShort}`);
     if (up) {
-      reasons.push(`upgraded from ${requested}: no model in the ${requested} cost tier covers the job`);
-      warnings.push(`no model in the ${requested} cost tier covers the job; using ${cand.tier}`);
+      reasons.push(`upgraded from ${requested}: no model in the ${costTierOf(requested)} cost tier covers the job`);
+      warnings.push(`no model in the ${costTierOf(requested)} cost tier covers the job; using ${cand.tier}`);
     }
     const state = standing(cand);
     for (const b of cand.quota?.buckets ?? []) {
@@ -659,7 +665,7 @@ function collectCandidates(agents: PlacedAgent[], env: Environment, config: Conf
 /**
  * Keep the newest release of each family per agent and cost tier. A day-0 release replaces
  * its older sibling in the same cost tier; an older release in a different cost tier stays
- * routable there (Advanced-cost Sonnet 4.6 alongside Daily-cost Sonnet 5.5).
+ * routable there (premium-cost Sonnet 4.6 alongside standard-cost Sonnet 5.5).
  */
 function newestPerFamilyTier(models: PlacedModel[]): PlacedModel[] {
   const newest = new Map<string, PlacedModel>();

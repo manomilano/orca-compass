@@ -254,7 +254,7 @@ describe('setup wizard', () => {
     // Codex's weekly quota has more room left (80%) than Claude's (50%), so every tier starts there.
     expect(screen).toMatch(/^ {2}light\s+codex · gpt-6-luna · low$/m);
     expect(screen).toMatch(/^ {2}frontier\s+codex · gpt-6-astra · high$/m);
-    expect(screen).toMatch(/^ {2}advanced\s+codex · gpt-6\.1-sol · medium \(daily cost tier\)$/m);
+    expect(screen).toMatch(/^ {2}advanced\s+codex · gpt-6\.1-sol · medium \(standard cost tier\)$/m);
     expect(screen).toMatch(new RegExp(`Saved ${escape(configPath())}$`, 'm'));
     expect(config()).toEqual({});
   });
@@ -269,7 +269,7 @@ describe('setup wizard', () => {
     expect(screen).toMatch(/^Favorites: Advanced claude claude-sonnet-5-5; used while their usage stays below 120%$/m);
     expect(screen).toMatch(/^Never used: claude-haiku, grok-9$/m);
     // Haiku is banned and Codex is off; the next cost tier is Daily Sonnet 5.5.
-    expect(screen).toMatch(/^ {2}light\s+claude · claude-sonnet-5-5 · low \(upgraded to daily\)$/m);
+    expect(screen).toMatch(/^ {2}light\s+claude · claude-sonnet-5-5 · low \(upgraded to standard\)$/m);
     const fromWizard = config();
     expect(fromWizard).toEqual({
       cursorAuto: false, banModels: ['claude-haiku', 'grok-9'], denyAgents: ['codex'],

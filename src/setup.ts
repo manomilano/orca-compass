@@ -6,7 +6,7 @@ import {
 } from './config.js';
 import { agentNotFamily, agentSkipReason, banMatches, enabledInOrca, isPreferredRoute, launchIds, route } from './routing/router.js';
 import type { CandidateQuota } from './routing/quota.js';
-import { TIERS, type AgentId, type Config, type Effort, type Environment, type Preference, type Tier } from './types.js';
+import { costTierOf, TIERS, type AgentId, type Config, type Effort, type Environment, type Preference, type Tier } from './types.js';
 import { configPath } from './paths.js';
 
 // `orcacompass setup`: four questions (agents, favorites, bans, summary) in a terminal, and the same
@@ -363,7 +363,7 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     for (const tier of TIERS) {
       const d = route({ tier }, env, next);
       const r = d.route;
-      const moved = d.tier && d.tier !== tier
+      const moved = d.tier && d.tier !== costTierOf(tier)
         ? d.downgraded ? ` (downgraded to ${d.tier})` : d.upgraded ? ` (upgraded to ${d.tier})` : ` (${d.tier} cost tier)`
         : '';
       say(`  ${tier.padEnd(8)}  ${r ? `${r.agent} · ${r.model}${r.effort ? ` · ${r.effort}` : ''}${moved}` : 'no route'}`);

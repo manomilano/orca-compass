@@ -183,12 +183,21 @@ describe('route', () => {
   it('prints a compact text decision', async () => {
     expect(await main(['route', '--tier', 'daily'], io, deps)).toBe(0);
     const lines = out().split('\n');
-    // Sonnet competes at Daily cost, on the bucket with the most room left.
+    // Sonnet competes at standard cost, on the bucket with the highest pace score.
     expect(lines[0]).toBe('daily → cursor · claude-sonnet-5-5-medium (high confidence)');
     expect(lines.slice(1, -1).every((l) => l.startsWith('  '))).toBe(true);
     expect(lines[1]).toBe('  cursor claude-sonnet-5-5-medium: Other Models 6.25% reported + 1.5 pp for this worker = 7.75% prospective (available), 60% of the window elapsed, score +53.75, resets in 12d; monthly 2.5% reported + 1.5 pp for this worker = 4% prospective (available), 60% of the window elapsed, score +57.5, resets in 12d');
     expect(lines.at(-2)).toMatch(/^ {2}reserved rsv_[0-9a-f]{12}: monthly \+1\.5 pp, Other Models \+1\.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_[0-9a-f]{12}$/);
     expect(lines.at(-1)).toBe('orca orchestration worker-start --spec "<task>" --agent cursor --model claude-sonnet-5-5-medium');
+  });
+
+  it('heads the text decision with the tier that was asked for and names the cost tier on its own line', async () => {
+    // An Advanced job that a standard-cost model covers: the head is the request, never the cost.
+    expect(await main(['route', '--tier', 'advanced', '--agent', 'codex', '--dry-run'], io, deps)).toBe(0);
+    const lines = out().split('\n');
+    expect(lines[0]).toBe('advanced → codex · gpt-6.1-sol · medium (high confidence)');
+    expect(lines).toContain('  cost: standard ($4.00/M blended, maker price)');
+    expect(out()).not.toMatch(/^(economy|standard|premium|xpremium) →/m);
   });
 
   it('passes agent, exclude-agent, effort and no-downgrade through to the router', async () => {
@@ -200,7 +209,7 @@ describe('route', () => {
     stdout = [];
     await main(['route', '--tier', 'advanced', '--agent', 'codex', '--no-downgrade', '--json'], io, deps);
     // Sol covers Advanced needs at Daily cost; a cheaper covering pick is not a downgrade.
-    expect(JSON.parse(out())).toMatchObject({ status: 'ok', tier: 'daily', requestedTier: 'advanced', upgraded: false, downgraded: false, route: { agent: 'codex', model: 'gpt-6.1-sol' } });
+    expect(JSON.parse(out())).toMatchObject({ status: 'ok', tier: 'standard', requestedTier: 'advanced', upgraded: false, downgraded: false, route: { agent: 'codex', model: 'gpt-6.1-sol' } });
   });
 
   it('routes cursor-only Daily to a named model', async () => {
@@ -313,7 +322,7 @@ describe('status', () => {
     });
     expect(claude.usage.pools[0]).not.toHaveProperty('headroom');
     // Advanced needs are covered by Daily-cost Sonnet; Frontier needs by Advanced-cost Opus.
-    expect(s.tiers.advanced.pick).toMatchObject({ agent: 'cursor', model: 'claude-sonnet-5-5-medium', reason: expect.stringContaining('(daily cost tier)') });
+    expect(s.tiers.advanced.pick).toMatchObject({ agent: 'cursor', model: 'claude-sonnet-5-5-medium', reason: expect.stringContaining('(standard cost tier)') });
     expect(s.tiers.frontier.pick).toMatchObject({ agent: 'cursor', model: 'claude-opus-5-5-high' });
     expect(s.tiers.light.pick.agent).toBeDefined();
     expect(s.unclassified.length).toBeGreaterThan(0);
@@ -387,14 +396,14 @@ describe('refresh', () => {
 describe('placement table in the CLI', () => {
   it('shows cost and evidence separately in ranking text and JSON', async () => {
     expect(await main(['ranking'], io, deps)).toBe(0);
-    expect(out()).toMatch(/^claude-sonnet-5-5\s+daily \$4\.00\/M price\s+evidence frontier\s+coding 84\.3 F measured\(5\)/m);
+    expect(out()).toMatch(/^claude-sonnet-5-5\s+standard \$4\.00\/M price\s+evidence frontier\s+coding 84\.3 F measured\(5\)/m);
     expect(out().split('\n').find((l) => l.startsWith('claude-sonnet-5-5  '))).not.toContain('hint:');
     stdout = [];
     expect(await main(['ranking', '--json'], io, deps)).toBe(0);
     const r = JSON.parse(out());
-    expect(r.models.find((m: { id: string }) => m.id === 'claude-sonnet-5-5')).toMatchObject({ cost: { tier: 'daily', blended: 4, source: 'price' } });
-    expect(r.models[0].cost.tier).toBe('frontier');
-    const tiers = ['light', 'daily', 'advanced', 'frontier'];
+    expect(r.models.find((m: { id: string }) => m.id === 'claude-sonnet-5-5')).toMatchObject({ cost: { tier: 'standard', blended: 4, source: 'price' } });
+    expect(r.models[0].cost.tier).toBe('xpremium');
+    const tiers = ['economy', 'standard', 'premium', 'xpremium'];
     for (let i = 1; i < r.models.length; i++) {
       const a = r.models[i - 1], b = r.models[i];
       expect(tiers.indexOf(a.cost?.tier) >= tiers.indexOf(b.cost?.tier)).toBe(true);
@@ -411,8 +420,8 @@ describe('placement table in the CLI', () => {
 
   it('groups tiers by cost and keeps evidence cuts in the axis view', async () => {
     expect(await main(['tiers'], io, deps)).toBe(0);
-    expect(out()).toMatch(/^cost: light < \$1 ≤ daily < \$5 ≤ advanced < \$12 ≤ frontier \(per million tokens, 3:1 blended\)$/m);
-    expect(out()).toMatch(/^daily:\n(.*\n)*? {2}claude claude-sonnet-5-5 /m);
+    expect(out()).toMatch(/^cost: economy < \$1 ≤ standard < \$5 ≤ premium < \$12 ≤ xpremium \(per million tokens, 3:1 blended\)$/m);
+    expect(out()).toMatch(/^standard:\n(.*\n)*? {2}claude claude-sonnet-5-5 /m);
     expect(out()).not.toMatch(/^coding:/m);
     stdout = [];
     expect(await main(['tiers', '--axis', 'coding'], io, deps)).toBe(0);
@@ -423,20 +432,20 @@ describe('placement table in the CLI', () => {
   it('uses configured cost cuts in the tiers header', async () => {
     writeFileSync(configPath(), JSON.stringify({ costBands: [0.5, 4, 10] }));
     expect(await main(['tiers'], io, deps)).toBe(0);
-    expect(out()).toContain('cost: light < $0.5 ≤ daily < $4 ≤ advanced < $10 ≤ frontier');
+    expect(out()).toContain('cost: economy < $0.5 ≤ standard < $4 ≤ premium < $10 ≤ xpremium');
   });
 
   it('carries quality.cost and the cost reason in route JSON', async () => {
     expect(await main(['route', '--tier', 'daily', '--json'], io, deps)).toBe(0);
     const d = JSON.parse(out());
-    expect(d.quality.cost).toEqual({ tier: 'daily', blended: 4, source: 'price' });
-    expect(d.reasons).toContain('cost: daily ($4.00/M blended, maker price)');
+    expect(d.quality.cost).toEqual({ tier: 'standard', blended: 4, source: 'price' });
+    expect(d.reasons).toContain('cost: standard ($4.00/M blended, maker price)');
     expect(d.reasons.some((s: string) => /eligible routes: \d+ across all cost tiers$/.test(s))).toBe(true);
   });
 
   it('ranks deduplicated profiles and exposes the snapshot sources', async () => {
     expect(await main(['ranking'], io, deps)).toBe(0);
-    expect(out()).toMatch(/^claude-opus-5-5\s+advanced \$8\.00\/M price\s+evidence frontier\s+coding 87\.3 F measured\(5\)/m);
+    expect(out()).toMatch(/^claude-opus-5-5\s+premium \$8\.00\/M price\s+evidence frontier\s+coding 87\.3 F measured\(5\)/m);
     expect(out()).toMatch(/auto\s+unranked no price\s+evidence unranked.*coding unranked/);
     stdout = [];
     expect(await main(['ranking', '--json'], io, deps)).toBe(0);
@@ -516,16 +525,16 @@ describe('placement table in the CLI', () => {
     expect(await main(['tiers'], io, deps)).toBe(0);
     const text = out();
     expect(text).toContain(`placements: built now: no table yet (orcacompass ${VERSION})`);
-    expect(text).toMatch(/^cost: light < \$1 ≤ daily < \$5 ≤ advanced < \$12 ≤ frontier/m);
-    expect(text).toMatch(/^frontier:$/m);
+    expect(text).toMatch(/^cost: economy < \$1 ≤ standard < \$5 ≤ premium < \$12 ≤ xpremium/m);
+    expect(text).toMatch(/^xpremium:$/m);
     // Astra's coding score is now the raw 83.8, without the Frontier hint nudge.
-    expect(text).toMatch(/^  codex gpt-6-astra  frontier \$20\.00\/M price  evidence frontier  coding 83\.8 F measured\(5\)/m);
+    expect(text).toMatch(/^  codex gpt-6-astra  xpremium \$20\.00\/M price  evidence frontier  coding 83\.8 F measured\(5\)/m);
     expect(text).toMatch(/^  claude claude-haiku-5-5  /m);
     expect(text).toMatch(/^unclassified: \d+$/m);
     stdout = [];
     expect(await main(['tiers', '--json'], io, { ...deps, now: NOW + HOUR })).toBe(0);
     const t = JSON.parse(out());
-    expect(t).toMatchObject({ schemaVersion: 5, version: VERSION, builtAt: NOW, age: HOUR });
+    expect(t).toMatchObject({ schemaVersion: 6, version: VERSION, builtAt: NOW, age: HOUR });
     expect(t.agents.map((a: { agent: string }) => a.agent)).toContain('codex');
   });
 
@@ -980,7 +989,7 @@ describe('quota reservations', () => {
     const { status, pool } = await weekly();
     expect(pool).toMatchObject({ reported: 50, usedPercent: 50, reserved: 1.5, workers: 1, effective: 51.5, status: 'available' });
     // The windows Orca reports, not every declared one: this account has no `monthly`, so the record holds nothing there.
-    expect(status.reservations).toMatchObject([{ id: d.reservation.id, state: 'pending', live: true, agent: 'claude', model: 'claude-sonnet-5-5', tier: 'daily', effort: 'medium', pools: ['session', 'weekly', 'monthly'] }]);
+    expect(status.reservations).toMatchObject([{ id: d.reservation.id, state: 'pending', live: true, agent: 'claude', model: 'claude-sonnet-5-5', tier: 'standard', effort: 'medium', pools: ['session', 'weekly', 'monthly'] }]);
     expect(status.reservations[0].buckets).toEqual([{ pool: 'session', percentPoints: 1.5 }, { pool: 'weekly', percentPoints: 1.5 }]);
     stdout = [];
     await main(['status'], io, deps);
@@ -1226,7 +1235,7 @@ describe('final audit: status and setup', () => {
     // A finished Gemini worker as the Antigravity adapter declares it: the 5-hour window, the group, and the fallback
     // names. A fresh reading already covered the 5-hour window; the group is still open.
     seed([{
-      id: 'rsv_agy', state: 'completed', agent: 'antigravity', model: 'gemini-4-neon-high', tier: 'frontier', effort: 'medium', scope: 'default',
+      id: 'rsv_agy', state: 'completed', agent: 'antigravity', model: 'gemini-4-neon-high', tier: 'xpremium', effort: 'medium', scope: 'default',
       pools: ['bucket:gemini models 5h', 'bucket:gemini models', 'session', 'weekly'], settled: ['bucket:gemini models 5h'],
       createdAt: NOW - 600_000, endedAt: NOW, snapshotAt: NOW - 600_000,
     }]);
@@ -1246,7 +1255,7 @@ describe('final audit: status and setup', () => {
   it('lists the declared windows of a record whose quota identity has no readable snapshot', async () => {
     // Reserved on another account's scope: Orca's current windows are not this record's buckets.
     seed([{
-      id: 'rsv_other', state: 'running', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'daily', effort: 'medium', scope: 'scope-of-another-account',
+      id: 'rsv_other', state: 'running', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'standard', effort: 'medium', scope: 'scope-of-another-account',
       account: 'another-account', pools: ['session', 'weekly', 'monthly'], createdAt: NOW, startedAt: NOW, snapshotAt: NOW,
     }]);
     const r = (await statusJson()).reservations.find((x: { id: string }) => x.id === 'rsv_other');
@@ -1267,7 +1276,7 @@ describe('final audit: status and setup', () => {
       configured({});
       stdout = [];
       expect(await main(['route', '--tier', 'light', '--json', '--dry-run'], io, deps)).toBe(0);
-      expect(JSON.parse(out())).toMatchObject({ status: 'ok', upgraded: true, tier: 'daily', route: { agent: 'cursor', model: 'grok-4.7-low' } });
+      expect(JSON.parse(out())).toMatchObject({ status: 'ok', upgraded: true, tier: 'standard', route: { agent: 'cursor', model: 'grok-4.7-low' } });
       const s = await statusJson();
       expect(s.tiers.light).toEqual({ status: 'none', alternatives: [], warnings: [] });
       expect(tierLine(await statusText(), 'light')).toBe('  light     no candidates');
@@ -1281,13 +1290,13 @@ describe('final audit: status and setup', () => {
     ])('is shown in status and setup when the tier\'s preference names %s', async (_what, pin) => {
       configured({ light: pin });
       const s = await statusJson();
-      expect(s.tiers.light).toMatchObject({ status: 'ok', pick: { agent: 'cursor', model: 'grok-4.7-low' }, warnings: ['no model in the light cost tier covers the job; using daily'] });
-      expect(s.tiers.light.pick.reason).toMatch(/\(daily cost tier\)$/);
+      expect(s.tiers.light).toMatchObject({ status: 'ok', pick: { agent: 'cursor', model: 'grok-4.7-low' }, warnings: ['no model in the economy cost tier covers the job; using standard'] });
+      expect(s.tiers.light.pick.reason).toMatch(/\(standard cost tier\)$/);
       const text = await statusText();
-      expect(tierLine(text, 'light')).toMatch(/^ {2}light {5}cursor · grok-4\.7-low \(high\) — .*\(daily cost tier\)$/);
+      expect(tierLine(text, 'light')).toMatch(/^ {2}light {5}cursor · grok-4\.7-low \(high\) — .*\(standard cost tier\)$/);
       expect(text).not.toContain('light     no candidates');
       const setup = await setupJson();
-      expect(setup.tiers.light).toMatchObject({ pick: { agent: 'cursor', model: 'grok-4.7-low' }, preferred: pin, warnings: ['no model in the light cost tier covers the job; using daily'] });
+      expect(setup.tiers.light).toMatchObject({ pick: { agent: 'cursor', model: 'grok-4.7-low' }, preferred: pin, warnings: ['no model in the economy cost tier covers the job; using standard'] });
       expect(setup.tiers.light.options[0]).toMatchObject({ agent: 'cursor', model: 'grok-4.7', blocked: false });
     });
 

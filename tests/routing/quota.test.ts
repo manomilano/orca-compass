@@ -21,9 +21,9 @@ const usageOf = (agent: string, pools: UsagePool[], patch: Partial<AgentUsage> =
   ({ agent, status: 'ok', updatedAt: NOW, scope: 'acct-a', pools: Object.fromEntries(pools.map((p) => [p.name, p])), ...patch });
 
 let next = 0;
-/** A frontier worker at medium effort reserves 2.5 pp, the figure of the redesign's worked example. */
+/** A worker of an xpremium-cost model at medium effort reserves 2.5 pp, the figure of the redesign's worked example. */
 const worker = (patch: Partial<Reservation> = {}): Reservation => ({
-  id: `rsv_${++next}`, state: 'running', agent: 'claude', model: 'claude-fable-5-1', tier: 'frontier', effort: 'medium',
+  id: `rsv_${++next}`, state: 'running', agent: 'claude', model: 'claude-fable-5-1', tier: 'xpremium', effort: 'medium',
   scope: 'acct-a', pools: ['weekly'], createdAt: NOW - 10 * MIN, snapshotAt: NOW - 10 * MIN, ...patch,
 });
 
@@ -33,22 +33,22 @@ const weeklyOf = (reported: number | null, reservations: Reservation[], patch: P
 };
 
 describe('the buffer table', () => {
-  it('holds the proposed starting values on the canonical tiers, Standard being daily', () => {
+  it('holds the proposed starting values, one row per cost tier and one for minimal', () => {
     expect(DEFAULT_BUFFERS).toEqual({
       minimal: { low: 0.5, medium: 0.5, high: 0.75, xhigh: 1 },
-      light: { low: 0.5, medium: 1, high: 1.25, xhigh: 1.5 },
-      daily: { low: 1, medium: 1.5, high: 1.75, xhigh: 2 },
-      advanced: { low: 1.5, medium: 2, high: 2.5, xhigh: 3 },
-      frontier: { low: 2, medium: 2.5, high: 3, xhigh: 3.5 },
+      economy: { low: 0.5, medium: 1, high: 1.25, xhigh: 1.5 },
+      standard: { low: 1, medium: 1.5, high: 1.75, xhigh: 2 },
+      premium: { low: 1.5, medium: 2, high: 2.5, xhigh: 3 },
+      xpremium: { low: 2, medium: 2.5, high: 3, xhigh: 3.5 },
     });
   });
 
   it('maps a model to its cost tier, to an explicit row, or to the largest row when it has no cost tier', () => {
-    expect(bufferTierOf({ modelId: 'claude-sonnet-5-5' }, 'daily', cfg)).toBe('daily');
-    expect(bufferTierOf({ modelId: 'auto' }, null, cfg)).toBe('frontier');
+    expect(bufferTierOf({ modelId: 'claude-sonnet-5-5' }, 'standard', cfg)).toBe('standard');
+    expect(bufferTierOf({ modelId: 'auto' }, null, cfg)).toBe('xpremium');
     const mapped = { ...cfg, modelTiers: { 'claude-haiku-5-5': 'minimal' as const, 'gpt-luna': 'minimal' as const } };
-    expect(bufferTierOf({ modelId: 'claude-haiku-5-5' }, 'light', mapped)).toBe('minimal');
-    expect(bufferTierOf({ modelId: 'gpt-6-luna', family: 'gpt-luna' }, 'light', mapped)).toBe('minimal');
+    expect(bufferTierOf({ modelId: 'claude-haiku-5-5' }, 'economy', mapped)).toBe('minimal');
+    expect(bufferTierOf({ modelId: 'gpt-6-luna', family: 'gpt-luna' }, 'economy', mapped)).toBe('minimal');
   });
 
   it('maps every effort to a column: none and minimal to low, max to xhigh, an unset effort to the provider default or high', () => {
@@ -59,14 +59,14 @@ describe('the buffer table', () => {
   });
 
   it('applies provider-, plan- and quota-specific overrides in order', () => {
-    const w = { agent: 'claude', plan: 'max_5x', pool: 'session', tier: 'daily' as const, effort: 'medium' as const };
+    const w = { agent: 'claude', plan: 'max_5x', pool: 'session', tier: 'standard' as const, effort: 'medium' as const };
     expect(bufferFor(cfg, w)).toBe(1.5);
     const overridden = {
       ...cfg,
       overrides: [
         { agent: 'claude', pool: 'Session', scale: 3 },
         { plan: 'max_20x', scale: 0.25 },
-        { agent: 'claude', plan: 'max_5x', buffers: { daily: { medium: 4 } } },
+        { agent: 'claude', plan: 'max_5x', buffers: { standard: { medium: 4 } } },
       ],
     };
     // The cell override replaces the scaled value; the max_20x rule does not match.
@@ -123,9 +123,9 @@ describe('a bucket: reported, reserved and effective usage', () => {
     const b = weeklyOf(99, workers);
     expect(b).toMatchObject({ reported: 99, reserved: 7.5, workers: 3, effective: 100, remaining: 0, status: 'reserved' });
     const u = usageOf('claude', [pool('weekly', 99)]);
-    const q = candidateQuota(u, ['weekly'], { tier: 'frontier', effort: 'xhigh' }, workers, config, NOW);
+    const q = candidateQuota(u, ['weekly'], { tier: 'xpremium', effort: 'xhigh' }, workers, config, NOW);
     expect(q.buckets[0]).toMatchObject({ buffer: 3.5, prospective: 100, prospectiveStatus: 'reserved' });
-    expect(workers.every((w) => w.tier === 'frontier' && w.effort === 'medium')).toBe(true);
+    expect(workers.every((w) => w.tier === 'xpremium' && w.effort === 'medium')).toBe(true);
   });
 });
 
@@ -154,7 +154,7 @@ describe('a bucket: the clock and the pace score', () => {
     // A window with all of its five hours ahead and nothing used is exactly on pace.
     expect(at(300, 5, 0)).toMatchObject({ elapsed: 0, score: 0 });
     // A week with 11.8 hours left, 12% used and 1 pp reserved: most of what is left would go unused.
-    const week = at(10080, 11.8, 12, [worker({ tier: 'light', effort: 'medium' })]);
+    const week = at(10080, 11.8, 12, [worker({ tier: 'economy', effort: 'medium' })]);
     expect(week).toMatchObject({ reported: 12, reserved: 1, effective: 13, remaining: 87 });
     expect(week.score).toBeCloseTo(79.976, 3);
     // A month with 705.6 of its 720 hours left and 25% used is well ahead of its clock.
@@ -217,25 +217,25 @@ describe('a bucket: the clock and the pace score', () => {
       pool('session', 30, { windowMinutes: 300, resetsAt: NOW + 4.5 * HOUR }),
       pool('weekly', 50, { resetsAt: NOW + 12 * HOUR }),
     ]);
-    const q = candidateQuota(u, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    const q = candidateQuota(u, ['session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
     expect(q.buckets.map((b) => [b.pool, b.prospective, Number(b.score!.toFixed(2))])).toEqual([['session', 32.5, -20], ['weekly', 52.5, 42.86]]);
     // The session binds it, though the weekly has less capacity left.
     expect(q).toMatchObject({ status: 'available', binding: 'claude:acct-a:session', score: -20, remaining: 70, prospective: 52.5 });
     // A window that has not started does not hold the route back: the weekly ranks it.
     const unstarted = usageOf('claude', [pool('session', 0, { windowMinutes: 300, resetsAt: null }), pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]);
-    const free = candidateQuota(unstarted, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    const free = candidateQuota(unstarted, ['session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
     expect(free).toMatchObject({ status: 'available', binding: 'claude:acct-a:weekly', remaining: 50 });
     expect(free.score).toBeCloseTo(42.857, 3);
     expect(free.buckets[0]).toMatchObject({ pool: 'session', elapsed: null, score: 100 });
     // A window that is not reported at all is no bucket: the route is ranked by the ones that are.
-    const absent = candidateQuota(usageOf('codex', [pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]), ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    const absent = candidateQuota(usageOf('codex', [pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]), ['session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
     expect(absent.buckets.map((b) => b.pool)).toEqual(['weekly']);
     expect(absent.score).toBeCloseTo(42.857, 3);
     // Unknown usage has no score: the route keeps the score of the window that is known, and counts as unknown.
     const partly = usageOf('claude', [pool('session', null, { windowMinutes: 300 }), pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]);
-    const p = candidateQuota(partly, ['session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    const p = candidateQuota(partly, ['session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
     expect(p).toMatchObject({ status: 'unknown', binding: 'claude:acct-a:weekly' });
-    expect(candidateQuota(usageOf('claude', [pool('weekly', null)]), ['weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW)).toMatchObject({ status: 'unknown', binding: null, score: null });
+    expect(candidateQuota(usageOf('claude', [pool('weekly', null)]), ['weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW)).toMatchObject({ status: 'unknown', binding: null, score: null });
   });
 
   it('never lets the score change a status: the thresholds read usage alone', () => {
@@ -257,7 +257,7 @@ describe('a bucket: the clock and the pace score', () => {
     expect(bucketText(at(300, null, 0))).toBe('weekly 0% reported, available; no window clock (scored on the capacity left), score +100');
     expect(bucketText(at(300, 2, null))).toBe('weekly usage not reported');
     const u = usageOf('claude', [pool('weekly', 70, { windowMinutes: 300, resetsAt: NOW + 2 * HOUR })]);
-    const q = candidateQuota(u, ['weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    const q = candidateQuota(u, ['weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
     expect(candidateBucketText(q.buckets[0])).toBe('weekly 70% reported + 2.5 pp for this worker = 72.5% prospective (available), 60% of the window elapsed, score -10');
   });
 });
@@ -268,10 +268,10 @@ describe('reservations are per quota bucket', () => {
     const shared = usageOf('antigravity', [pool('bucket:Gemini Models', 70), pool('bucket:Claude and GPT models', 30)]);
     const workers = [worker({ agent: 'antigravity', pools: ['bucket:gemini models'] }), worker({ agent: 'antigravity', pools: ['bucket:gemini models'] })];
     for (const model of ['gemini-4-neon', 'gemini-4-carbon']) {
-      const q = candidateQuota(shared, ['bucket:Gemini Models'], { tier: 'frontier', effort: 'medium' }, workers, config, NOW);
+      const q = candidateQuota(shared, ['bucket:Gemini Models'], { tier: 'xpremium', effort: 'medium' }, workers, config, NOW);
       expect(q.buckets[0], model).toMatchObject({ reported: 70, reserved: 5, effective: 75, prospective: 77.5 });
     }
-    const other = candidateQuota(shared, ['bucket:Claude and GPT models'], { tier: 'frontier', effort: 'medium' }, workers, config, NOW);
+    const other = candidateQuota(shared, ['bucket:Claude and GPT models'], { tier: 'xpremium', effort: 'medium' }, workers, config, NOW);
     expect(other.buckets[0]).toMatchObject({ reported: 30, reserved: 0, effective: 30 });
     // Another provider with a window of the same name is another bucket.
     const codex = usageOf('codex', [pool('bucket:Gemini Models', 10)]);
@@ -280,7 +280,7 @@ describe('reservations are per quota bucket', () => {
 
   it('#15 evaluates every applicable window on its own and lets the most restrictive one decide', () => {
     const u = usageOf('claude', [pool('session', 88), pool('weekly', 10), pool('fableWeekly', 40)]);
-    const q = candidateQuota(u, ['session', 'weekly', 'fableWeekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    const q = candidateQuota(u, ['session', 'weekly', 'fableWeekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
     expect(q.buckets.map((b) => [b.pool, b.prospective, b.prospectiveStatus])).toEqual([['session', 90.5, 'high'], ['weekly', 12.5, 'available'], ['fableWeekly', 42.5, 'available']]);
     // Never the sum of the windows: the session alone makes it high risk and binds the route.
     expect(q).toMatchObject({ status: 'high', binding: 'claude:acct-a:session', remaining: 12, prospective: 90.5 });
@@ -291,7 +291,7 @@ describe('reservations are per quota bucket', () => {
 
   it('#29 folds duplicate aliases of one window into one bucket and counts a reservation once', () => {
     const u = usageOf('cursor', [pool('bucket:Other Models', 20)]);
-    const q = candidateQuota(u, ['bucket:Other Models', 'bucket:other  models', ' BUCKET:OTHER MODELS '], { tier: 'daily', effort: 'medium' }, [], config, NOW);
+    const q = candidateQuota(u, ['bucket:Other Models', 'bucket:other  models', ' BUCKET:OTHER MODELS '], { tier: 'standard', effort: 'medium' }, [], config, NOW);
     expect(q.buckets).toHaveLength(1);
     const w = worker({ agent: 'cursor', pools: ['bucket:other models', 'Bucket:Other  Models'] });
     expect(bucketQuota(u, Object.values(u.pools)[0], [w, w], config, NOW)).toMatchObject({ reserved: 2.5, workers: 1 });
@@ -496,7 +496,7 @@ describe('window keys and quota groups', () => {
       pool('bucket:Gemini Models', 10, g),
       pool('bucket:Claude and GPT models', 5, { group: 'Claude and GPT models' }),
     ]);
-    const q = candidateQuota(u, ['bucket:Gemini Models 5h', 'bucket:Gemini Models', 'session', 'weekly'], { tier: 'frontier', effort: 'medium' }, [], config, NOW);
+    const q = candidateQuota(u, ['bucket:Gemini Models 5h', 'bucket:Gemini Models', 'session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
     expect(q.buckets.map((b) => b.pool)).toEqual(['bucket:Gemini Models 5h', 'bucket:Gemini Models 1d', 'bucket:Gemini Models']);
     expect(q.status).toBe('exhausted');
     // A worker reserved on the group counts on each of its windows.
@@ -534,7 +534,7 @@ describe('snapshot time', () => {
 
 describe('the buffer guard', () => {
   it('#10e keeps a buffer finite and within 0..100 whatever the overrides', () => {
-    const w = { agent: 'claude', pool: 'weekly', tier: 'daily' as const, effort: 'medium' as const };
+    const w = { agent: 'claude', pool: 'weekly', tier: 'standard' as const, effort: 'medium' as const };
     for (const overrides of [[{ scale: 1e308 }, { scale: 1e308 }, { scale: 0 }], [{ scale: 1e308 }, { scale: 1e308 }], [{ scale: -5 }], [{ scale: 1e308 }, { scale: 0 }]]) {
       const value = bufferFor({ ...cfg, overrides }, w);
       expect(Number.isFinite(value), JSON.stringify(overrides)).toBe(true);
@@ -659,7 +659,7 @@ describe('final audit: settled windows, unread windows and inferred ends', () =>
     expect(reservationsOn(held, 'antigravity', 'acct-a', first.pools['bucket:Gemini Models 5h'])).toEqual([]);
     expect(reservationsOn(held, 'antigravity', 'acct-a', first.pools['bucket:Gemini Models 1d'])).toEqual(held);
     // So the next Gemini worker is not charged the finished one's buffer on the 5-hour window.
-    const q = candidateQuota(first, declared, { tier: 'frontier', effort: 'medium' }, held, config, NOW + 5 * MIN);
+    const q = candidateQuota(first, declared, { tier: 'xpremium', effort: 'medium' }, held, config, NOW + 5 * MIN);
     expect(q.buckets.map((b) => [b.pool, b.reserved, b.workers, b.prospective])).toEqual([
       ['bucket:Gemini Models 5h', 0, 0, 42.5], ['bucket:Gemini Models', 2.5, 1, 15], ['bucket:Gemini Models 1d', 2.5, 1, 25],
     ]);
@@ -700,14 +700,14 @@ describe('final audit: settled windows, unread windows and inferred ends', () =>
 
   it('reads modelTiers by own keys only, so a model named like an Object.prototype member cannot throw', () => {
     for (const id of ['constructor', 'toString', 'hasOwnProperty', 'valueOf', '__proto__']) {
-      expect(bufferTierOf({ modelId: id }, 'daily', cfg), id).toBe('daily');
-      expect(bufferTierOf({ modelId: 'some-model', family: id }, null, cfg), id).toBe('frontier');
-      const tier = bufferTierOf({ modelId: id }, 'light', cfg);
+      expect(bufferTierOf({ modelId: id }, 'standard', cfg), id).toBe('standard');
+      expect(bufferTierOf({ modelId: 'some-model', family: id }, null, cfg), id).toBe('xpremium');
+      const tier = bufferTierOf({ modelId: id }, 'economy', cfg);
       expect(bufferFor(cfg, { agent: 'claude', pool: 'weekly', tier, effort: 'medium' }), id).toBe(1);
     }
     // A row the user really mapped under such a name still applies.
     const mapped = { ...cfg, modelTiers: { constructor: 'minimal' as const } };
-    expect(bufferTierOf({ modelId: 'constructor' }, 'daily', mapped)).toBe('minimal');
+    expect(bufferTierOf({ modelId: 'constructor' }, 'standard', mapped)).toBe('minimal');
   });
 
   it('marks an end inferred from a timeout, and takes it back when Orca confirms the worker live', () => {

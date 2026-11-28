@@ -52,10 +52,10 @@ describe('DEFAULT_CONFIG', () => {
         // Percentage points per worker and quota bucket: rows are buffer tiers, columns efforts.
         buffers: {
           minimal: { low: 0.5, medium: 0.5, high: 0.75, xhigh: 1 },
-          light: { low: 0.5, medium: 1, high: 1.25, xhigh: 1.5 },
-          daily: { low: 1, medium: 1.5, high: 1.75, xhigh: 2 },
-          advanced: { low: 1.5, medium: 2, high: 2.5, xhigh: 3 },
-          frontier: { low: 2, medium: 2.5, high: 3, xhigh: 3.5 },
+          economy: { low: 0.5, medium: 1, high: 1.25, xhigh: 1.5 },
+          standard: { low: 1, medium: 1.5, high: 1.75, xhigh: 2 },
+          premium: { low: 1.5, medium: 2, high: 2.5, xhigh: 3 },
+          xpremium: { low: 2, medium: 2.5, high: 3, xhigh: 3.5 },
         },
         overrides: [],
         modelTiers: {},
@@ -157,10 +157,10 @@ describe('loadConfig', () => {
     write('{"denyAgents":["cursor"]}');
     const loaded = loadConfig();
     loaded.riskThresholds.cautionPercent = 1;
-    loaded.reservations.buffers.frontier.xhigh = 99;
+    loaded.reservations.buffers.xpremium.xhigh = 99;
     loaded.reservations.overrides.push({ agent: 'claude', scale: 2 });
     expect(DEFAULT_CONFIG.riskThresholds.cautionPercent).toBe(85);
-    expect(DEFAULT_CONFIG.reservations.buffers.frontier.xhigh).toBe(3.5);
+    expect(DEFAULT_CONFIG.reservations.buffers.xpremium.xhigh).toBe(3.5);
     expect(DEFAULT_CONFIG.reservations.overrides).toEqual([]);
     expect(DEFAULT_CONFIG.denyAgents).toEqual([]);
   });
@@ -168,20 +168,43 @@ describe('loadConfig', () => {
   it('merges reservation buffers cell by cell and reads overrides, model rows and timings', () => {
     write(JSON.stringify({
       reservations: {
-        buffers: { daily: { high: 2.25 }, minimal: { low: 0.25 } },
-        overrides: [{ agent: 'claude', plan: 'max_5x', pool: 'session', scale: 3 }, { pool: 'bucket:Other Models', buffers: { frontier: { xhigh: 5 } } }],
+        buffers: { standard: { high: 2.25 }, minimal: { low: 0.25 } },
+        overrides: [{ agent: 'claude', plan: 'max_5x', pool: 'session', scale: 3 }, { pool: 'bucket:Other Models', buffers: { xpremium: { xhigh: 5 } } }],
         modelTiers: { 'claude-haiku-5-5': 'minimal', 'gpt-luna': 'minimal' },
         pendingMinutes: 5, settleSeconds: 120, maxRunningHours: 6,
       },
     }));
     const { reservations } = loadConfig();
     // Only the named cells change; the rest of the table keeps its defaults.
-    expect(reservations.buffers.daily).toEqual({ low: 1, medium: 1.5, high: 2.25, xhigh: 2 });
+    expect(reservations.buffers.standard).toEqual({ low: 1, medium: 1.5, high: 2.25, xhigh: 2 });
     expect(reservations.buffers.minimal).toEqual({ low: 0.25, medium: 0.5, high: 0.75, xhigh: 1 });
-    expect(reservations.buffers.frontier).toEqual(DEFAULT_CONFIG.reservations.buffers.frontier);
-    expect(reservations.overrides).toEqual([{ agent: 'claude', plan: 'max_5x', pool: 'session', scale: 3 }, { pool: 'bucket:Other Models', buffers: { frontier: { xhigh: 5 } } }]);
+    expect(reservations.buffers.xpremium).toEqual(DEFAULT_CONFIG.reservations.buffers.xpremium);
+    expect(reservations.overrides).toEqual([{ agent: 'claude', plan: 'max_5x', pool: 'session', scale: 3 }, { pool: 'bucket:Other Models', buffers: { xpremium: { xhigh: 5 } } }]);
     expect(reservations.modelTiers).toEqual({ 'claude-haiku-5-5': 'minimal', 'gpt-luna': 'minimal' });
     expect(reservations).toMatchObject({ pendingMinutes: 5, settleSeconds: 120, maxRunningHours: 6 });
+  });
+
+  it('still reads the tier names the cost tiers went by: buffer rows, model rows and tier overrides', () => {
+    write(JSON.stringify({
+      tierOverrides: { 'grok-4.7': 'advanced', 'gemma4:12b': 'economy', 'claude-opus': 'xpremium' },
+      reservations: {
+        buffers: { daily: { high: 2.25 }, light: { low: 0.4 } },
+        overrides: [{ pool: 'session', buffers: { frontier: { xhigh: 5 } } }],
+        modelTiers: { 'gpt-luna': 'light', 'claude-fable': 'frontier', 'gpt-terra': 'standard' },
+      },
+    }));
+    const cfg = loadConfig();
+    expect(cfg.reservations.buffers.standard).toEqual({ low: 1, medium: 1.5, high: 2.25, xhigh: 2 });
+    expect(cfg.reservations.buffers.economy.low).toBe(0.4);
+    expect(Object.keys(cfg.reservations.buffers)).toEqual(['minimal', 'economy', 'standard', 'premium', 'xpremium']);
+    expect(cfg.reservations.overrides).toEqual([{ pool: 'session', buffers: { xpremium: { xhigh: 5 } } }]);
+    expect(cfg.reservations.modelTiers).toEqual({ 'gpt-luna': 'economy', 'claude-fable': 'xpremium', 'gpt-terra': 'standard' });
+    // An override names a cost tier and is held as the tier at the same step, under either spelling.
+    expect(cfg.tierOverrides).toEqual({ 'grok-4.7': 'advanced', 'gemma4:12b': 'light', 'claude-opus': 'frontier' });
+    write('{"tierOverrides":{"grok-4.7":"huge"}}');
+    expect(configErrorOf(() => loadConfig()).message).toContain('tierOverrides.grok-4.7 must be one of economy, standard, premium, xpremium (got "huge")');
+    write('{"reservations":{"modelTiers":{"gpt-luna":"huge"}}}');
+    expect(configErrorOf(() => loadConfig()).message).toContain('reservations.modelTiers.gpt-luna must be one of minimal, economy, standard, premium, xpremium (got "huge")');
   });
 
   it('ignores the keys of the removed headroom projection and flat hand-out buffer, with a warning each', () => {

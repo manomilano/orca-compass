@@ -3,7 +3,7 @@ import { closeSync, copyFileSync, linkSync, mkdirSync, openSync, readFileSync, r
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { cacheDir } from '../paths.js';
-import type { AgentId, AgentUsage, Config, UsagePool } from '../types.js';
+import { readCostTier, type AgentId, type AgentUsage, type Config, type UsagePool } from '../types.js';
 import {
   applyWorkerStates, BUFFER_EFFORTS, BUFFER_TIERS, confirmedLiveDispatches, isCarried, isLive, poolKey, reconcile, RESERVATION_STATES, scopeOf,
   type BufferEffort, type BufferTier, type Reservation, type ReservationState, type WorkerState,
@@ -68,10 +68,12 @@ function parseReservation(v: unknown): Reservation | undefined {
   if (!isObj(v)) return undefined;
   const { id, state, agent, model, tier, effort, scope, pools, createdAt } = v;
   if (typeof id !== 'string' || id === '' || typeof agent !== 'string' || typeof model !== 'string' || typeof scope !== 'string') return undefined;
-  if (!RESERVATION_STATES.includes(state as ReservationState) || !BUFFER_TIERS.includes(tier as BufferTier) || !BUFFER_EFFORTS.includes(effort as BufferEffort)) return undefined;
+  // A record written before the cost tiers had names of their own holds the tier name of its buffer row.
+  const row: BufferTier | undefined = BUFFER_TIERS.includes(tier as BufferTier) ? (tier as BufferTier) : readCostTier(tier);
+  if (!RESERVATION_STATES.includes(state as ReservationState) || row === undefined || !BUFFER_EFFORTS.includes(effort as BufferEffort)) return undefined;
   if (!strings(pools) || !finite(createdAt)) return undefined;
   return {
-    id, state: state as ReservationState, agent, model, tier: tier as BufferTier, effort: effort as BufferEffort, scope, pools: [...new Set(pools)],
+    id, state: state as ReservationState, agent, model, tier: row, effort: effort as BufferEffort, scope, pools: [...new Set(pools)],
     ...(strings(v.settled) && v.settled.length > 0 ? { settled: [...new Set(v.settled)] } : {}),
     ...(nonEmpty(v.account) ? { account: v.account } : {}),
     ...(nonEmpty(v.plan) ? { plan: v.plan } : {}),

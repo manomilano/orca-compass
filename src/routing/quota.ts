@@ -1,4 +1,4 @@
-import type { AgentId, AgentUsage, Config, Effort, ReservationConfig, Tier, UsagePool } from '../types.js';
+import type { AgentId, AgentUsage, Config, CostTier, Effort, ReservationConfig, UsagePool } from '../types.js';
 
 // Quota accounting, pure and deterministic. A quota bucket is one independently enforced limit: provider +
 // account/runtime/plan scope + usage window. Three numbers are kept apart for each bucket:
@@ -19,22 +19,22 @@ import type { AgentId, AgentUsage, Config, Effort, ReservationConfig, Tier, Usag
 // --- buffer table ---------------------------------------------------------------------------
 
 /** Rows of the buffer table: the four cost tiers, plus `minimal` for models mapped to it in `reservations.modelTiers`. */
-export type BufferTier = 'minimal' | Tier;
-export const BUFFER_TIERS: readonly BufferTier[] = ['minimal', 'light', 'daily', 'advanced', 'frontier'];
+export type BufferTier = 'minimal' | CostTier;
+export const BUFFER_TIERS: readonly BufferTier[] = ['minimal', 'economy', 'standard', 'premium', 'xpremium'];
 /** Columns of the buffer table. */
 export type BufferEffort = 'low' | 'medium' | 'high' | 'xhigh';
 export const BUFFER_EFFORTS: readonly BufferEffort[] = ['low', 'medium', 'high', 'xhigh'];
 
 /**
- * Starting heuristics in percentage points per worker and bucket, not measured token costs. The design's
- * tiers map onto OrcaCompass cost tiers by name, with its `Standard` row being `daily`.
+ * Starting heuristics in percentage points per worker and bucket, not measured token costs: one row per
+ * cost tier, so a model that costs more reserves more.
  */
 export const DEFAULT_BUFFERS: Record<BufferTier, Record<BufferEffort, number>> = {
   minimal: { low: 0.5, medium: 0.5, high: 0.75, xhigh: 1 },
-  light: { low: 0.5, medium: 1, high: 1.25, xhigh: 1.5 },
-  daily: { low: 1, medium: 1.5, high: 1.75, xhigh: 2 },
-  advanced: { low: 1.5, medium: 2, high: 2.5, xhigh: 3 },
-  frontier: { low: 2, medium: 2.5, high: 3, xhigh: 3.5 },
+  economy: { low: 0.5, medium: 1, high: 1.25, xhigh: 1.5 },
+  standard: { low: 1, medium: 1.5, high: 1.75, xhigh: 2 },
+  premium: { low: 1.5, medium: 2, high: 2.5, xhigh: 3 },
+  xpremium: { low: 2, medium: 2.5, high: 3, xhigh: 3.5 },
 };
 
 /** A change to the buffer table for the workers and buckets it matches; every given field must match. */
@@ -54,10 +54,10 @@ export interface BufferOverride {
  * The buffer row of a model: its entry in `reservations.modelTiers` (by id or family), else its cost tier.
  * A model without a cost tier (Cursor auto, a preferred unranked model) reserves the largest row.
  */
-export function bufferTierOf(model: { modelId: string; family?: string }, costTier: Tier | null, config: ReservationConfig): BufferTier {
+export function bufferTierOf(model: { modelId: string; family?: string }, costTier: CostTier | null, config: ReservationConfig): BufferTier {
   // Own keys only: a model called `constructor` or `toString` must not read a row off Object.prototype.
   const own = (key: string | undefined): BufferTier | undefined => (key !== undefined && Object.hasOwn(config.modelTiers, key) ? config.modelTiers[key] : undefined);
-  return own(model.modelId) ?? own(model.family) ?? costTier ?? 'frontier';
+  return own(model.modelId) ?? own(model.family) ?? costTier ?? 'xpremium';
 }
 
 /**

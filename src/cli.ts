@@ -21,8 +21,8 @@ import { parseEffort } from './routing/effort.js';
 import { activeRejections } from './routing/rejection.js';
 import { agentNotFamily, agentSkipReason, banMatches, enabledInOrca, formatLaunch, isPreferredRoute, launchIds, rejectedText, route } from './routing/router.js';
 import {
-  AGENT_IDS, DEMANDS, TIERS, type AgentId, type AgentUsage, type Demand, type Alternative, type Config, type Decision, type Effort, type Environment, type OrcaAgents,
-  type PlacementTable, type Preference, type RouteRequest, type Tier,
+  AGENT_IDS, COST_TIERS, costTierOf, DEMANDS, TIERS, type AgentId, type AgentUsage, type CostTier, type Demand, type Alternative, type Config, type Decision, type Effort, type Environment,
+  type OrcaAgents, type PlacementTable, type Preference, type RouteRequest, type Tier,
 } from './types.js';
 import { gather, gatherEnvironment, loadPlacements, type Gathered, type GatherDeps } from './routing/environment.js';
 import type { Staleness } from './placements/table.js';
@@ -269,7 +269,7 @@ function decisionText(d: Decision, now: number): string[] {
   let head: string;
   if (d.status === 'ok' && d.route) {
     const { agent, model, effort } = d.route;
-    head = `${d.tier ?? d.requestedTier} → ${agent} · ${model}${effort ? ` · ${effort}` : ''} (${d.confidence} confidence)`;
+    head = `${d.requestedTier} → ${agent} · ${model}${effort ? ` · ${effort}` : ''} (${d.confidence} confidence)`;
   } else if (d.status === 'decide') {
     const until = d.options?.wait?.until;
     head = `${d.requestedTier} → your decision: WAIT${until !== undefined ? ` (${duration(until - now)})` : ''}, USE or LOWER`;
@@ -546,7 +546,8 @@ function buildStatus(gathered: Gathered, config: Config) {
     if (own && d.route) {
       const prefix = `${d.route.agent} ${d.route.model}: `;
       const reason = d.reasons[0] ?? '';
-      const costLabel = d.tier && d.tier !== tier ? ` (${d.tier} cost tier)` : '';
+      // The cost tier is named when it is not the one at the step of this tier.
+      const costLabel = d.tier && d.tier !== costTierOf(tier) ? ` (${d.tier} cost tier)` : '';
       view.pick = {
         ...d.route, confidence: d.confidence, reason: (reason.startsWith(prefix) ? reason.slice(prefix.length) : reason) + costLabel,
         ...(d.coverageNote ? { note: d.coverageNote } : {}),
@@ -1067,7 +1068,7 @@ function rankingModels(table: PlacementTable, axis?: Axis) {
   }
   const score = (m: { axes: Profile['axes'] }) => axis ? m.axes[axis].score ?? -Infinity : AXES.reduce((n, a) => n + (m.axes[a].score ?? 0), 0);
   return [...models.values()].sort((a, b) =>
-    (axis ? 0 : TIERS.indexOf(b.cost?.tier as Tier) - TIERS.indexOf(a.cost?.tier as Tier) || TIERS.indexOf(b.class!) - TIERS.indexOf(a.class!)) || score(b) - score(a) || a.id.localeCompare(b.id));
+    (axis ? 0 : COST_TIERS.indexOf(b.cost?.tier as CostTier) - COST_TIERS.indexOf(a.cost?.tier as CostTier) || TIERS.indexOf(b.class!) - TIERS.indexOf(a.class!)) || score(b) - score(a) || a.id.localeCompare(b.id));
 }
 
 async function rankingCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
@@ -1095,9 +1096,9 @@ function tiersText(table: PlacementTable, view: ReturnType<typeof placementsView
   const rows = table.agents.flatMap((a) => a.models.map((m) => ({ agent: a.agent, model: m.modelId, profile: m.profile })));
   rows.sort((a, b) => a.agent.localeCompare(b.agent) || a.model.localeCompare(b.model));
   if (!axis) {
-    const [daily, advanced, frontier] = table.builtWith.costBands;
-    lines.push(`cost: light < $${daily} ≤ daily < $${advanced} ≤ advanced < $${frontier} ≤ frontier (per million tokens, 3:1 blended)`);
-    for (const tier of TIERS) {
+    const [standard, premium, xpremium] = table.builtWith.costBands;
+    lines.push(`cost: economy < $${standard} ≤ standard < $${premium} ≤ premium < $${xpremium} ≤ xpremium (per million tokens, 3:1 blended)`);
+    for (const tier of COST_TIERS) {
       lines.push(`${tier}:`);
       for (const r of rows.filter((r) => r.profile.cost?.tier === tier)) lines.push(`  ${r.agent} ${r.model}  ${costText(r.profile.cost)}  evidence ${r.profile.class ?? 'unranked'}  ${AXES.map((a) => axisText(a, r.profile.axes[a])).join('  ')}`);
     }

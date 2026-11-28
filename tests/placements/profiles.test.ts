@@ -38,23 +38,23 @@ describe('profiles', () => {
   });
 
   it('cost tier comes from the blended maker price', () => {
-    expect(p('claude-sonnet-5-5').cost).toEqual({ tier: 'daily', blended: 4, source: 'price' });
-    expect(p('claude-opus-5-5').cost).toEqual({ tier: 'advanced', blended: 8, source: 'price' });
-    expect(p('claude-fable-5-2').cost).toEqual({ tier: 'frontier', blended: 16, source: 'price' });
-    expect(p('claude-haiku-5-5').cost).toEqual({ tier: 'light', blended: 0.2, source: 'price' });
+    expect(p('claude-sonnet-5-5').cost).toEqual({ tier: 'standard', blended: 4, source: 'price' });
+    expect(p('claude-opus-5-5').cost).toEqual({ tier: 'premium', blended: 8, source: 'price' });
+    expect(p('claude-fable-5-2').cost).toEqual({ tier: 'xpremium', blended: 16, source: 'price' });
+    expect(p('claude-haiku-5-5').cost).toEqual({ tier: 'economy', blended: 0.2, source: 'price' });
   });
 
   it('falls back to the hint, then the evidence class, when there is no price', () => {
-    expect(p('claude-fable-5-5').cost).toEqual({ tier: 'frontier', blended: null, source: 'family' });
+    expect(p('claude-fable-5-5').cost).toEqual({ tier: 'xpremium', blended: null, source: 'family' });
     expect(p('claude-fable-5-5').axes.coding.label).toBe('assumed');
-    expect(p('composer-2.5').cost).toEqual({ tier: 'advanced', blended: null, source: 'evidence' });
-    expect(p('new-model', 'For your toughest challenges').cost).toEqual({ tier: 'frontier', blended: null, source: 'lineup' });
+    expect(p('composer-2.5').cost).toEqual({ tier: 'premium', blended: null, source: 'evidence' });
+    expect(p('new-model', 'For your toughest challenges').cost).toEqual({ tier: 'xpremium', blended: null, source: 'lineup' });
     expect(p('mystery').cost).toBeNull();
   });
 
   it('costBands move only the cost cuts and include the boundary in the higher tier', () => {
     const config = { ...DEFAULT_CONFIG, costBands: [1, 4, 12] as [number, number, number] };
-    expect(p('claude-sonnet-5-5', undefined, config).cost?.tier).toBe('advanced');
+    expect(p('claude-sonnet-5-5', undefined, config).cost?.tier).toBe('premium');
     expect(p('claude-sonnet-5-5', undefined, config).axes).toEqual(p('claude-sonnet-5-5').axes);
   });
 
@@ -77,7 +77,7 @@ describe('profiles', () => {
 
   it('an override sets the cost tier and leaves the evidence bands alone', () => {
     const profile = p('claude-sonnet-5-5', undefined, { ...DEFAULT_CONFIG, tierOverrides: { 'claude-sonnet-5-5': 'light' } });
-    expect(profile.cost).toEqual({ tier: 'light', blended: 4, source: 'override' });
+    expect(profile.cost).toEqual({ tier: 'economy', blended: 4, source: 'override' });
     expect(profile.axes).toEqual(p('claude-sonnet-5-5').axes);
     expect(profile.axes.coding.band).toBe('frontier');
     expect(profile.class).toBe('frontier');
@@ -85,14 +85,14 @@ describe('profiles', () => {
 
   it('prefers an id override to its family override and a family override to price', () => {
     const config = { ...DEFAULT_CONFIG, tierOverrides: { 'claude-sonnet': 'frontier' as const, 'claude-sonnet-5-5': 'light' as const } };
-    expect(p('claude-sonnet-5-5', undefined, config).cost?.tier).toBe('light');
+    expect(p('claude-sonnet-5-5', undefined, config).cost?.tier).toBe('economy');
     delete (config.tierOverrides as Record<string, unknown>)['claude-sonnet-5-5'];
-    expect(p('claude-sonnet-5-5', undefined, config).cost).toEqual({ tier: 'frontier', blended: 4, source: 'override' });
+    expect(p('claude-sonnet-5-5', undefined, config).cost).toEqual({ tier: 'xpremium', blended: 4, source: 'override' });
   });
 
   it('allows a cost override without inventing evidence', () => {
     const profile = p('mystery-9', undefined, { ...DEFAULT_CONFIG, tierOverrides: { 'mystery-9': 'daily' } });
-    expect(profile.cost).toEqual({ tier: 'daily', blended: null, source: 'override' });
+    expect(profile.cost).toEqual({ tier: 'standard', blended: null, source: 'override' });
     expect(profile.class).toBeNull();
     for (const axis of AXES) expect(profile.axes[axis]).toEqual({ score: null, evidence: null, benchmarks: 0, label: 'unranked', band: null });
   });
@@ -171,7 +171,7 @@ describe('assumed inheritance', () => {
     snapshot.models.push(row('gemini-3-neon', '2026-05-01', 70), row('gemini-4-neon', '2026-11-18', 88));
     const day0 = buildProfile('gemini-5-neon', undefined, undefined, snapshot, DEFAULT_CONFIG);
     expect(day0.axes.coding).toMatchObject({ score: 88, label: 'assumed', inheritedFrom: 'gemini-4-neon' });
-    expect(day0.cost).toEqual({ tier: 'daily', blended: null, source: 'family' });
+    expect(day0.cost).toEqual({ tier: 'standard', blended: null, source: 'family' });
     // Only an earlier release lends its scores; another line or a later release does not.
     expect(buildProfile('gemini-3-5-neon', undefined, undefined, snapshot, DEFAULT_CONFIG).axes.coding.inheritedFrom).toBe('gemini-3-neon');
     expect(buildProfile('gemini-2-neon', undefined, undefined, snapshot, DEFAULT_CONFIG).class).toBeNull();
