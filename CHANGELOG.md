@@ -1,16 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.2.7
 
-- **Cursor's `monthly` total no longer counts beside its named pools.** Cursor
-  enforces `Cursor Models` and `Other Models` each on its own, and the
-  `monthly` figure Orca reports with them is their combined total: it has no
-  limit of its own and cannot fill before a pool does. Counted as a bucket,
-  it ranked a model by usage of the pool it does not draw on, so heavy use of
-  other makers' models through Cursor pulled Cursor's own models down. Each
-  model is now ranked and reserved on its own pool only. `monthly` is still
-  read for a Cursor account that reports no named pool, and a stored
-  `monthly` reading is dropped from the ledger once the pools are reported.
 - **Quota buckets are ranked by a pace score instead of the capacity left.**
   Windows of different lengths (a five-hour session, a week, a month) were
   compared by the raw percentage left, so 30% left of a week that ends tonight
@@ -49,6 +40,15 @@
   starts with the requested tier (`advanced → codex · gpt-6.1-sol · medium`)
   instead of the pick's cost tier, which is on the `cost:` line.
   `placements.json` is schema 6 and is rebuilt once, on the first run.
+- **Cursor's `monthly` total no longer counts beside its named pools.** Cursor
+  enforces `Cursor Models` and `Other Models` each on its own, and the
+  `monthly` figure Orca reports with them is their combined total: it has no
+  limit of its own and cannot fill before a pool does. Counted as a bucket,
+  it ranked a model by usage of the pool it does not draw on, so heavy use of
+  other makers' models through Cursor pulled Cursor's own models down. Each
+  model is now ranked and reserved on its own pool only. `monthly` is still
+  read for a Cursor account that reports no named pool. A `monthly` reading
+  stored by an earlier release is dropped when the ledger is loaded.
 
 ## 0.2.6
 
