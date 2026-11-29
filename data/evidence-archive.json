@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "dataDate": "2026-11-28",
+  "dataDate": "2026-11-29",
   "rows": [
     {"modelId":"amazon/nova-lite-v1","metric":"aa_gpqa","value":0.433333333333333,"unit":"ratio","source":"aa-api","sourceUrl":"https://artificialanalysis.ai/models/nova-lite","observedAt":"2026-11-11"},
     {"modelId":"amazon/nova-lite-v1","metric":"aa_hle","value":0.0429,"unit":"ratio","source":"aa-api","sourceUrl":"https://artificialanalysis.ai/models/nova-lite","observedAt":"2026-11-11"},
