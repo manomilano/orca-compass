@@ -3,9 +3,9 @@ import { closeSync, copyFileSync, linkSync, mkdirSync, openSync, readFileSync, r
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { cacheDir } from '../paths.js';
-import type { AgentId, AgentUsage, Config, UsagePool } from '../types.js';
+import { readCostTier, type AgentId, type AgentUsage, type Config, type UsagePool } from '../types.js';
 import {
-  applyWorkerStates, BUFFER_EFFORTS, BUFFER_TIERS, confirmedLiveDispatches, isCarried, isLive, poolKey, reconcile, RESERVATION_STATES, scopeOf,
+  applyWorkerStates, BUFFER_EFFORTS, BUFFER_TIERS, confirmedLiveDispatches, isCarried, isLive, isPoolTotal, poolKey, reconcile, RESERVATION_STATES, scopeOf,
   type BufferEffort, type BufferTier, type Reservation, type ReservationState, type WorkerState,
 } from './quota.js';
 
@@ -68,10 +68,12 @@ function parseReservation(v: unknown): Reservation | undefined {
   if (!isObj(v)) return undefined;
   const { id, state, agent, model, tier, effort, scope, pools, createdAt } = v;
   if (typeof id !== 'string' || id === '' || typeof agent !== 'string' || typeof model !== 'string' || typeof scope !== 'string') return undefined;
-  if (!RESERVATION_STATES.includes(state as ReservationState) || !BUFFER_TIERS.includes(tier as BufferTier) || !BUFFER_EFFORTS.includes(effort as BufferEffort)) return undefined;
+  // A record written before the cost tiers had names of their own holds the tier name of its buffer row.
+  const row: BufferTier | undefined = BUFFER_TIERS.includes(tier as BufferTier) ? (tier as BufferTier) : readCostTier(tier);
+  if (!RESERVATION_STATES.includes(state as ReservationState) || row === undefined || !BUFFER_EFFORTS.includes(effort as BufferEffort)) return undefined;
   if (!strings(pools) || !finite(createdAt)) return undefined;
   return {
-    id, state: state as ReservationState, agent, model, tier: tier as BufferTier, effort: effort as BufferEffort, scope, pools: [...new Set(pools)],
+    id, state: state as ReservationState, agent, model, tier: row, effort: effort as BufferEffort, scope, pools: [...new Set(pools)],
     ...(strings(v.settled) && v.settled.length > 0 ? { settled: [...new Set(v.settled)] } : {}),
     ...(nonEmpty(v.account) ? { account: v.account } : {}),
     ...(nonEmpty(v.plan) ? { plan: v.plan } : {}),
@@ -98,6 +100,12 @@ function parseWindow(p: Record<string, unknown> & { name: string; kind: UsagePoo
   };
 }
 
+/** Removes a window that is only the total of the pools beside it (see `isPoolTotal`). */
+function dropPoolTotals(agent: AgentId, pools: Record<string, UsagePool>): void {
+  const all = Object.values(pools);
+  for (const [key, p] of Object.entries(pools)) if (isPoolTotal(agent, p.name, all)) delete pools[key];
+}
+
 function parseSnapshot(v: unknown): AgentUsage | undefined {
   if (!isObj(v) || typeof v.agent !== 'string' || v.status !== 'ok' || !finite(v.updatedAt) || !isObj(v.pools)) return undefined;
   const updatedAt = v.updatedAt;
@@ -106,6 +114,9 @@ function parseSnapshot(v: unknown): AgentUsage | undefined {
     if (!isObj(p) || typeof p.name !== 'string' || (p.kind !== 'session' && p.kind !== 'long')) continue;
     pools[name] = parseWindow(p as Record<string, unknown> & { name: string; kind: UsagePool['kind'] }, updatedAt);
   }
+  // A ledger written when Cursor's total still counted holds `monthly` beside the pools. It is dropped on load:
+  // a reading of the same snapshot, or a stand-in while Orca cannot be read, returns the stored windows as they are.
+  dropPoolTotals(v.agent, pools);
   return {
     agent: v.agent, status: 'ok', pools, updatedAt,
     ...(typeof v.scope === 'string' ? { scope: v.scope } : {}),
@@ -454,6 +465,8 @@ const AGGREGATE_WINDOWS: readonly string[] = ['session', 'weekly'];
  * - Not kept: the ungrouped `session` and `weekly` of a reading without quota groups, once a reading reports
  *   grouped windows (Antigravity). They were only the tightest value across the groups, and the groups now say
  *   it themselves; kept, a stale aggregate would stand against a group that is empty again.
+ * - Never beside Cursor's named pools: its `monthly`, which is only their total. It goes when a reading reports
+ *   the pools, and a reading of `monthly` alone does not bring it back while stored pools are still kept.
  * - A window that already carries `seenAt` comes from an earlier merge and is kept as it is.
  */
 function mergedSnapshot(u: AgentUsage & { updatedAt: number }, prev: AgentUsage | undefined, now: number, config: Config): AgentUsage {
@@ -484,6 +497,7 @@ function mergedSnapshot(u: AgentUsage & { updatedAt: number }, prev: AgentUsage 
     if ((old.resetsAt !== null && old.resetsAt <= now) || now - seen > keepMs) continue;
     pools[old.name] = old;
   }
+  dropPoolTotals(u.agent, pools);
   return {
     agent: u.agent, status: 'ok', pools, updatedAt: at,
     ...(u.scope !== undefined ? { scope: u.scope } : {}),

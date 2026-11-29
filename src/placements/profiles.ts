@@ -1,5 +1,5 @@
 import { AXES, type Axis, type EvidenceSnapshot, type SnapshotModel, type SnapshotPricing, type SnapshotScore } from '../evidence/snapshot.js';
-import { TIERS, type AgentDiscovery, type Classification, type Config, type ModelMeta, type PlacedAgent, type Tier } from '../types.js';
+import { COST_TIERS, costTierOf, TIERS, type AgentDiscovery, type Classification, type Config, type CostTier, type ModelMeta, type PlacedAgent, type Tier } from '../types.js';
 import { compact, normalizeModelId, stripVersion } from './ids.js';
 import { FAMILY_TIERS, knownModelVersion, lineupTier, MODEL_LINE_TIERS, modelFamily } from './tiers.js';
 
@@ -13,14 +13,15 @@ export interface AxisProfile {
   inheritedFrom?: string;
 }
 export type CostSource = 'override' | 'price' | 'family' | 'lineup' | 'evidence';
-export interface CostTier {
-  tier: Tier;
+/** What a model costs: its cost tier, the price behind it when there is one, and where the tier comes from. */
+export interface ModelCost {
+  tier: CostTier;
   blended: number | null;
   source: CostSource;
 }
 export interface Profile {
   class: Tier | null;
-  cost: CostTier | null;
+  cost: ModelCost | null;
   hint: Classification | null;
   axes: Record<Axis, AxisProfile>;
 }
@@ -46,13 +47,19 @@ export function blendedPrice(pricing: SnapshotPricing): number {
 
 /** Cost is independent of evidence: override, maker price, hint, then evidence class. */
 export function costTierFor(modelId: string, meta: ModelMeta | undefined, lineup: string | undefined,
-  snapshotModel: SnapshotModel | undefined, evidenceClass: Tier | null, config: Config): CostTier | null {
+  snapshotModel: SnapshotModel | undefined, evidenceClass: Tier | null, config: Config): ModelCost | null {
   const hint = hintFor(modelId, meta, lineup, config);
   const blended = snapshotModel?.pricing ? blendedPrice(snapshotModel.pricing) : null;
-  if (hint?.source === 'override') return { tier: hint.tier, blended, source: 'override' };
-  if (blended !== null) return { tier: bandOf(blended, config.costBands), blended, source: 'price' };
-  if (hint) return { tier: hint.tier, blended: null, source: hint.source };
-  return evidenceClass === null ? null : { tier: evidenceClass, blended: null, source: 'evidence' };
+  // A hint and an evidence class are tiers: without a price, the cost tier at the same step stands in.
+  if (hint?.source === 'override') return { tier: costTierOf(hint.tier), blended, source: 'override' };
+  if (blended !== null) return { tier: costBandOf(blended, config.costBands), blended, source: 'price' };
+  if (hint) return { tier: costTierOf(hint.tier), blended: null, source: hint.source };
+  return evidenceClass === null ? null : { tier: costTierOf(evidenceClass), blended: null, source: 'evidence' };
+}
+
+/** The cost tier of a blended price: `costBands` are the three prices where the next tier starts. */
+export function costBandOf(blended: number, bands: [number, number, number]): CostTier {
+  return COST_TIERS[bands.filter((cut) => blended >= cut).length];
 }
 
 export function bandOf(score: number, bands: [number, number, number]): Tier {
@@ -151,7 +158,7 @@ export function buildProfile(modelId: string, meta: ModelMeta | undefined, lineu
   // Without a price of its own, a release that borrows its predecessor's scores also takes its cost tier.
   const borrowed = previous && AXES.some((axis) => profile.axes[axis].inheritedFrom === previous.id);
   if (borrowed && profile.cost?.source === 'evidence' && previous.pricing) {
-    profile.cost = { tier: bandOf(blendedPrice(previous.pricing), config.costBands), blended: null, source: 'family' };
+    profile.cost = { tier: costBandOf(blendedPrice(previous.pricing), config.costBands), blended: null, source: 'family' };
   }
   return profile;
 }

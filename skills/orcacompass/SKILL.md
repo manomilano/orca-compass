@@ -215,9 +215,14 @@ Ask the user before relaxing or removing their explicit effort requirement.
    can apply the effort. For every quota bucket a route draws on (provider,
    account and usage window) it adds up `reported` usage, what is `reserved`
    for workers already allocated, and the `buffer` this worker would reserve:
-   the `prospective` usage. The bucket with the most capacity left comes
-   first; in it the most economical eligible route below the risk threshold is
-   taken. Below 85% is available, 85% to below 90% is caution (used only when
+   the `prospective` usage. Each bucket gets a pace score: the percent of its
+   window that has elapsed minus its `reported` and `reserved` usage (`score`;
+   positive is capacity that would go unused at the reset, negative is usage
+   ahead of the clock). The bucket with the highest score comes first; in it
+   the most economical eligible route below the risk threshold is taken. The
+   score only orders routes: a negative score is not a warning and blocks
+   nothing. The thresholds read the `prospective` usage: below 85% is
+   available, 85% to below 90% is caution (used only when
    nothing is available, with a warning), 90% and above is never routed
    automatically. A quota is exhausted only at 100% reported usage.
    Parse JSON and inspect `status`, `reasons`, `warnings`, `confidence`,
@@ -337,7 +342,9 @@ Ask the user before relaxing or removing their explicit effort requirement.
   because nothing else can take the job); tell the user before launching
   several workers on it.
 - `upgraded: true`: surface the warning. The covering pick's cost tier is
-  higher than the requested tier because no cheaper route covers the job.
+  higher than the one at the step of the requested tier (`economy` for
+  `light`, `standard` for `daily`, `premium` for `advanced`, `xpremium` for
+  `frontier`) because no cheaper route covers the job.
 - A warning `<window> quota would be N% used with this worker (caution)`: the
   route is in the caution range because nothing was available below it. Relay
   the warning and keep the job small.
@@ -385,14 +392,20 @@ Ask the user before relaxing or removing their explicit effort requirement.
 - `quality` reports evidence class, cost (`tier`, `blended`, `source`), coverage,
   shortfall, overshoot, axis scores and evidence. Labels include `measured`, `partial`, `estimated`, `assumed` and
   `unranked`; estimated and assumed placements are provisional and worth
-  mentioning when asked why a model was chosen. `tier` is the pick's cost tier;
-  a cheaper covering pick is not a downgrade. Setup and status label it with
-  `(daily cost tier)`, for example. Cursor auto has no quality or cost tier;
+  mentioning when asked why a model was chosen. `tier` is the pick's cost tier:
+  `economy`, `standard`, `premium` or `xpremium`, by price. These names are
+  kept apart from `light`, `daily`, `advanced` and `frontier`, which name the
+  tier a job requests (`requestedTier`) and the strength of a model (its
+  evidence class and bands). A cheaper covering pick is not a downgrade. Setup
+  and status label it with `(standard cost tier)`, for example. In text
+  output the first line starts with the requested tier and the `cost:` line
+  gives the cost tier. Cursor auto has no quality or cost tier;
   `ranking` and `tiers` list it as `unranked` with no price, and it never
   competes with ranked models in any cost tier.
 - `quota` holds, for each bucket the route draws on, `reported`, `reserved`,
-  `effective`, `buffer` and `prospective` usage and its status; `buckets`
-  lists every quota bucket considered, most capacity left first.
+  `effective`, `buffer` and `prospective` usage, its status, and the pace
+  score (`elapsed`, `score`); `quota.score` is what the route was ranked by. `buckets` lists every quota bucket considered, highest
+  pace score first.
 
 Use `orcacompass status --json` to inspect discovery, pools, live reservations, and skipped agents
 (each skipped agent carries its reason, such as `excluded by config` or

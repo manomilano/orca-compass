@@ -249,12 +249,12 @@ describe('setup wizard', () => {
     expect(screen).toMatch(/^ {2}\d+\s+claude-haiku\s+claude-haiku-5-5, /m);
     expect(screen).toMatch(/^Agents used: claude, codex$/m);
     expect(screen).toMatch(/^Not used: cursor \(not enabled in Orca\), grok \(not signed in or unavailable\), /m);
-    expect(screen).toMatch(/^Favorites: none; every tier takes the route with the most room$/m);
+    expect(screen).toMatch(/^Favorites: none; every tier takes the route with the most capacity to spare$/m);
     expect(screen).toMatch(/^Never used: nothing$/m);
-    // Codex's weekly quota has more room left (80%) than Claude's (50%), so every tier starts there.
+    // Every window is 60% elapsed: Codex's weekly (20% used) scores higher than Claude's (50%), so every tier starts there.
     expect(screen).toMatch(/^ {2}light\s+codex · gpt-6-luna · low$/m);
     expect(screen).toMatch(/^ {2}frontier\s+codex · gpt-6-astra · high$/m);
-    expect(screen).toMatch(/^ {2}advanced\s+codex · gpt-6\.1-sol · medium \(daily cost tier\)$/m);
+    expect(screen).toMatch(/^ {2}advanced\s+codex · gpt-6\.1-sol · medium \(standard cost tier\)$/m);
     expect(screen).toMatch(new RegExp(`Saved ${escape(configPath())}$`, 'm'));
     expect(config()).toEqual({});
   });
@@ -269,7 +269,7 @@ describe('setup wizard', () => {
     expect(screen).toMatch(/^Favorites: Advanced claude claude-sonnet-5-5; used while their usage stays below 120%$/m);
     expect(screen).toMatch(/^Never used: claude-haiku, grok-9$/m);
     // Haiku is banned and Codex is off; the next cost tier is Daily Sonnet 5.5.
-    expect(screen).toMatch(/^ {2}light\s+claude · claude-sonnet-5-5 · low \(upgraded to daily\)$/m);
+    expect(screen).toMatch(/^ {2}light\s+claude · claude-sonnet-5-5 · low \(upgraded to standard\)$/m);
     const fromWizard = config();
     expect(fromWizard).toEqual({
       cursorAuto: false, banModels: ['claude-haiku', 'grok-9'], denyAgents: ['codex'],

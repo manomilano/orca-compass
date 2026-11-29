@@ -87,7 +87,8 @@ function toLaunchModels(variants: Variant[], deps: AgentDeps): LaunchModel[] {
         ids: Object.fromEntries(efforts.map((e) => [e, g.byEffort.get(e)!.id])),
         ...(g.fallback ? { defaultId: g.fallback.id } : {}),
       },
-      // Heuristic: Orca only reports the two Cursor buckets, not which models draw on which.
+      // Heuristic: Orca only reports the two Cursor buckets, not which models draw on which. `monthly` counts
+      // only on an account that reports no named pool: beside them Orca's reading of it is left out.
       poolNames: ['monthly', bucket],
       ...(chosen.every((v) => v.fast) ? { fast: true } : {}),
       ...(chosen.some((v) => v.label.includes('NO ZDR')) ? { noZdr: true } : {}),

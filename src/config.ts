@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { EFFORT_LADDER } from './routing/effort.js';
 import { BUFFER_EFFORTS, BUFFER_TIERS, DEFAULT_BUFFERS, type BufferEffort, type BufferOverride, type BufferTier } from './routing/quota.js';
-import { EFFORT_POLICIES, TIERS, type AgentId, type Config, type Effort, type EffortPolicy, type Preference, type Tier } from './types.js';
+import { COST_TIERS, EFFORT_POLICIES, readCostTier, tierOfCost, TIERS, type AgentId, type Config, type Effort, type EffortPolicy, type Preference, type Tier } from './types.js';
 import { configPath } from './paths.js';
 
 export const DEFAULT_CONFIG: Config = {
@@ -114,6 +114,16 @@ function tier(v: unknown, key: string): Tier {
   return v as Tier;
 }
 
+/**
+ * A tier override sets what a model costs: a cost tier, held as the tier at the same step. The tier names
+ * themselves (`light` to `frontier`), which the cost tiers went by before, are still read.
+ */
+function costOverride(v: unknown, key: string): Tier {
+  const cost = readCostTier(v);
+  if (cost === undefined) throw new Invalid(`${key} must be one of ${COST_TIERS.join(', ')} (got ${JSON.stringify(v)})`);
+  return tierOfCost(cost);
+}
+
 function effort(v: unknown, key: string): Effort {
   if (!EFFORT_LADDER.includes(v as Effort)) {
     throw new Invalid(`${key} must be one of ${EFFORT_LADDER.join(', ')} (got ${JSON.stringify(v)})`);
@@ -127,9 +137,11 @@ function percent(v: unknown, key: string): number {
   return n;
 }
 
+/** A row of the buffer table: `minimal` or a cost tier. The tier names the rows went by before are still read. */
 function bufferTier(v: unknown, key: string): BufferTier {
-  if (!BUFFER_TIERS.includes(v as BufferTier)) throw new Invalid(`${key} must be one of ${BUFFER_TIERS.join(', ')} (got ${JSON.stringify(v)})`);
-  return v as BufferTier;
+  const row: BufferTier | undefined = BUFFER_TIERS.includes(v as BufferTier) ? (v as BufferTier) : readCostTier(v);
+  if (row === undefined) throw new Invalid(`${key} must be one of ${BUFFER_TIERS.join(', ')} (got ${JSON.stringify(v)})`);
+  return row;
 }
 
 /** A partial buffer table: rows are buffer tiers, columns low, medium, high and xhigh, cells percentage points. */
@@ -144,7 +156,8 @@ function bufferCells(v: unknown, key: string): Partial<Record<BufferTier, Partia
       }
       target[column as BufferEffort] = percent(value, `${key}.${row}.${column}`);
     }
-    out[tier] = target;
+    // A file may name one row twice, by its cost tier and by the tier name it went by: the cells of both count.
+    out[tier] = { ...out[tier], ...target };
   }
   return out;
 }
@@ -188,7 +201,7 @@ function merge(raw: unknown): Config {
     }
   }
   if (r.tierOverrides !== undefined) {
-    for (const [k, v] of Object.entries(obj(r.tierOverrides, 'tierOverrides'))) c.tierOverrides[k] = tier(v, `tierOverrides.${k}`);
+    for (const [k, v] of Object.entries(obj(r.tierOverrides, 'tierOverrides'))) c.tierOverrides[k] = costOverride(v, `tierOverrides.${k}`);
   }
   if (r.riskThresholds !== undefined) {
     const t = obj(r.riskThresholds, 'riskThresholds');

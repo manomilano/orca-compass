@@ -18,8 +18,24 @@ Each model has two independent profiles:
   LLMBenchmark evidence snapshot. Each score falls in a band (Light, Daily,
   Advanced or Frontier) set by the snapshot's per-axis cuts. The model's
   **evidence class** is its highest axis band.
-- **Cost tier.** Light, Daily, Advanced or Frontier, mostly from the maker's
-  price.
+- **Cost tier.** `economy`, `standard`, `premium` or `xpremium`, mostly from
+  the maker's price.
+
+The cost tiers have names of their own because they measure something else: a
+model can be `standard` by price and Frontier by evidence. The words `light`,
+`daily`, `advanced` and `frontier` name only the tier a job requests and the
+strength of a model. Both ladders have four steps, and a step of one
+corresponds to the same step of the other:
+
+| Tier (job, evidence) | Cost tier at the same step |
+| --- | --- |
+| `light` | `economy` |
+| `daily` | `standard` |
+| `advanced` | `premium` |
+| `frontier` | `xpremium` |
+
+A `daily` job is expected to be served at `standard` cost or below; see
+[the requested tier](#needs-and-ranking).
 
 Prices and cost tiers never change scores, bands or need cuts. Each axis score
 also carries an evidence label:
@@ -39,14 +55,14 @@ tokens decides the tier:
 
 | Cost tier | Blended $/M |
 | --- | --- |
-| Light | below 1 |
-| Daily | 1 to below 5 |
-| Advanced | 5 to below 12 |
-| Frontier | 12 or above |
+| `economy` | below 1 |
+| `standard` | 1 to below 5 |
+| `premium` | 5 to below 12 |
+| `xpremium` | 12 or above |
 
 The blended price is `(3 × inputPerM + outputPerM) / 4`, rounded to two
-decimals. It sets the cost tier and breaks economy ties inside a quota bucket
-(see [Ranking eligible routes](#ranking-covering-routes)); it is not a
+decimals. It sets the cost tier and breaks ties between routes inside a quota
+bucket (see [Ranking eligible routes](#ranking-covering-routes)); it is not a
 subscription bill.
 
 The cost tier comes from the first source that has one; `cost.source` in the
@@ -59,6 +75,10 @@ JSON names it:
 | 3 | `family` | A built-in model line (Gemini Argon, Grok 4.7 and later), then a built-in family (Claude Haiku/Sonnet/Opus/Fable, GPT Luna/Terra/Sol/Astra, Gemini Flash Lite) |
 | 4 | `lineup` | Words in the provider's own description of the model |
 | 5 | `evidence` | The evidence class |
+
+A family, a lineup description and an evidence class give a tier (`light` to
+`frontier`), not a price: the model takes the cost tier at the same step, so
+a model hinted or classed as Advanced with no price is `premium`.
 
 With none of these the cost tier is null and the model is listed as
 unclassified. Newly released models without a price use these hints and
@@ -82,14 +102,14 @@ inherit.
 - `orcacompass ranking` is the evidence view: model id, cost tier, blended
   price or `no price`, cost source, evidence class, each axis's score, band,
   label and benchmark count, and the agents that can launch it. The default
-  order is cost tier (Frontier first), then evidence class, then the sum of
+  order is cost tier (`xpremium` first), then evidence class, then the sum of
   the axis scores; `ranking --axis coding` sorts by that axis's score. A hint
   is printed only when it decided the cost tier.
 
 ## When placement runs
 
 OrcaCompass computes every model's profiles into the placement table
-(`placements.json`, schema 5, in the cache folder) and reuses it for
+(`placements.json`, schema 6, in the cache folder) and reuses it for
 `placementsTtlHours` (5 by default; `0` rebuilds on every command). It is
 rebuilt when:
 
@@ -130,9 +150,11 @@ tier). It cannot be combined with `--need`.
 Every route has a **requested tier** (`requestedTier` in the JSON). With
 `--tier` it is that tier. With `--need` it follows the highest need: `min`
 Light, `low` Daily, `mid` Advanced, `high` or `top` Frontier. It picks the
-tier-default effort and the preference that applies, and it is what
-`upgraded` compares against. It does not limit the cost tier: a covering pick
-may have a cheaper or a pricier cost tier.
+tier-default effort and the preference that applies. The cost tier at its
+step (`economy` for Light, `standard` for Daily, `premium` for Advanced,
+`xpremium` for Frontier) is what `upgraded` compares the pick's cost tier
+against. It does not limit the cost tier: a covering pick may have a cheaper
+or a pricier cost tier.
 :::
 
 A model **covers** the job when its band on every axis reaches the need (for
@@ -145,14 +167,14 @@ shortfall: its coverage is **unknown**, and the model is listed as
 route eligible.
 
 Within one agent, only the newest release of a family competes per cost tier.
-Sonnet 4.6 (Advanced cost) can remain beside Sonnet 5.5 (Daily cost). If both
-qualify and draw on the same pools, the lower price favors Sonnet 5.5. Grok
-4.5 and 4.7 are both Daily cost, so only 4.7 competes. Gemini's family is its
-line, the word after the version: Gemini 4 Carbon, Argon and Hydrogen are three
-families, so a newer Hydrogen does not hide Carbon, while Gemini 3.8 Flash
-replaces 3.5 Flash. A release that is not in the evidence yet borrows its
-predecessor's scores, so Gemini 5 Neon replaces Gemini 4 Neon on the day it
-appears.
+Sonnet 4.6 (premium cost) can remain beside Sonnet 5.5 (standard cost). If
+both qualify and draw on the same pools, the lower price favors Sonnet 5.5.
+Grok 4.5 and 4.7 are both standard cost, so only 4.7 competes. Gemini's
+family is its line, the word after the version: Gemini 4 Carbon, Argon and
+Hydrogen are three families, so a newer Hydrogen does not hide Carbon, while
+Gemini 3.8 Flash replaces 3.5 Flash. A release that is not in the evidence
+yet borrows its predecessor's scores, so Gemini 5 Neon replaces Gemini 4 Neon
+on the day it appears.
 
 ### Order of decisions {#order-of-decisions}
 
@@ -203,41 +225,48 @@ ordered by:
    then *caution*, then routes whose usage is unknown, then routes without a
    usage window (pay per use, local). Routes at high risk, fully reserved or
    exhausted come last and are never picked automatically.
-2. **Remaining capacity.** The quota bucket with the most effective capacity
-   left comes first. A route that draws on several windows is ranked by its
-   most restrictive one, its **binding bucket**.
-3. **Economy, inside one bucket.** The route that reserves the fewest
-   percentage points comes first (a Daily model before a Frontier one at the
-   same effort), then the lower blended price. A model is not preferred for
-   being stronger than the job needs.
+2. **Pace score.** The quota bucket with the highest
+   [pace score](#pace-score) comes first: the share of its window that has
+   elapsed minus the usage reported and reserved on it. A route that draws on
+   several windows is ranked by its lowest-scoring one, its **binding
+   bucket**.
+3. **Least cost, inside one bucket.** The route that reserves the fewest
+   percentage points comes first (a standard-cost model before an
+   xpremium-cost one at the same effort), then the lower blended price. A
+   model is not preferred for being stronger than the job needs.
 4. Ties: higher usage confidence, stronger evidence, the higher need-weighted
-   score, a standard model before a fast variant, the newer release, then
+   score, a regular model before a fast variant, the newer release, then
    agent and model id, so equal inputs always give the same route.
 
 A route whose own buffer would take a bucket over the threshold is passed over
 for the next route in the same bucket before the next bucket is tried: a
-Frontier worker reserving 2.5 points may cross 85% where a Daily worker
-reserving 1.5 does not.
+worker on an xpremium-cost model reserving 2.5 points may cross 85% where one
+on a standard-cost model reserving 1.5 does not.
 
 A route that returns this pick adds a line such as `selection: quota bucket
-codex weekly has 80% effective capacity left (bucket 2 of 3 with an eligible
-route); most economical eligible route in it below the 85% caution threshold`
-to its reasons, and `next best` names the runner-up.
+codex weekly has pace score +40 (60% of the window elapsed - 20% effective
+usage; bucket 2 of 3 with an eligible route); most economical eligible route
+in it below the 85% caution threshold` to its reasons, and `next best` names
+the runner-up.
 
 ## Quota buckets, reservations and risk {#quota-reservations-and-risk}
 
 OrcaCompass does not forecast how much quota you will use. It routes on what
-Orca reports now and on what is reserved now.
+Orca reports now, on what is reserved now, and on how much of each window has
+passed.
 
 ### Buckets
 
 A **quota bucket** is one limit that is enforced on its own: a provider, the
 account it runs on (with its runtime and plan), and a usage window. Claude's
 session, weekly, monthly (on monthly-only accounts) and Fable weekly windows
-are separate buckets; Cursor's monthly total and each named bucket are
-separate; each Antigravity quota group has its own 5-hour, weekly, and any
-other reported window length (once Antigravity reports quota groups, obsolete
-ungrouped `session` and `weekly` snapshots are dropped). Models that share a
+are separate buckets; each of Cursor's named pools (`Cursor Models`, `Other
+Models`) is a bucket, and its `monthly` reading is not one beside them: it is
+only their combined total, with no limit of its own, and is read just for an
+account that reports no named pool; each Antigravity quota group has its own
+5-hour, weekly, and any other reported window length (once Antigravity
+reports quota groups, obsolete ungrouped `session` and `weekly` snapshots are
+dropped). Models that share a
 window share its bucket; names that differ only in case or spacing are one
 bucket. A change of account, runtime or plan is a different set of buckets.
 
@@ -259,6 +288,65 @@ started) keeps its usage and simply has no reset time. A window whose reset
 passed since the snapshot, a snapshot more than four times `usageStaleMinutes`
 old, and a window Orca gave no number for are **unknown**.
 
+### Pace score {#pace-score}
+
+Windows differ in length: Claude and Codex have a five-hour session and a
+week, Cursor a month. The percentage left does not compare them. 30% left of a
+week that ends tonight is about to be lost; 30% left of a month that began
+yesterday has to last. The pace score puts every window on one scale by
+comparing its usage with its clock:
+
+```text
+elapsed = 100 × (1 - time until the reset / length of the window)
+score   = elapsed - reported - reserved
+```
+
+`reserved` is the sum of the buffers of the workers already routed and not yet
+released. The score belongs to the bucket, so every route that draws on it
+shares it. The buffer of the worker being routed is not part of it: that
+buffer decides which route goes first inside the bucket, and it counts for the
+[risk thresholds](#risk-thresholds).
+
+| Score | Meaning |
+| --- | --- |
+| Above 0 | Used more slowly than the clock runs. The difference is capacity that would go unused at the reset: the higher, the sooner it should be used |
+| 0 | Exactly on pace, for example an untouched window whose clock has just started |
+| Below 0 | Used faster than the clock runs. Still usable, and ranked after the buckets that have capacity to spare |
+
+Three windows side by side:
+
+| Window | Time until the reset | Elapsed | Reported and reserved | Score |
+| --- | --- | ---: | ---: | ---: |
+| 5-hour session | 5 hours | 0% | 0% | 0 |
+| Week | 11.8 hours | 93% | 13% | +80 |
+| 30-day month | 705.6 hours | 2% | 25% | -23 |
+
+The week is taken first, then the session, then the month.
+
+- **It is a difference, not a forecast.** It stays between -100 and 100. It is
+  never a ratio such as "on pace for 300%", which early in a window turns a
+  few percent of usage into a very large number.
+- **It orders routes and holds nothing back.** A negative score does not make
+  a bucket caution, high risk or exhausted, and a high score does not lift a
+  bucket over a threshold: 92% used in a window that is 95% over scores +3 and
+  is still high risk. [Risk thresholds](#risk-thresholds) read the usage alone.
+- **The clock is read at the snapshot,** like the usage, so time passing since
+  Orca's last reading does not make an old number look better.
+- **A window without a clock is scored on the capacity it has left.** When
+  Orca reports a window without a reset time or without a length, it counts as
+  fully elapsed: `score = 100 - reported - reserved`, the capacity left,
+  which is how every bucket was ranked before pace scores. An untouched
+  window that has not started scores close to +100, so it does not hold its
+  route back and the route's other windows rank it. A window Orca does not
+  report at all (Codex's session between two sessions, for example) is not
+  counted.
+- A bucket whose usage is **unknown** has no score. Its route is ranked by
+  the buckets that have one and counts as unknown.
+
+`orcacompass status` prints the clock and the score of every bucket, and the
+JSON carries them as `elapsed` and `score` on every bucket; a route's
+`quota.score` is the score of its binding bucket.
+
 ### Reservations {#reservations}
 
 Every `route` that returns a route reserves, on each bucket the route draws
@@ -268,14 +356,14 @@ does not show in Orca's numbers yet; it is not a forecast.
 | Buffer tier | `low` | `medium` | `high` | `xhigh` |
 | --- | ---: | ---: | ---: | ---: |
 | `minimal` | 0.5 | 0.5 | 0.75 | 1.0 |
-| `light` | 0.5 | 1.0 | 1.25 | 1.5 |
-| `daily` | 1.0 | 1.5 | 1.75 | 2.0 |
-| `advanced` | 1.5 | 2.0 | 2.5 | 3.0 |
-| `frontier` | 2.0 | 2.5 | 3.0 | 3.5 |
+| `economy` | 0.5 | 1.0 | 1.25 | 1.5 |
+| `standard` | 1.0 | 1.5 | 1.75 | 2.0 |
+| `premium` | 1.5 | 2.0 | 2.5 | 3.0 |
+| `xpremium` | 2.0 | 2.5 | 3.0 | 3.5 |
 
 The row is the model's cost tier; `minimal` is used only by models you map to
 it in `reservations.modelTiers`, and a model without a cost tier (Cursor
-`auto`, a preferred unranked model) uses `frontier`. The column is the effort
+`auto`, a preferred unranked model) uses `xpremium`. The column is the effort
 the launch applies: `none` and `minimal` use `low`, `max` uses `xhigh`, and an
 effort the agent sets itself uses its reported default, else `high`. These are
 starting values, in percentage points per worker and bucket; change them, or
@@ -352,6 +440,10 @@ that is still held is dropped seven days after the worker ended (`endedAt`),
 not after it was created, so a long worker is never dropped the moment it
 finishes; a held record nobody reconciled within seven days of its end stops
 counting. A record that no longer counts is kept for an hour, for `status`.
+
+A record holds the buffer row it reserved as `tier`: `minimal` or a cost
+tier. A record written when the rows went by the tier names (`light` to
+`frontier`) is still read as the cost tier at the same step.
 
 The records live in `reservations.json` in the cache folder. Every change is
 made under a lock file and written through a temporary file, so OrcaCompass
@@ -494,7 +586,7 @@ Usage is never replaced by 0%.
 | Result | Meaning |
 | --- | --- |
 | `status: "ok"` | A route was picked and its quota reserved (`reservation`) |
-| `upgraded: true` | The pick's cost tier is above the requested tier because no eligible route exists at or below it |
+| `upgraded: true` | The pick's cost tier is above the one at the step of the requested tier because no eligible route exists at or below it. For a `light` job served at `standard` cost the reasons say `upgraded from light: no model in the economy cost tier covers the job`, and the warning `no model in the economy cost tier covers the job; using standard` |
 | `downgraded: true` | The pick falls short of the job's needs. This happens only for a route chosen explicitly: `--use`, or a preferred model. Effort is not raised to make up for it |
 | `status: "decide"` | No eligible route is below the risk threshold, or only routes with lower requirements exist. Nothing was picked; `options` lists what the Orchestrator can do |
 | `status: "none"` | Nothing can take the job |
@@ -514,14 +606,17 @@ With `decide`, `options` holds:
   `--demand`, or take one as it is with its `use` flag.
 
 A cheaper route that covers the needs is not a downgrade, and a pricier route
-picked because its bucket has more room is not an upgrade.
+picked because its bucket scores higher is not an upgrade.
 
 `orcacompass status` routes each tier without reserving anything. It shows a
 pick only when a route can be taken automatically, and leaves automatic
 structural upgrades (`upgraded: true`) to their own tier; a tier's explicitly
 preferred route stays visible in both `status` and `setup` even when it is an
-upgrade. The example routes in `setup` mark `(upgraded to X)` and
-`(downgraded to X)`.
+upgrade. A pick whose cost tier is not the one at the step of its tier is
+labelled with it: `status` adds `(standard cost tier)` to the pick of an
+`advanced` request served by a $4 model, and the example routes in `setup`
+mark `(upgraded to X)`, `(downgraded to X)` or `(X cost tier)`, where X is the
+pick's cost tier.
 
 `route` exits 0 for `ok`, `decide` and `none`; read `status`. It exits 1,
 with nothing on stdout, when an `ok` route's quota cannot be reserved

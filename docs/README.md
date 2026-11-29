@@ -25,7 +25,7 @@ New here? Start with [Getting started](getting-started.md): install with
 | [Commands](commands.md) | Every CLI command, flag, exit code and JSON field |
 | [Configuration](configuration.md) | Config and cache paths, every key with its default, data sources, privacy |
 | [Troubleshooting](troubleshooting.md) | Install failures, agents not used, unknown usage, `decide`/`none`, refused models, stale metadata, config errors |
-| [Tiers and routing](tiers-and-routing.md) | The four tiers, how a model gets its tier, the capability score, quota-first ranking, reservations, risk thresholds, preferences, bans |
+| [Tiers and routing](tiers-and-routing.md) | The four cost tiers, how a model gets its cost tier, the capability score, quota-first ranking, reservations, risk thresholds, preferences, bans |
 | [Effort](effort.md) | Effort demand, effort policies, snapping, how effort reaches each agent |
 | [Models and agents](models-and-agents.md) | The agents OrcaCompass routes to, their model sources, and how to inspect available models |
 | [Orca agents](orca-agents.md) | Every agent id Orca can launch and what OrcaCompass does with each one |
@@ -44,7 +44,8 @@ To build, test or change OrcaCompass itself, see
 | --- | --- |
 | **Agent** | A coding CLI Orca can launch as a worker: `claude`, `codex`, `cursor`, `grok`, `antigravity`, `opencode`, `muse` |
 | **Need** | How strong a model the job requires on each axis (`coding`, `agentic`, `reasoning`): `min`, `low`, `mid`, `high`, `top` |
-| **Tier** | A model's cost tier: `light`, `daily`, `advanced`, `frontier`. `--tier` is also shorthand for the same need on every axis |
+| **Tier** | `light`, `daily`, `advanced`, `frontier`: the level a job requests (`--tier` is shorthand for the same need on every axis) and the strength of a model in the evidence (its band per axis and its evidence class) |
+| **Cost tier** | What a model costs, from its blended price: `economy`, `standard`, `premium`, `xpremium`. Named apart from the tier: a model can be `standard` by price and Frontier by evidence |
 | **Demand** | How much the job needs to think: `low`, `moderate`, `high`, `exceptional`. Separate from the tier |
 | **Effort** | The reasoning level passed to the agent: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | **Route** | One recommendation: agent, model, effort, plus `launchArgs` for `orca orchestration worker-start` |

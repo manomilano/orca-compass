@@ -41,7 +41,7 @@ describe('routing reserves capacity', () => {
       buckets: [{ bucket: 'claude:default:session', percentPoints: 1.5 }, { bucket: 'claude:default:weekly', percentPoints: 1.5 }],
     });
     expect(stored()).toEqual([{
-      id: d.reservation!.id, state: 'pending', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'daily', effort: 'medium',
+      id: d.reservation!.id, state: 'pending', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'standard', effort: 'medium',
       scope: 'default', pools: ['session', 'weekly', 'monthly'], createdAt: NOW, snapshotAt: NOW,
     }]);
     // The next route sees it: reported stays 50, 1.5 pp is reserved, and its own buffer comes on top.
@@ -187,7 +187,7 @@ describe('concurrent processes', () => {
   }, 120_000);
 
   it('serializes changes made in one process and breaks a lock left by a dead one', () => {
-    const add = (id: string) => withLedger(dir, (ledger) => { ledger.reservations.push({ id, state: 'pending', agent: 'claude', model: 'm', tier: 'daily', effort: 'low', scope: 'default', pools: ['weekly'], createdAt: NOW, snapshotAt: null }); });
+    const add = (id: string) => withLedger(dir, (ledger) => { ledger.reservations.push({ id, state: 'pending', agent: 'claude', model: 'm', tier: 'standard', effort: 'low', scope: 'default', pools: ['weekly'], createdAt: NOW, snapshotAt: null }); });
     add('rsv_a');
     // A lock file nobody will remove: fresh, it would block; fifteen seconds old, it is taken over.
     const lock = join(dir, 'reservations.lock');
@@ -231,12 +231,20 @@ describe('the ledger file', () => {
   });
 
   it('#12 drops malformed entries and counts a worker recorded twice once', () => {
-    const r = { id: 'rsv_1', state: 'running', agent: 'claude', model: 'm', tier: 'daily', effort: 'medium', scope: 'default', pools: ['weekly', 'weekly'], createdAt: NOW, snapshotAt: NOW };
+    const r = { id: 'rsv_1', state: 'running', agent: 'claude', model: 'm', tier: 'standard', effort: 'medium', scope: 'default', pools: ['weekly', 'weekly'], createdAt: NOW, snapshotAt: NOW };
     const ledger = parseLedger(JSON.stringify({ version: 1, reservations: [r, { ...r }, { ...r, id: 'rsv_2', state: 'sleeping' }, { id: 'rsv_3' }, null, 'x', { ...r, id: 'rsv_4', tier: 'huge' }], snapshots: { claude: { agent: 'codex' } } }));
     expect(ledger.reservations).toEqual([{ ...r, pools: ['weekly'] }]);
     expect(ledger.snapshots).toEqual({});
     expect(weekly(claudeOnly(), ledger.reservations)).toMatchObject({ reserved: 1.5, workers: 1 });
     for (const text of [undefined, '', '{', '[]', 'null']) expect(parseLedger(text)).toEqual({ version: 2, reservations: [], snapshots: {} });
+  });
+
+  it('reads a record written when the buffer rows still had tier names', () => {
+    const old = { id: 'rsv_1', state: 'running', agent: 'claude', model: 'm', tier: 'daily', effort: 'medium', scope: 'default', pools: ['weekly'], createdAt: NOW, snapshotAt: NOW };
+    const ledger = parseLedger(JSON.stringify({ version: 2, reservations: [old, { ...old, id: 'rsv_2', tier: 'frontier' }, { ...old, id: 'rsv_3', tier: 'minimal' }], snapshots: {} }));
+    expect(ledger.reservations.map((r) => [r.id, r.tier])).toEqual([['rsv_1', 'standard'], ['rsv_2', 'xpremium'], ['rsv_3', 'minimal']]);
+    // They reserve what they did: 1.5 pp, 2.5 pp and 0.5 pp at medium effort.
+    expect(weekly(claudeOnly(), ledger.reservations)).toMatchObject({ reserved: 4.5, workers: 3 });
   });
 
   it('#12 moves one record from pending to running instead of reserving again', () => {
@@ -254,7 +262,7 @@ describe('the ledger file', () => {
 
   it('binds a Dispatch to the reservation named, else to the oldest unbound pending one for the same launch', () => {
     const list: Reservation[] = (['rsv_new', 'rsv_old', 'rsv_other', 'rsv_bound'] as const).map((id, i) => ({
-      id, state: 'pending', agent: 'claude', model: i === 2 ? 'claude-opus-5-5' : 'claude-sonnet-5-5', tier: 'daily', effort: 'medium', scope: 'default', pools: ['weekly'],
+      id, state: 'pending', agent: 'claude', model: i === 2 ? 'claude-opus-5-5' : 'claude-sonnet-5-5', tier: 'standard', effort: 'medium', scope: 'default', pools: ['weekly'],
       createdAt: NOW - [1, 5, 9, 9][i] * MIN, snapshotAt: null, ...(i === 3 ? { dispatchId: 'ctx_b' } : {}),
     }));
     const launch = { agent: 'claude', model: 'claude-sonnet-5-5' };
@@ -357,7 +365,7 @@ describe('usage snapshots in the ledger', () => {
   });
 });
 
-const record = (id: string): Reservation => ({ id, state: 'pending', agent: 'claude', model: 'm', tier: 'daily', effort: 'low', scope: 'default', pools: ['weekly'], createdAt: NOW, snapshotAt: null });
+const record = (id: string): Reservation => ({ id, state: 'pending', agent: 'claude', model: 'm', tier: 'standard', effort: 'low', scope: 'default', pools: ['weekly'], createdAt: NOW, snapshotAt: null });
 const ids = (): string[] => stored().map((r) => r.id);
 const unreachable = (agents: string[] = ['claude']): Record<string, AgentUsage> =>
   Object.fromEntries(agents.map((agent) => [agent, { agent, status: 'unknown', pools: {}, error: 'Orca not reachable: spawn orca ENOENT', unreachable: true }]));
@@ -557,13 +565,13 @@ describe('a corrupt ledger', () => {
     expect(synced.reservations).toHaveLength(2);
     const sonnet = synced.reservations.find((r) => r.dispatchId === 'ctx_1');
     expect(sonnet).toMatchObject({
-      state: 'running', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'daily', effort: 'high', scope: 'default',
+      state: 'running', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'standard', effort: 'high', scope: 'default',
       pools: ['session', 'weekly', 'monthly'], createdAt: NOW, startedAt: NOW, snapshotAt: NOW,
       note: "recovered from Orca's live workers after the reservation ledger was reset (effort not reported, high assumed)",
     });
     // A model the placement table does not know: every window its agent reports, the largest buffer row.
     expect(synced.reservations.find((r) => r.dispatchId === 'ctx_4')).toMatchObject({
-      model: 'claude-mystery-9', tier: 'frontier', effort: 'high', pools: ['session', 'weekly', 'fableweekly'],
+      model: 'claude-mystery-9', tier: 'xpremium', effort: 'high', pools: ['session', 'weekly', 'fableweekly'],
       note: expect.stringContaining('model not in the placement table'),
     });
     // The usage is the live snapshot, stored again.
@@ -636,7 +644,7 @@ describe('the stored snapshot only moves forward', () => {
     // A Fable worker that ended a minute after the OAuth reading.
     withLedger(dir, (ledger) => {
       ledger.reservations.push({
-        id: 'rsv_f', state: 'completed', agent: 'claude', model: 'claude-fable-5-1', tier: 'frontier', effort: 'medium', scope: 'default',
+        id: 'rsv_f', state: 'completed', agent: 'claude', model: 'claude-fable-5-1', tier: 'xpremium', effort: 'medium', scope: 'default',
         pools: ['session', 'weekly', 'monthly', 'fableweekly'], createdAt: NOW - 30 * MIN, endedAt: NOW + MIN, snapshotAt: NOW - 30 * MIN,
       });
     });
@@ -659,7 +667,7 @@ describe('the stored snapshot only moves forward', () => {
     syncReservations({ claude: { ...base, source: 'oauth' } }, NOW, config, dir);
     withLedger(dir, (ledger) => {
       ledger.reservations.push({
-        id: 'rsv_f', state: 'completed', agent: 'claude', model: 'claude-fable-5-1', tier: 'frontier', effort: 'medium', scope: 'default',
+        id: 'rsv_f', state: 'completed', agent: 'claude', model: 'claude-fable-5-1', tier: 'xpremium', effort: 'medium', scope: 'default',
         pools: ['weekly', 'fableweekly'], createdAt: NOW - 30 * MIN, endedAt: NOW + MIN, snapshotAt: NOW,
       });
     });
@@ -765,13 +773,62 @@ describe('final audit: stored snapshots', () => {
     expect(Object.keys(readLedger(dir).snapshots.antigravity.pools)).toEqual(['bucket:Gemini Models 5h', 'bucket:Gemini Models']);
     // A Gemini model declares its group's windows and the fallback names: the empty group decides, not a stale 97%.
     const declared = ['bucket:Gemini Models 5h', 'bucket:Gemini Models', 'session', 'weekly'];
-    const q = candidateQuota(grouped.usage.antigravity, declared, { tier: 'frontier', effort: 'medium' }, [], config, NOW + 5 * MIN);
+    const q = candidateQuota(grouped.usage.antigravity, declared, { tier: 'xpremium', effort: 'medium' }, [], config, NOW + 5 * MIN);
     expect(q).toMatchObject({ status: 'available', prospective: 2.5 });
     expect(q.buckets.map((b) => [b.pool, b.reported])).toEqual([['bucket:Gemini Models 5h', 0], ['bucket:Gemini Models', 0]]);
     // A grouped window missing from a later reading is still kept while it ages, as any window is.
     const partial = syncReservations(reading(NOW + 10 * MIN, [window('bucket:Gemini Models 5h', 'session', 3, G)]), NOW + 10 * MIN, config, dir);
     expect(Object.keys(partial.usage.antigravity.pools)).toEqual(['bucket:Gemini Models 5h', 'bucket:Gemini Models']);
     expect(partial.usage.antigravity.pools['bucket:Gemini Models']).toMatchObject({ usedPercent: 0, seenAt: NOW + 5 * MIN });
+  });
+
+  it('drops the stored monthly total once Cursor reports its named pools, and only then', () => {
+    const month = (name: string, usedPercent: number) => ({ name, kind: 'long' as const, usedPercent, windowMinutes: 43200, resetsAt: NOW + 20 * 86_400_000 });
+    const reading = (agent: string, updatedAt: number, pools: ReturnType<typeof month>[]): Record<string, AgentUsage> =>
+      ({ [agent]: { agent, status: 'ok', updatedAt, account: 'C', scope: 'scope-C', pools: Object.fromEntries(pools.map((p) => [p.name, p])) } });
+    // A ledger written before the total was left out: it holds `monthly` beside the pools.
+    syncReservations(reading('cursor', NOW, [month('monthly', 60), month('bucket:Cursor Models', 0), month('bucket:Other Models', 46)]), NOW, config, dir);
+    const pooled = syncReservations(reading('cursor', NOW + 5 * MIN, [month('bucket:Cursor Models', 0), month('bucket:Other Models', 46)]), NOW + 5 * MIN, config, dir);
+    expect(Object.keys(pooled.usage.cursor.pools)).toEqual(['bucket:Cursor Models', 'bucket:Other Models']);
+    expect(Object.keys(readLedger(dir).snapshots.cursor.pools)).toEqual(['bucket:Cursor Models', 'bucket:Other Models']);
+    // A model of Cursor's own declares `monthly` and its pool: the untouched pool ranks it, not a stale 60% total.
+    const q = candidateQuota(pooled.usage.cursor, ['monthly', 'bucket:Cursor Models'], { tier: 'standard', effort: 'medium' }, [], config, NOW + 5 * MIN);
+    expect(q).toMatchObject({ status: 'available', binding: 'cursor:scope-C:bucket:cursor models', prospective: 1.5 });
+    expect(q.buckets.map((b) => b.pool)).toEqual(['bucket:Cursor Models']);
+    // A pool missing from a later reading is kept while it ages, as any window is; so is another agent's monthly.
+    const partial = syncReservations(reading('cursor', NOW + 10 * MIN, [month('bucket:Other Models', 47)]), NOW + 10 * MIN, config, dir);
+    expect(Object.keys(partial.usage.cursor.pools)).toEqual(['bucket:Other Models', 'bucket:Cursor Models']);
+    syncReservations(reading('grok', NOW, [month('monthly', 60), month('weekly', 10)]), NOW, config, dir);
+    const grok = syncReservations(reading('grok', NOW + 5 * MIN, [month('weekly', 11)]), NOW + 5 * MIN, config, dir);
+    expect(Object.keys(grok.usage.grok.pools)).toEqual(['weekly', 'monthly']);
+  });
+
+  it('drops a stored monthly total of Cursor on load, so the same snapshot and a stand-in do not bring it back', () => {
+    const month = (name: string, usedPercent: number) => ({ name, kind: 'long' as const, usedPercent, windowMinutes: 43200, resetsAt: NOW + 20 * 86_400_000 });
+    const cursor = (updatedAt: number, pools: ReturnType<typeof month>[]): AgentUsage =>
+      ({ agent: 'cursor', status: 'ok', updatedAt, account: 'C', scope: 'scope-C', pools: Object.fromEntries(pools.map((p) => [p.name, p])) });
+    const POOLS = ['bucket:Cursor Models', 'bucket:Other Models'];
+    // The ledger as the release before wrote it: `monthly` beside the two pools, all read at NOW.
+    writeFileSync(join(dir, LEDGER_FILE), JSON.stringify({
+      version: 2, reservations: [],
+      snapshots: { cursor: cursor(NOW, [month('monthly', 60), month('bucket:Cursor Models', 0), month('bucket:Other Models', 46)]) },
+    }));
+    expect(Object.keys(readLedger(dir).snapshots.cursor.pools)).toEqual(POOLS);
+    // Orca still holds that snapshot: the reading is not newer than the stored one, which is returned as it is.
+    const same = syncReservations({ cursor: cursor(NOW, [month('bucket:Cursor Models', 0), month('bucket:Other Models', 46)]) }, NOW + MIN, config, dir);
+    expect(Object.keys(same.usage.cursor.pools)).toEqual(POOLS);
+    // Orca cannot be read: the stored snapshot stands in, without the total.
+    const down = syncReservations({ cursor: { agent: 'cursor', status: 'unknown', pools: {}, account: 'C', unreachable: true } }, NOW + 2 * MIN, config, dir);
+    expect(down.usage.cursor).toMatchObject({ status: 'ok', retained: true, standIn: true });
+    expect(Object.keys(down.usage.cursor.pools)).toEqual(POOLS);
+    expect(Object.keys(readLedger(dir).snapshots.cursor.pools)).toEqual(POOLS);
+    // A later reading of `monthly` alone does not stand beside pools that are still kept...
+    const alone = syncReservations({ cursor: cursor(NOW + 5 * MIN, [month('monthly', 61)]) }, NOW + 5 * MIN, config, dir);
+    expect(Object.keys(alone.usage.cursor.pools)).toEqual(POOLS);
+    // ...and is the account's window once they have aged out (more than four times usageStaleMinutes).
+    const later = NOW + 3 * 3_600_000;
+    const single = syncReservations({ cursor: cursor(later, [month('monthly', 62)]) }, later, config, dir);
+    expect(Object.keys(single.usage.cursor.pools)).toEqual(['monthly']);
   });
 
   it('keeps the stored session and weekly of a provider without quota groups when a reading misses them', () => {
@@ -859,7 +916,7 @@ describe('final audit: stored snapshots', () => {
 
   it('never moves a record reserved on one account to the snapshot of another, or of an unknown, account', () => {
     const record = (id: string, scope: string, account?: string): Reservation => ({
-      id, state: 'running', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'daily', effort: 'medium', scope, pools: ['weekly'],
+      id, state: 'running', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'standard', effort: 'medium', scope, pools: ['weekly'],
       ...(account ? { account } : {}), createdAt: NOW, startedAt: NOW, snapshotAt: null,
     });
     withLedger(dir, (ledger) => {
@@ -928,7 +985,7 @@ describe('final audit: ends inferred from a timeout', () => {
 
   it('prefers a pending record over an abandoned one, and never matches one that was released or ended explicitly', () => {
     const record = (id: string, createdAt: number, patch: Partial<Reservation>): Reservation =>
-      ({ id, state: 'pending', ...launch, tier: 'daily', effort: 'medium', scope: 'default', pools: ['weekly'], createdAt, snapshotAt: NOW, ...patch });
+      ({ id, state: 'pending', ...launch, tier: 'standard', effort: 'medium', scope: 'default', pools: ['weekly'], createdAt, snapshotAt: NOW, ...patch });
     const abandoned = record('rsv_old', NOW, { state: 'cancelled_after_consumption', inferred: true, endedAt: NOW + 10 * MIN });
     const pending = record('rsv_new', NOW + 20 * MIN, {});
     expect(findReservation([abandoned, pending], launch)?.id).toBe('rsv_new');
@@ -939,7 +996,7 @@ describe('final audit: ends inferred from a timeout', () => {
   });
 
   it('keeps the inferred mark in the ledger file, and drops anything else under that key', () => {
-    const record = { id: 'rsv_1', state: 'completed', ...launch, tier: 'daily', effort: 'medium', scope: 'default', pools: ['weekly'], createdAt: NOW, endedAt: NOW + MIN, snapshotAt: NOW };
+    const record = { id: 'rsv_1', state: 'completed', ...launch, tier: 'standard', effort: 'medium', scope: 'default', pools: ['weekly'], createdAt: NOW, endedAt: NOW + MIN, snapshotAt: NOW };
     const parsed = parseLedger(JSON.stringify({ version: 2, reservations: [{ ...record, inferred: true }, { ...record, id: 'rsv_2', inferred: 'yes' }], snapshots: {} })).reservations;
     expect(parsed[0]).toMatchObject({ id: 'rsv_1', inferred: true });
     expect(parsed[1]).not.toHaveProperty('inferred');

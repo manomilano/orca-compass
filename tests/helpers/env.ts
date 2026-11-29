@@ -24,6 +24,15 @@ const META: Record<string, ModelMeta> = {
 const pool = (name: string, kind: UsagePool['kind'], usedPercent: number, windowMinutes: number, resetsAt: number): UsagePool =>
   ({ name, kind, usedPercent, windowMinutes, resetsAt });
 
+/** How much of every window of the scenario has elapsed at NOW, in percent. */
+export const ELAPSED = 60;
+/**
+ * The reset of a window that is ELAPSED percent through at NOW. Every window shares that clock, so pace scores
+ * order the scenario's buckets as their usage does and a test that changes one usage moves one bucket only.
+ * Tests of the clock itself set `resetsAt` (see `resetAfter`).
+ */
+export const resetOf = (windowMinutes: number, elapsed = ELAPSED): number => NOW + Math.round(windowMinutes * 60_000 * (1 - elapsed / 100));
+
 const flagModel = (agent: string, id: string, poolNames: string[]): LaunchModel => ({
   agent, modelId: id, meta: META[id], efforts: id === 'gpt-6-luna' || id === 'gpt-6.1-terra' ? ['none', ...EFFORTS] : EFFORTS, launch: { kind: 'flag', model: id }, poolNames,
 });
@@ -53,6 +62,8 @@ export function placed(env: RawEnv, opts: PlaceOpts = {}): Environment {
 export function machineEnv(opts: PlaceOpts = {}): Environment {
   // As the Claude adapter declares them: `monthly` exists only on a monthly-only account.
   const claudePools = ['session', 'weekly', 'monthly'];
+  // Cursor's reader no longer gives `monthly` beside a named pool (it is their total). The scenario keeps both
+  // as one route on two windows of one agent, which the router handles the same whatever the windows are called.
   const cursorPools = ['monthly', 'bucket:Other Models'];
   const discoveries: AgentDiscovery[] = [
     {
@@ -84,20 +95,20 @@ export function machineEnv(opts: PlaceOpts = {}): Environment {
   const usage: Record<string, AgentUsage> = {
     claude: {
       agent: 'claude', status: 'ok', updatedAt: NOW, pools: {
-        session: pool('session', 'session', 10, 300, 1793239200000),
-        weekly: pool('weekly', 'long', 50, 10080, 1793282400000),
-        fableWeekly: pool('fableWeekly', 'long', 75, 10080, 1793282400000),
+        session: pool('session', 'session', 10, 300, resetOf(300)),
+        weekly: pool('weekly', 'long', 50, 10080, resetOf(10080)),
+        fableWeekly: pool('fableWeekly', 'long', 75, 10080, resetOf(10080)),
       },
     },
     codex: {
       agent: 'codex', status: 'ok', updatedAt: NOW, pools: {
-        weekly: pool('weekly', 'long', 20, 10080, 1793736000000),
+        weekly: pool('weekly', 'long', 20, 10080, resetOf(10080)),
       },
     },
     cursor: {
       agent: 'cursor', status: 'ok', updatedAt: NOW, pools: {
-        monthly: pool('monthly', 'long', 2.5, 44640, 1795132800000),
-        'bucket:Other Models': pool('bucket:Other Models', 'long', 6.25, 44640, 1795132800000),
+        monthly: pool('monthly', 'long', 2.5, 44640, resetOf(44640)),
+        'bucket:Other Models': pool('bucket:Other Models', 'long', 6.25, 44640, resetOf(44640)),
       },
     },
   };

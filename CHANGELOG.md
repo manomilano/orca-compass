@@ -1,5 +1,55 @@
 # Changelog
 
+## Unreleased
+
+- **Cursor's `monthly` total no longer counts beside its named pools.** Cursor
+  enforces `Cursor Models` and `Other Models` each on its own, and the
+  `monthly` figure Orca reports with them is their combined total: it has no
+  limit of its own and cannot fill before a pool does. Counted as a bucket,
+  it ranked a model by usage of the pool it does not draw on, so heavy use of
+  other makers' models through Cursor pulled Cursor's own models down. Each
+  model is now ranked and reserved on its own pool only. `monthly` is still
+  read for a Cursor account that reports no named pool, and a stored
+  `monthly` reading is dropped from the ledger once the pools are reported.
+- **Quota buckets are ranked by a pace score instead of the capacity left.**
+  Windows of different lengths (a five-hour session, a week, a month) were
+  compared by the raw percentage left, so 30% left of a week that ends tonight
+  ranked the same as 30% left of a month that began yesterday. Each bucket now
+  scores `elapsed - usage`: the percent of its window that has passed, minus
+  the reported usage and what is reserved for workers already routed. Capacity
+  that would go unused at the reset ranks first; a bucket used faster than its
+  clock ranks after it. The score is a difference held between -100 and 100,
+  not a projection, and it only orders buckets: the risk thresholds, the
+  reservations and the choice of the most economical route inside a bucket
+  are unchanged, and the buffer of the worker being routed still counts for
+  those two only. A route on several windows is ranked by its lowest-scoring
+  one. A window Orca reports without a reset time or a length is scored on the
+  capacity it has left, as before, and a window Orca does not report is not
+  counted. The clock is read at the snapshot, like the usage. `status`, the
+  route reasons and the `selection:` line show the clock and the score; the
+  JSON adds `elapsed` and `score` to every bucket and `score` to `quota`.
+- **Cost tiers have names of their own: `economy`, `standard`, `premium` and
+  `xpremium`.** They shared `light`, `daily`, `advanced` and `frontier` with
+  the tier a job requests and with the evidence class, so one model could be
+  `daily` by price and `frontier` by strength. Those four words now name only
+  the job tier (`--tier`, `requestedTier`, preferences, `defaultEffort`) and
+  the strength of a model (axis bands, evidence class, evidence cuts). With
+  the default `costBands`, `economy` is under $1 per million blended tokens,
+  `standard` $1 to under $5, `premium` $5 to under $12 and `xpremium` $12 and
+  up; each cost tier corresponds to the tier at the same step. The new names
+  appear in `tiers`, `ranking`, `status` (`(standard cost tier)`), the route
+  reasons (`cost: standard ($4.00/M blended, maker price)`), the upgrade
+  messages, the JSON `tier` of a decision, of its `alternatives` and of its
+  `options`, `quality.cost.tier`, the rows of the buffer table
+  (`reservations.buffers`; `minimal` keeps its name) and the `tier` of a
+  reservation record. Config files and stored reservation records that use
+  the old names are still read: in `tierOverrides`, `reservations.buffers`,
+  `reservations.overrides[].buffers` and `reservations.modelTiers` an old
+  name means the cost tier at the same step. The text output of `route` now
+  starts with the requested tier (`advanced → codex · gpt-6.1-sol · medium`)
+  instead of the pick's cost tier, which is on the `cost:` line.
+  `placements.json` is schema 6 and is rebuilt once, on the first run.
+
 ## 0.2.6
 
 - **Routing is quota first, and no longer forecasts usage.** The headroom

@@ -28,10 +28,14 @@ lists what every call reads and caches.
   for workers already allocated, and add the buffer this worker would reserve.
   That prospective usage is checked on each bucket separately. Nothing is
   forecast.
-- **Route quota first.** Rank the buckets by the capacity they have left. In
-  the best one, take the most economical eligible route whose prospective
-  usage is below the risk threshold; a route over it is passed over for the
-  next route in the same bucket, then for the next bucket. See
+- **Route quota first.** Give each bucket a **pace score**: the share of its
+  window that has elapsed, minus the usage reported and reserved on it.
+  Capacity that would go unused at the reset scores high; a bucket used faster
+  than its clock scores below zero. In the best bucket, take the most
+  economical eligible route
+  whose prospective usage is below the risk threshold; a route over it is
+  passed over for the next route in the same bucket, then for the next bucket.
+  The score only orders the routes; the thresholds decide what may be used. See
   [Ranking eligible routes](tiers-and-routing.md#ranking-covering-routes).
 - **Apply a configured favorite.** A favorite for the requested tier comes
   first while its prospective usage stays below its own limit (capped at 100%:
@@ -140,10 +144,15 @@ subscription a model consumes.
 
 | Cost tier | Blended $/M | Qualifying models in the example |
 | --- | --- | --- |
-| Light | below 1 | none |
-| Daily | 1 to below 5 | Sol ($4), Sonnet 5.5 ($4), Gemini 4 Carbon ($4) |
-| Advanced | 5 to below 12 | Opus 5.5 ($8) |
-| Frontier | 12 or above | Fable 5.2 ($16), Astra ($20) |
+| `economy` | below 1 | none |
+| `standard` | 1 to below 5 | Sol ($4), Sonnet 5.5 ($4), Gemini 4 Carbon ($4) |
+| `premium` | 5 to below 12 | Opus 5.5 ($8) |
+| `xpremium` | 12 or above | Fable 5.2 ($16), Astra ($20) |
+
+The cost tiers have names of their own. `light`, `daily`, `advanced` and
+`frontier` say what a job asks for and how strong a model is; a cost tier
+says only what the model costs. Sonnet 5.5 is Frontier by evidence and
+`standard` by price.
 
 Every qualifying model stays eligible, including Opus, Fable and Astra. The
 cost tier sets how much quota a worker on that model reserves in the next
@@ -151,37 +160,65 @@ step, and on one quota the cheaper model goes first. Change the price cuts
 with `costBands`, or move a model with `tierOverrides`; see
 [Tiers and routing](tiers-and-routing.md).
 
-## 5. Route to the quota with the most room
+## 5. Route to the quota with the best pace score
 
-OrcaCompass reads your usage from Orca as it is now. It does not project it:
-where a window stands in time changes nothing. For each **quota bucket** (a
-provider's usage window on one account) it keeps three numbers apart: what
-Orca **reported**, what is **reserved** for workers already routed, and their
-sum, the **effective** usage. For a route it adds the buffer this worker
-would reserve, in percentage points by cost tier and effort: the
-**prospective** usage. In the example a worker is already running on Codex,
-and Cursor offers Sonnet 5.5 and Gemini 4 Carbon:
+OrcaCompass reads your usage from Orca as it is now, and does not forecast
+it. For each **quota bucket** (a provider's usage window on one account) it
+keeps three numbers apart: what Orca **reported**, what is **reserved** for
+workers already routed, and their sum, the **effective** usage. For a route
+it adds the buffer this worker would reserve, in percentage points by cost
+tier and effort: the **prospective** usage.
 
-| Route | Binding bucket | Reported | Reserved | This worker | Prospective | Status |
-| --- | --- | ---: | ---: | ---: | ---: | --- |
-| Codex, Sol (Daily) | Codex weekly | 8% | 2 pp | 1.5 pp | 11.5% | available |
-| Codex, Astra (Frontier) | same | 8% | 2 pp | 2.5 pp | 12.5% | available |
-| Claude Code, Sonnet 5.5 (Daily) | Claude weekly | 30% | 0 | 1.5 pp | 31.5% | available |
-| Claude Code, Opus 5.5 (Advanced) | same | 30% | 0 | 2 pp | 32% | available |
-| Claude Code, Fable 5.2 (Frontier) | Fable weekly | 62% | 0 | 2.5 pp | 64.5% | available |
-| Cursor, Sonnet 5.5 or Gemini 4 Carbon (Daily) | Cursor Other Models | 84% | 0 | 1.5 pp | 85.5% | caution |
+A week, a month and a five-hour session cannot be compared by the percentage
+left alone: 30% left of a week that ends tonight is capacity about to be lost,
+and 30% left of a month that began yesterday has to last. So each bucket gets
+a **pace score**:
 
-- **The bucket with the most capacity left comes first.** Codex's weekly has
-  90% left (8% reported plus 2 points reserved), Claude's 70%, Fable's own
-  weekly 38%, Cursor's 16%. A route on several windows is ranked by its most
-  restrictive one.
+```text
+score = share of the window that has elapsed (%) - reported usage (%) - reserved (pp)
+```
+
+The score belongs to the bucket: every route that draws on it shares it. The
+buffer of the worker being routed is not part of it; it decides which route
+goes first inside the bucket and whether a threshold is crossed.
+
+Above zero, the bucket is being used more slowly than its clock runs, and the
+difference would go unused at the reset. Below zero, it is being used faster
+than its clock. The score is a difference, so it stays between -100 and 100
+and never turns into a projection such as "on pace for 300%".
+
+In the example a worker is already running on Codex, whose week ends in two
+days; Claude's week began two days ago; Cursor offers Sonnet 5.5 and Gemini 4
+Carbon, twelve days before its month ends:
+
+| Route (cost tier) | Binding bucket | Window elapsed | Reported | Reserved | Bucket score | This worker | Prospective | Status |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Codex, Sol (standard) | Codex weekly | 71.4% | 8% | 2 pp | +61.4 | 1.5 pp | 11.5% | available |
+| Codex, Astra (xpremium) | same | 71.4% | 8% | 2 pp | +61.4 | 2.5 pp | 12.5% | available |
+| Claude Code, Sonnet 5.5 (standard) | Claude weekly | 28.6% | 30% | 0 | -1.4 | 1.5 pp | 31.5% | available |
+| Claude Code, Opus 5.5 (premium) | same | 28.6% | 30% | 0 | -1.4 | 2 pp | 32% | available |
+| Claude Code, Fable 5.2 (xpremium) | Fable weekly | 28.6% | 62% | 0 | -33.4 | 2.5 pp | 64.5% | available |
+| Cursor, Sonnet 5.5 or Gemini 4 Carbon (standard) | Cursor Other Models | 60% | 84% | 0 | -24 | 1.5 pp | 85.5% | caution |
+
+- **The bucket with the highest score comes first.** Codex has used little
+  of a week that is mostly over: +61.4. Claude has 70% left, but of a week
+  that has only begun, and is slightly ahead of its clock: -1.4. A route on
+  several windows is ranked by its lowest-scoring one, its binding bucket.
 - **Inside a bucket the most economical route wins.** Sol reserves 1.5
   points, Astra 2.5: Sol goes first. A stronger model is not preferred when a
   cheaper one meets the needs.
-- **The thresholds apply to the prospective usage.** Below 85% is available.
-  From 85% to below 90% is caution: used only when nothing is available, with
-  a warning. Cursor's bucket is still at 84%, but one more worker takes it to
-  85.5%. From 90% a route is never picked automatically.
+- **The score orders, the thresholds decide.** They apply to the prospective
+  usage, whatever the score. Below 85% is available. From 85% to below 90% is
+  caution: used only when nothing is available, with a warning. Cursor's
+  bucket is still at 84%, but one more worker takes it to 85.5%, so it comes
+  after every available route although Fable scores lower. From 90% a route
+  is never picked automatically. A score below zero holds nothing back: the
+  Claude routes stay available and are taken when Codex cannot do the job.
+- **A window without a clock is scored on what it has left.** Before a window
+  has started, Orca reports it without a reset time, or not at all. Without a
+  reset time it counts as fully elapsed, so an untouched window scores +100
+  and does not hold its route back; a window that is not reported is not
+  counted.
 - A bucket is **exhausted**, and its routes cannot be used, only when Orca
   reports it as 100% used. A bucket that reaches 100% only through
   reservations is *fully reserved*: nothing is used up, and it frees itself.
@@ -206,22 +243,25 @@ The route comes back with launch arguments and the reasons behind it. Without
 `--json` it prints like this (illustrative, `skipped` list shortened):
 
 ```text
-daily → codex · gpt-6.1-sol · medium (high confidence)
-  codex gpt-6.1-sol: weekly 8% reported + 2 pp reserved (1 worker) + 1.5 pp for this worker = 11.5% prospective (available), resets in 4d
+advanced → codex · gpt-6.1-sol · medium (high confidence)
+  codex gpt-6.1-sol: weekly 8% reported + 2 pp reserved (1 worker) + 1.5 pp for this worker = 11.5% prospective (available), 71.43% of the window elapsed, score +61.43, resets in 2d
   needs coding=mid agentic=mid reasoning=low; eligible routes: 7 across all cost tiers
-  cost: daily ($4.00/M blended, maker price)
+  cost: standard ($4.00/M blended, maker price)
   coding 79.8 measured, agentic 75.5 measured, reasoning 88.7 measured
   effort: medium from moderate effort demand (balanced policy), passed as --effort
-  selection: quota bucket codex weekly has 90% effective capacity left (bucket 1 of 4 with an eligible route); most economical eligible route in it below the 85% caution threshold
-  next best: codex gpt-6-astra (weekly 12.5% prospective, available, $20.00/M blended)
+  selection: quota bucket codex weekly has pace score +61.43 (71.43% of the window elapsed - 10% effective usage; bucket 1 of 4 with an eligible route); most economical eligible route in it below the 85% caution threshold
+  next best: codex gpt-6-astra (weekly 12.5% prospective, available, weekly pace score +61.43, $20.00/M blended)
   skipped: …
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
 orca orchestration worker-start --spec "<task>" --agent codex --model gpt-6.1-sol --effort medium
 ```
 
-The first line shows the pick's cost tier. "7" counts the eligible routes in
-the table above. `next best` is the runner-up: here the pricier model on the
-same quota. The `reserved` line names the reservation this route took.
+The first line starts with the requested tier: `advanced`, from the highest
+need, `mid`. The pick's cost tier is on the `cost:` line: `standard`, a step
+below what an Advanced job is expected to cost. "7" counts the eligible
+routes in the table above. `next best` is the runner-up: here the pricier
+model on the same quota. The `reserved` line names the reservation this route
+took.
 
 The orchestrator appends `launchArgs` to `orca orchestration worker-start`,
 then runs `orcacompass verify --dispatch <id> --reservation <id>` to confirm
@@ -238,18 +278,20 @@ reservation. See
   Claude's weekly, and its most economical route is Sonnet 5.5.
 - **The job needs more coding.** At `coding=high` (82 or more), Sol (79.8)
   is no longer eligible. Astra (83.8), on the same bucket, takes the job.
-- **Another quota has more room.** If Claude's weekly had 95% left and Codex's
-  90%, Claude's bucket would come first and Sonnet 5.5, its most economical
-  route, would win; Opus on the same bucket would not.
+- **Another quota scores higher.** If Claude's week were the one about to end
+  with most of it unused, its bucket would score higher than Codex's and come
+  first, and Sonnet 5.5, its most economical route, would win; Opus on the
+  same bucket would not.
 - **Several workers are routed at once.** Each reserves its buffer, so the
   bucket's effective usage rises with every route and later workers move to
   the next bucket once the threshold is near. Reservations are released as
   Orca's refreshes cover the finished workers.
-- **No Daily model qualifies.** The pick comes from a pricier tier. When the
-  requested tier is cheaper than the pick and has no eligible model, the route
-  is marked `upgraded`.
-- **Every eligible route is in the caution range.** The bucket with the most
-  room is used, and the pick carries a warning.
+- **No standard-cost model qualifies.** The pick comes from a pricier cost
+  tier. The route is marked `upgraded` only when the pick costs more than the
+  cost tier at the step of the requested tier (`premium` for this Advanced
+  job) and no eligible model exists at or below that cost tier.
+- **Every eligible route is in the caution range.** The bucket with the
+  highest pace score is used, and the pick carries a warning.
 - **Every eligible route is at 90% or more, or exhausted.** Nothing is picked.
   The result is `decide`: wait for the reset, use a route at elevated risk
   with `--use`, or lower the needs. Models that fall short are listed there
@@ -320,11 +362,11 @@ model for classification.
 
 Then the pure routing core (`src/routing/router.ts`, no I/O) turns that
 environment, your request and your config into a `Decision`: every eligible
-model competes, from all cost tiers, and the quota bucket with the most
-capacity left decides. `route` then repeats that decision under the ledger's
+model competes, from all cost tiers, and the quota bucket with the highest
+pace score decides. `route` then repeats that decision under the ledger's
 lock and reserves the pick's quota (`src/routing/allocate.ts`). Setup and
 status show a pick from another cost tier with a label such as
-`(daily cost tier)` for Advanced needs; a cheaper covering pick is not a
+`(standard cost tier)` for Advanced needs; a cheaper covering pick is not a
 downgrade. See
 [Tiers and routing](tiers-and-routing.md).
 

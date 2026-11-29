@@ -14,13 +14,13 @@
         "weekly": {
           "usedPercent": 50,
           "windowMinutes": 10080,
-          "resetsAt": 1793282400000,
+          "resetsAt": 1793473920000,
           "resetDescription": null
         },
         "fableWeekly": {
           "usedPercent": 75,
           "windowMinutes": 10080,
-          "resetsAt": 1793282400000,
+          "resetsAt": 1793473920000,
           "resetDescription": null
         },
         "monthly": null,
@@ -36,7 +36,7 @@
         "weekly": {
           "usedPercent": 20,
           "windowMinutes": 10080,
-          "resetsAt": 1793736000000,
+          "resetsAt": 1793473920000,
           "resetDescription": null
         },
         "rateLimitResetCredits": {
@@ -66,7 +66,7 @@
         "monthly": {
           "usedPercent": 2.5,
           "windowMinutes": 44640,
-          "resetsAt": 1795132800000,
+          "resetsAt": 1794303360000,
           "resetDescription": null
         },
         "buckets": [
@@ -74,14 +74,14 @@
             "name": "Cursor Models",
             "usedPercent": 1.25,
             "windowMinutes": 44640,
-            "resetsAt": 1795132800000,
+            "resetsAt": 1794303360000,
             "resetDescription": null
           },
           {
             "name": "Other Models",
             "usedPercent": 6.25,
             "windowMinutes": 44640,
-            "resetsAt": 1795132800000,
+            "resetsAt": 1794303360000,
             "resetDescription": null
           }
         ],

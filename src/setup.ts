@@ -6,7 +6,7 @@ import {
 } from './config.js';
 import { agentNotFamily, agentSkipReason, banMatches, enabledInOrca, isPreferredRoute, launchIds, route } from './routing/router.js';
 import type { CandidateQuota } from './routing/quota.js';
-import { TIERS, type AgentId, type Config, type Effort, type Environment, type Preference, type Tier } from './types.js';
+import { costTierOf, TIERS, type AgentId, type Config, type Effort, type Environment, type Preference, type Tier } from './types.js';
 import { configPath } from './paths.js';
 
 // `orcacompass setup`: four questions (agents, favorites, bans, summary) in a terminal, and the same
@@ -264,7 +264,7 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     const limitNote = config.preferRiskLimit === DEFAULT_CONFIG.preferRiskLimit ? 'the default' : `the default is ${DEFAULT_CONFIG.preferRiskLimit}%`;
     say('A favorite is used for its tier while its usage, counting reserved workers and one more,');
     say(`stays below ${config.preferRiskLimit}% (${limitNote}) on every quota it draws on. At or above it, routing goes on`);
-    say('without the favorite. Without a favorite, the quota with the most room left decides.');
+    say('without the favorite. Without a favorite, the quota with the most capacity to spare for its time left decides.');
     const pins: Partial<Record<Tier, Preference>> = { ...config.pins };
     let riskLimit = config.preferRiskLimit;
     if (await yesNo('Set favorites?', Object.keys(config.pins).length > 0)) {
@@ -357,13 +357,13 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     const favs = TIERS.filter((t) => pins[t]).map((t) => `${TIER_NAMES[t]} ${prefLabel(pins[t])}`);
     say(favs.length > 0
       ? `Favorites: ${favs.join('; ')}; used while their usage stays below ${riskLimit}%`
-      : 'Favorites: none; every tier takes the route with the most room');
+      : 'Favorites: none; every tier takes the route with the most capacity to spare');
     say(`Never used: ${bans.join(', ') || 'nothing'}`);
     say('Example routes:');
     for (const tier of TIERS) {
       const d = route({ tier }, env, next);
       const r = d.route;
-      const moved = d.tier && d.tier !== tier
+      const moved = d.tier && d.tier !== costTierOf(tier)
         ? d.downgraded ? ` (downgraded to ${d.tier})` : d.upgraded ? ` (upgraded to ${d.tier})` : ` (${d.tier} cost tier)`
         : '';
       say(`  ${tier.padEnd(8)}  ${r ? `${r.agent} · ${r.model}${r.effort ? ` · ${r.effort}` : ''}${moved}` : 'no route'}`);

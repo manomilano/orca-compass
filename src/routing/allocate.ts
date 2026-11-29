@@ -83,7 +83,7 @@ export function recoverReservations(
     }
     const tier: BufferTier = placed
       ? bufferTierOf({ modelId: placed.modelId, family: modelFamily(placed.modelId, placed.meta) }, placed.profile.cost?.tier ?? null, config.reservations)
-      : 'frontier';
+      : 'xpremium';
     const encoded = placed && w.model !== undefined ? variantEffort(placed, w.model) : undefined;
     const effort: BufferEffort = bufferEffortOf(encoded ?? null, placed?.defaultEffort);
     const assumed = [

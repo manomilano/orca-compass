@@ -165,9 +165,9 @@ reserved; see [`route` exits 1](#route-exits-1-quota-could-not-be-reserved).
   demand, or another effort.
 - A pricier model than expected: compare the `selection` and `next best`
   lines in `reasons`. Eligible routes from all cost tiers compete, and the
-  quota bucket with the most capacity left comes first; a cheaper model loses
-  when its bucket has less room, its usage is unknown, or its quota is at the
-  threshold. Inside one bucket the cheaper model always goes first. See
+  quota bucket with the highest pace score comes first; a cheaper model loses
+  when its bucket scores lower (less capacity to spare for the time left in
+  its window), its usage is unknown, or its quota is at the threshold. Inside one bucket the cheaper model always goes first. See
   [Ranking eligible routes](tiers-and-routing.md#ranking-covering-routes).
 - A warning `<window> quota would be N% used with this worker (caution)`: the
   pick is between `riskThresholds.cautionPercent` and `highPercent` and

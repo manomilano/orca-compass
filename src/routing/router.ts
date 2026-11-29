@@ -4,13 +4,15 @@ import { coverage, cutFor, EVIDENCE_ORDER, jobEvidence, needWeightedScore } from
 import { needsFromTier, tierOfNeeds, type Needs } from './needs.js';
 import { DEMAND_EFFORT, EFFORT_LADDER } from './effort.js';
 import {
-  bufferEffortOf, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, displayPool, duration, percentText, pointsText, poolKey, scopeOf, statusText,
+  bufferEffortOf, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, displayPool, duration, percentText, pointsText, poolKey, scopeOf, scoreText, statusText,
   type BufferEffort, type BufferTier, type CandidateBucket, type CandidateQuota, type QuotaStatus,
 } from './quota.js';
 import type { Rejection } from './rejection.js';
 import { FAMILY_TIERS, knownModelVersion, modelFamily } from '../placements/tiers.js';
 import {
   AGENT_IDS,
+  COST_TIERS,
+  costTierOf,
   DEMANDS,
   TIERS,
   type AgentId,
@@ -18,6 +20,7 @@ import {
   type Quality,
   type Config,
   type Confidence,
+  type CostTier,
   type Decision,
   type DecisionOptions,
   type Effort,
@@ -39,16 +42,19 @@ import {
 //   1. Eligibility. A route is eligible only when its model meets all three capability needs and can apply
 //      an effort that satisfies the request. Nothing is scored down for falling short: it is left out.
 //   2. Quota. Each eligible route gets the reported, reserved, effective and prospective usage of every
-//      quota bucket it draws on. The bucket with the least remaining capacity is its binding bucket.
-//   3. Quota first. Buckets are ranked by remaining effective capacity. In the best bucket the most
-//      economical route is taken whose prospective usage, on all of its buckets, is below the threshold;
-//      a route over it is passed over for the next route in the same bucket, then for the next bucket.
+//      quota bucket it draws on, and each bucket a pace score: the percent of its window that has elapsed
+//      minus its effective usage. The bucket with the lowest score is the route's binding bucket.
+//   3. Quota first. Buckets are ranked by pace score, highest first. In the best bucket the most economical
+//      route is taken whose prospective usage, on all of its buckets, is below the threshold; a route over
+//      it is passed over for the next route in the same bucket, then for the next bucket.
 //   4. No route below the automatic threshold: the decision goes back to the Orchestrator (WAIT, USE, LOWER).
-// Usage is never extrapolated: only what is reported now and what is reserved now counts.
+// Usage is never extrapolated: only what is reported now, what is reserved now and how much of the window
+// has passed count. The score only orders routes; the thresholds alone decide what may be taken.
 
 interface Candidate {
   model: PlacedModel;
-  tier: Tier | null;
+  /** The model's cost tier. */
+  tier: CostTier | null;
   quality: Quality | null;
   below: ReturnType<typeof coverage>['below'];
   unknown: ReturnType<typeof coverage>['unknown'];
@@ -327,8 +333,10 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
     const quality = cand.quality;
     const down = quality !== null && quality.covers === false;
     const note = coverageNote(cand, how);
-    const up = quality?.covers === true && cand.tier !== null && TIERS.indexOf(cand.tier) > TIERS.indexOf(requested)
-      && !eligible.some((c) => TIERS.indexOf(c.tier!) <= TIERS.indexOf(requested));
+    // A job is expected to be served at the cost tier at the step of its requested tier, or below it.
+    const step = TIERS.indexOf(requested);
+    const up = quality?.covers === true && cand.tier !== null && COST_TIERS.indexOf(cand.tier) > step
+      && !eligible.some((c) => COST_TIERS.indexOf(c.tier!) <= step);
     const others = eligible.filter((c) => c !== automaticSelf(cand));
     const finalSkipped = skipped.filter((s) => !(s.agent === cand.model.agent && s.model === cand.model.modelId));
     const reasons = [`${cand.model.agent} ${chosen.model}: ${describe(cand, env.now)}`, needLine];
@@ -357,8 +365,8 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
     }
     if (cand.effortShort && how !== 'automatic') warnings.push(`${cand.model.modelId} ${cand.effortShort}`);
     if (up) {
-      reasons.push(`upgraded from ${requested}: no model in the ${requested} cost tier covers the job`);
-      warnings.push(`no model in the ${requested} cost tier covers the job; using ${cand.tier}`);
+      reasons.push(`upgraded from ${requested}: no model in the ${costTierOf(requested)} cost tier covers the job`);
+      warnings.push(`no model in the ${costTierOf(requested)} cost tier covers the job; using ${cand.tier}`);
     }
     const state = standing(cand);
     for (const b of cand.quota?.buckets ?? []) {
@@ -374,7 +382,10 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
     if (next) {
       const price = next.quality?.cost?.blended;
       const cost = price == null ? `${next.tier} cost tier` : `$${price.toFixed(2)}/M blended`;
-      reasons.push(`next best: ${next.model.agent} ${next.launch.model} (${summary(next)}, ${cost})`);
+      // The score it was ranked by, which may come from another window than the one closest to a threshold.
+      const ranked = next.quota?.buckets.find((b) => b.id === next.quota!.binding);
+      const score = ranked && ranked.score !== null ? `, ${displayPool(ranked.pool)} pace score ${scoreText(ranked.score)}` : '';
+      reasons.push(`next best: ${next.model.agent} ${next.launch.model} (${summary(next)}${score}, ${cost})`);
     }
     reasons.push(...skippedLine(finalSkipped));
     const usage = env.usage[cand.model.agent];
@@ -654,7 +665,7 @@ function collectCandidates(agents: PlacedAgent[], env: Environment, config: Conf
 /**
  * Keep the newest release of each family per agent and cost tier. A day-0 release replaces
  * its older sibling in the same cost tier; an older release in a different cost tier stays
- * routable there (Advanced-cost Sonnet 4.6 alongside Daily-cost Sonnet 5.5).
+ * routable there (premium-cost Sonnet 4.6 alongside standard-cost Sonnet 5.5).
  */
 function newestPerFamilyTier(models: PlacedModel[]): PlacedModel[] {
   const newest = new Map<string, PlacedModel>();
@@ -752,8 +763,8 @@ function bindingBuffer(c: Candidate): number {
 
 /**
  * Quota first. Routes that may be taken automatically come before the rest; among them the bucket with the
- * most remaining effective capacity comes first; inside a bucket the most economical route comes first (the
- * smallest reservation, then the lowest price). The order is total, so equal inputs give equal results.
+ * highest pace score comes first; inside a bucket the most economical route comes first (the smallest
+ * reservation, then the lowest price). The order is total, so equal inputs give equal results.
  */
 function rankCandidates(candidates: Candidate[]): Candidate[] {
   return [...candidates].sort(compareRanked);
@@ -762,9 +773,9 @@ function rankCandidates(candidates: Candidate[]): Candidate[] {
 function compareRanked(a: Candidate, b: Candidate): number {
   const state = STANDING_ORDER.indexOf(standing(a)) - STANDING_ORDER.indexOf(standing(b));
   if (state !== 0) return state;
-  const ra = a.quota?.remaining ?? null, rb = b.quota?.remaining ?? null;
-  if ((ra === null) !== (rb === null)) return ra === null ? 1 : -1;
-  if (ra !== null && rb !== null && ra !== rb) return rb - ra;
+  const sa = a.quota?.score ?? null, sb = b.quota?.score ?? null;
+  if ((sa === null) !== (sb === null)) return sa === null ? 1 : -1;
+  if (sa !== null && sb !== null && sa !== sb) return sb - sa;
   const ba = a.quota?.binding ?? '', bb = b.quota?.binding ?? '';
   if (ba !== bb) return ba < bb ? -1 : 1;
   const buffer = bindingBuffer(a) - bindingBuffer(b);
@@ -890,12 +901,20 @@ function selectionText(c: Candidate, eligible: Candidate[], config: Config): str
   // The binding bucket is described by its own status; the route's may be worse when another window is unreadable.
   const own = binding.prospectiveStatus;
   const caution = config.riskThresholds.cautionPercent;
-  const limit = own === 'available' ? `below the ${caution}% caution threshold`
-    : own === 'caution' ? `in the caution range${state === 'caution' ? ` (no route is below ${caution}%)` : ''}`
+  // The thresholds read every window of the route and the binding bucket only ranks it: a window close to its
+  // reset can be in the caution range and still score higher than the binding one. It is named then.
+  const others = c.quota.buckets.filter((b) => b.id !== binding.id && b.prospectiveStatus === 'caution');
+  const elsewhere = own === 'available' && others.length > 0 ? ` on ${others.map((b) => displayPool(b.pool)).join(', ')}` : '';
+  const limit = own === 'available' && others.length === 0 ? `below the ${caution}% caution threshold`
+    : own === 'caution' || others.length > 0 ? `in the caution range${elsewhere}${state === 'caution' ? ` (no route is below ${caution}%)` : ''}`
     : `at ${statusText(own)}`;
   const unread = c.quota.status === 'unknown' ? c.quota.buckets.filter((b) => b.prospectiveStatus === 'unknown') : [];
   const unreadText = unread.length > 0
     ? `; ${unread.length} other window${unread.length === 1 ? '' : 's'} could not be read (${unread.map((b) => displayPool(b.pool)).join(', ')}), so the route counts as unknown`
     : '';
-  return `selection: quota bucket ${c.model.agent} ${displayPool(binding.pool)} has ${percentText(binding.remaining!)} effective capacity left (bucket ${position} of ${ranked.length} with an eligible route); most economical eligible route in it ${limit}${unreadText}`;
+  // The score is the window's clock minus its effective usage; a window without a clock scores what it has left.
+  const clock = binding.elapsed !== null ? `${percentText(binding.elapsed)} of the window elapsed`
+    : binding.resetsAt === null ? 'no reset time reported: 100%' : 'no window length reported: 100%';
+  const pace = `${clock} - ${percentText(binding.effective!)} effective usage`;
+  return `selection: quota bucket ${c.model.agent} ${displayPool(binding.pool)} has pace score ${scoreText(binding.score!)} (${pace}; bucket ${position} of ${ranked.length} with an eligible route); most economical eligible route in it ${limit}${unreadText}`;
 }

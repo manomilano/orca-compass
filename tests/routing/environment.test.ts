@@ -57,7 +57,7 @@ describe('loadPlacements', () => {
     const haiku = table.agents.find((a) => a.agent === 'claude')!.models.find((m) => m.modelId === 'claude-haiku-5-5')!;
     // The mini fixture keeps its own bands; the override affects cost only, leaving evidence Daily.
     expect(haiku.profile.class).toBe('daily');
-    expect(haiku.profile.cost).toEqual({ tier: 'frontier', blended: 0.2, source: 'override' });
+    expect(haiku.profile.cost).toEqual({ tier: 'xpremium', blended: 0.2, source: 'override' });
     expect(haiku.profile.hint).toEqual({ tier: 'frontier', source: 'override' });
   });
 
@@ -93,13 +93,13 @@ describe('loadPlacements', () => {
     expect((await loadPlacements(DEFAULT_CONFIG, fakeDeps)).rebuilt).toBe('invalid');
   });
 
-  it.each([2, 4])('rebuilds a fresh schema-%i placement cache before old classifications can route', async (schemaVersion) => {
+  it.each([2, 4, 5])('rebuilds a fresh schema-%i placement cache before old classifications can route', async (schemaVersion) => {
     const first = await loadPlacements(DEFAULT_CONFIG, fakeDeps);
     const legacy = { ...first.table, schemaVersion };
     writeFileSync(join(home, 'cache', 'placements.json'), JSON.stringify(legacy));
     const rebuilt = await loadPlacements(DEFAULT_CONFIG, { ...fakeDeps, now: NOW + HOUR });
     expect(rebuilt.rebuilt).toBe('invalid');
-    expect(rebuilt.table.schemaVersion).toBe(5);
+    expect(rebuilt.table.schemaVersion).toBe(6);
     expect(rebuilt.table.agents.find((a) => a.agent === 'claude')!.models.find((m) => m.modelId === 'claude-opus-5-5')!).toMatchObject({ profile: { class: 'frontier', hint: { tier: 'advanced', source: 'family' } } });
   });
 

@@ -20,7 +20,7 @@ settings allow it. The options therefore differ per user.
 | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | `claude` | `claude` | Orca's model catalog, then its cached account catalog, then Anthropic families in the evidence snapshot | from the same source, else `low` to `max` | session, weekly, monthly (on monthly-only accounts), Fable weekly | Supported |
 | Codex | `codex` | `codex` | Orca's model catalog, then `$CODEX_HOME/models_cache.json` (default `~/.codex`), then the evidence snapshot (Codex ladder families only) | per model, from those files | session, weekly | Supported |
-| Cursor | `cursor` | `cursor-agent` (also `%LOCALAPPDATA%\cursor-agent`) | `cursor-agent models` | encoded in the model ID (`…-high`) | monthly, plus the `Cursor Models` and `Other Models` buckets | Supported |
+| Cursor | `cursor` | `cursor-agent` (also `%LOCALAPPDATA%\cursor-agent`) | `cursor-agent models` | encoded in the model ID (`…-high`) | the `Cursor Models` and `Other Models` buckets; `monthly` only when Orca reports neither | Supported |
 | Grok Build (xAI) | `grok` | `grok` (also `$GROK_HOME/bin`, `~/.grok/bin`) | `$GROK_HOME/models_cache.json` (default `~/.grok`), then `grok models` | per model from that cache; else `low` to `xhigh` (Grok 4.5 up to `high`) | weekly credits or monthly budget | Supported |
 | Antigravity (Google) | `antigravity` | `agy` (also `%LOCALAPPDATA%\agy\bin`, `~/.local/bin`) | `agy models` | `low` to `xhigh` per model (Gemini effort ids; Orca's catalog for the rest) | None on Orca 1.4.280+ (standalone meter retired); older Orca: 5-hour and weekly per quota group | Basic support (quota unavailable on Orca 1.4.280+ pending Orca/Antigravity update) |
 | OpenCode | `opencode` | `opencode` (also `~/.opencode/bin`) | `opencode models` | none (Orca passes no effort to OpenCode) | none: pay per use or local | Supported; last resort by default |
@@ -98,7 +98,7 @@ Each model has two separate profiles:
 The job's needs and effort select the eligible models, from every cost tier.
 Their routes are [ranked](tiers-and-routing.md#ranking-covering-routes) by
 [quota](tiers-and-routing.md#quota-reservations-and-risk): the bucket with the
-most capacity left comes first, and in it the most economical route.
+highest pace score comes first, and in it the most economical route.
 `orcacompass ranking` shows the evidence and `orcacompass tiers`
 shows the cost tiers. Cursor `auto` has no profile and is only offered as an option.
 See [How it works](how-it-works.md) for a worked example and
@@ -118,7 +118,9 @@ not a guarantee of access.
 
 Cursor maps Cursor-trained models (`cursor-` IDs), Composer, all normalized `grok` IDs, and Auto to the
 `Cursor Models` bucket, and other models to `Other Models`. This mapping is
-inferred because Orca does not report it directly.
+inferred because Orca does not report it directly. Cursor enforces each of the
+two pools on its own; the `monthly` figure Orca reports beside them is their
+combined total, so it is left out and a model is ranked by its own pool.
 
 Antigravity keeps provider launch IDs while normalizing them for classification:
 for example, `claude-opus-4-6-thinking` is classified as `claude-opus-4-6`.

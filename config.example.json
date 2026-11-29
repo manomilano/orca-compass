@@ -4,7 +4,7 @@
   "pins": {
     "daily": { "agent": "claude", "model": "claude-sonnet-5-5" }
   },
-  "tierOverrides": { "grok-4.7": "advanced" },
+  "tierOverrides": { "grok-4.7": "premium" },
   "defaultEffort": {
     "light": "low",
     "daily": "medium",
@@ -21,10 +21,10 @@
   "reservations": {
     "buffers": {
       "minimal": { "low": 0.5, "medium": 0.5, "high": 0.75, "xhigh": 1 },
-      "light": { "low": 0.5, "medium": 1, "high": 1.25, "xhigh": 1.5 },
-      "daily": { "low": 1, "medium": 1.5, "high": 1.75, "xhigh": 2 },
-      "advanced": { "low": 1.5, "medium": 2, "high": 2.5, "xhigh": 3 },
-      "frontier": { "low": 2, "medium": 2.5, "high": 3, "xhigh": 3.5 }
+      "economy": { "low": 0.5, "medium": 1, "high": 1.25, "xhigh": 1.5 },
+      "standard": { "low": 1, "medium": 1.5, "high": 1.75, "xhigh": 2 },
+      "premium": { "low": 1.5, "medium": 2, "high": 2.5, "xhigh": 3 },
+      "xpremium": { "low": 2, "medium": 2.5, "high": 3, "xhigh": 3.5 }
     },
     "overrides": [],
     "modelTiers": {},

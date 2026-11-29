@@ -2,9 +2,9 @@
 // adapters turn the machine into an Environment and the router turns that into a Decision.
 
 export type { Axis } from './evidence/snapshot.js';
-export type { AxisProfile, CostSource, CostTier, EvidenceLabel, Profile } from './placements/profiles.js';
+export type { AxisProfile, CostSource, EvidenceLabel, ModelCost, Profile } from './placements/profiles.js';
 import type { Axis, EvidenceSnapshot } from './evidence/snapshot.js';
-import type { CostTier, EvidenceLabel, Profile } from './placements/profiles.js';
+import type { EvidenceLabel, ModelCost, Profile } from './placements/profiles.js';
 import type { Need, Needs } from './routing/needs.js';
 export type { Need, Needs } from './routing/needs.js';
 
@@ -14,6 +14,26 @@ export type { BucketQuota, BufferEffort, BufferOverride, BufferTier, CandidateQu
 
 export type Tier = 'light' | 'daily' | 'advanced' | 'frontier';
 export const TIERS: readonly Tier[] = ['light', 'daily', 'advanced', 'frontier'];
+
+/**
+ * What a model costs, cheapest first. Named apart from `Tier` on purpose: a tier says what a job needs or what a
+ * model can do, a cost tier only what it costs. Both ladders have four steps and a step of one corresponds to
+ * the same step of the other: a `daily` job is expected to be served at `standard` cost.
+ */
+export type CostTier = 'economy' | 'standard' | 'premium' | 'xpremium';
+export const COST_TIERS: readonly CostTier[] = ['economy', 'standard', 'premium', 'xpremium'];
+/** The cost tier at the same step as a tier: a requested tier, or a tier hint, read as a cost. */
+export const costTierOf = (tier: Tier): CostTier => COST_TIERS[TIERS.indexOf(tier)];
+/** The tier at the same step as a cost tier. */
+export const tierOfCost = (cost: CostTier): Tier => TIERS[COST_TIERS.indexOf(cost)];
+/**
+ * A cost tier by its name, or by the tier name it went by before the cost tiers had names of their own (`light`,
+ * `daily`, `advanced`, `frontier`): config files and stored records written then are still read.
+ */
+export function readCostTier(v: unknown): CostTier | undefined {
+  if (COST_TIERS.includes(v as CostTier)) return v as CostTier;
+  return TIERS.includes(v as Tier) ? costTierOf(v as Tier) : undefined;
+}
 
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 /** How much reasoning a job needs, separate from how capable a model it needs (the tier). */
@@ -161,7 +181,7 @@ export type BuiltWith = Pick<Config, 'tierOverrides' | 'costBands'>;
 
 /** Every discovered model's profile, cached for `placementsTtlHours`. */
 export interface PlacementTable {
-  schemaVersion: 5;
+  schemaVersion: 6;
   version: string;
   builtAt: number;
   builtWith: BuiltWith;
@@ -244,7 +264,8 @@ export interface Alternative {
   agent: AgentId;
   model: string;
   effort: Effort | null;
-  tier: Tier;
+  /** The model's cost tier. */
+  tier: CostTier;
   quality: Quality;
   /** Reported, reserved, effective and prospective usage of every quota the route draws on; null without a usage window. */
   quota: CandidateQuota | null;
@@ -259,7 +280,8 @@ export interface RouteOption {
   agent: AgentId;
   model: string;
   effort: Effort | null;
-  tier: Tier | null;
+  /** The model's cost tier; null when it has none. */
+  tier: CostTier | null;
   quota: CandidateQuota | null;
   /** Why it was not routed automatically. */
   reason: string;
@@ -284,7 +306,7 @@ export interface DecisionOptions {
 
 export interface Quality {
   class: Tier | null;
-  cost: CostTier | null;
+  cost: ModelCost | null;
   /** True when all needed axes meet their cuts, false on measured shortfall, null when benchmark data is unavailable. */
   covers: boolean | null;
   shortfall: number;
@@ -303,7 +325,7 @@ export interface Decision {
   source?: Classification['source'] | 'evidence' | 'auto';
   tierReason?: string;
   /** The cost tier of the selected model; absent when no cost tier is known, including Cursor auto. */
-  tier?: Tier;
+  tier?: CostTier;
   downgraded: boolean;
   upgraded: boolean;
   /**
@@ -320,7 +342,7 @@ export interface Decision {
   quota?: CandidateQuota | null;
   /** The capacity reserved for the routed worker; absent on a dry run and when nothing was routed. */
   reservation?: { id: string; state: 'pending'; buckets: { bucket: string; percentPoints: number }[]; expiresAt: number };
-  /** Every quota bucket of the agents considered, most remaining capacity first. */
+  /** Every quota bucket of the agents considered, highest pace score first. */
   buckets?: QuotaView['buckets'];
   /** With `decide`. */
   options?: DecisionOptions;
@@ -358,7 +380,8 @@ export interface Config {
    * token, local models take this machine). `--agent` or a preference for the tier lifts it for that route.
    */
   lastResortAgents: AgentId[];
-  tierOverrides: Record<string, Tier>; // keyed by model id or family
+  /** Keyed by model id or family. Held as the tier at the step of the cost tier it sets: it also orders family hints. */
+  tierOverrides: Record<string, Tier>;
   /** Effort per requested tier when the route call gives neither --effort nor --demand. */
   defaultEffort: Record<Tier, Effort>;
   /** How an effort demand (--demand) maps to effort. */

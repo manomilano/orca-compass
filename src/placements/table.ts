@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AXES } from '../evidence/snapshot.js';
-import { AGENT_IDS, CLASSIFICATION_SOURCES, TIERS, type AgentId, type BuiltWith, type Config, type PlacementTable } from '../types.js';
+import { AGENT_IDS, CLASSIFICATION_SOURCES, COST_TIERS, TIERS, type AgentId, type BuiltWith, type Config, type PlacementTable } from '../types.js';
 
 // The placement table: every model's profile, computed from the snapshot and reused until stale.
 
 export const PLACEMENTS_FILE = 'placements.json';
 // Bump when a build would group or profile the same models differently, so a cached table is rebuilt.
 // 5: Antigravity `-xhigh` ids became an effort of their model; a schema 4 table lists them as unknown models.
-export const PLACEMENTS_SCHEMA = 5;
+// 6: cost tiers have names of their own (economy, standard, premium, xpremium); a schema 5 table holds tier names.
+export const PLACEMENTS_SCHEMA = 6;
 
 export const builtWith = (config: Config): BuiltWith =>
   structuredClone({ tierOverrides: config.tierOverrides, costBands: config.costBands });
@@ -31,7 +32,7 @@ const nullableTier = (v: unknown): boolean => v === null || TIERS.includes(v as 
 const validHint = (v: unknown): boolean => v === null || (isObj(v) && TIERS.includes(v.tier as never) &&
   CLASSIFICATION_SOURCES.includes(v.source as never) && (v.detail === undefined || typeof v.detail === 'string'));
 
-const validCost = (v: unknown): boolean => v === null || (isObj(v) && TIERS.includes(v.tier as never) &&
+const validCost = (v: unknown): boolean => v === null || (isObj(v) && COST_TIERS.includes(v.tier as never) &&
   (v.blended === null || (typeof v.blended === 'number' && Number.isFinite(v.blended) && v.blended >= 0)) &&
   ['override', 'price', 'family', 'lineup', 'evidence'].includes(v.source as string));
 
