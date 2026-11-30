@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "dataDate": "2026-11-28",
+  "dataDate": "2026-11-30",
   "rows": [
     {"modelId":"amazon/nova-lite-v1","metric":"aa_gpqa","value":0.433333333333333,"unit":"ratio","source":"aa-api","sourceUrl":"https://artificialanalysis.ai/models/nova-lite","observedAt":"2026-11-11"},
     {"modelId":"amazon/nova-lite-v1","metric":"aa_hle","value":0.0429,"unit":"ratio","source":"aa-api","sourceUrl":"https://artificialanalysis.ai/models/nova-lite","observedAt":"2026-11-11"},
@@ -575,7 +575,7 @@
     {"modelId":"google/gemini-3.8-flash","metric":"vals_vibe_code","setting":"OpenHands","value":0.7865000000000001,"unit":"ratio","source":"vals-more","sourceUrl":"https://www.vals.ai/benchmarks/vibe-code","observedAt":"2026-11-11"},
     {"modelId":"google/gemini-3.8-flash","metric":"webdev_elo","setting":"High","value":1584.313184986891,"unit":"elo","source":"lmarena","sourceUrl":"https://lmarena.ai/leaderboard/webdev","observedAt":"2026-11-26"},
     {"modelId":"google/gemini-4-argon","metric":"aa_hle","setting":"High","value":0.570898980537535,"unit":"ratio","source":"aa-api","sourceUrl":"https://artificialanalysis.ai/models/gemini-4-argon","observedAt":"2026-11-11"},
-    {"modelId":"google/gemini-4-argon","metric":"aa_hle","setting":"Medium","value":0.499073215940686,"unit":"ratio","source":"aa-api","sourceUrl":"https://artificialanalysis.ai/models/gemini-4-argon-medium","observedAt":"2026-11-15"},
+    {"modelId":"google/gemini-4-argon","metric":"aa_hle","setting":"Medium","value":0.499073215940686,"unit":"ratio","source":"aa-api","sourceUrl":"https://artificialanalysis.ai/models/gemini-4-argon-medium","observedAt":"2026-11-15","lastSeen":"2026-11-28"},
     {"modelId":"google/gemini-4-argon","metric":"epoch_arc_agi_2","setting":"High","value":0.9125,"unit":"ratio","source":"epoch","sourceUrl":"https://epoch.ai/benchmarks","observedAt":"2026-11-11"},
     {"modelId":"google/gemini-4-argon","metric":"epoch_arc_agi_2","setting":"Low","value":0.4208333333333334,"unit":"ratio","source":"epoch","sourceUrl":"https://epoch.ai/benchmarks","observedAt":"2026-11-11"},
     {"modelId":"google/gemini-4-argon","metric":"epoch_arc_agi_2","setting":"Medium","value":0.8708333333333333,"unit":"ratio","source":"epoch","sourceUrl":"https://epoch.ai/benchmarks","observedAt":"2026-11-11"},
