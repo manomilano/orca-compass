@@ -11,6 +11,8 @@ export interface LockOptions {
   /** A lock of another host, or one that names no owner, is taken over once it is this old. */
   staleMs: number;
   createParent?: boolean;
+  /** Same record for the profile and account locks of one installer. */
+  record?: string;
   onError?: (error: Error) => void;
   /** Identifies lock owners allowed to delegate to a child installer. */
   purpose?: string;
@@ -92,12 +94,14 @@ function inspect(path: string): { content: string; ageMs: number } | undefined {
  * judged: when another process replaced it meanwhile it is put back with a hard link, which fails harmlessly
  * when a newer lock is already in place.
  */
-function retire(path: string, expected: string): 'retired' | 'mismatch' | 'missing' | 'busy' {
+function retire(path: string, expected: string, diagnose = false): 'retired' | 'mismatch' | 'missing' | 'busy' {
   const dead = `${path}.${randomBytes(6).toString('hex')}.dead`;
   try {
     renameSync(path, dead);
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'busy';
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    if (diagnose) throw e;
+    return 'busy';
   }
   let moved: string | undefined;
   try { moved = readFileSync(dead, 'utf8'); } catch { /* unreadable: treat as another lock */ }
@@ -134,22 +138,27 @@ function create(held: Held, diagnose = false): boolean {
  */
 function takeOver(path: string, opts: LockOptions, alive: (pid: number) => boolean): boolean {
   const claim: Held = { path: `${path}.takeover`, content: ownRecord() };
-  if (!create(claim)) {
+  if (!create(claim, Boolean(opts.onError))) {
     const left = inspect(claim.path);
     if (left !== undefined && abandoned(left.content, left.ageMs, TAKEOVER_STALE_MS, TAKEOVER_STALE_MS, alive)) retire(claim.path, left.content);
     return false;
   }
   try {
     const found = inspect(path);
-    return found !== undefined && abandoned(found.content, found.ageMs, opts.staleMs, opts.liveOwnerMaxMs, alive) && retire(path, found.content) === 'retired';
+    return found !== undefined && abandoned(found.content, found.ageMs, opts.staleMs, opts.liveOwnerMaxMs, alive) && retire(path, found.content, Boolean(opts.onError)) === 'retired';
   } finally {
     unlock(claim);
   }
 }
 
+export function lockActive(path: string, options: LockOptions): boolean {
+  const found = inspect(path);
+  return Boolean(found && !abandoned(found.content, found.ageMs, options.staleMs, options.liveOwnerMaxMs, options.alive ?? processAlive));
+}
+
 /** Takes the lock, or returns undefined when another process holds it for longer than `waitMs`. Never throws. */
 export function tryLock(path: string, opts: LockOptions): Held | undefined {
-  const held: Held = { path, content: ownRecord(opts.purpose) };
+  const held: Held = { path, content: opts.record ?? ownRecord(opts.purpose) };
   const alive = opts.alive ?? processAlive;
   const deadline = Date.now() + (opts.waitMs ?? 0);
   try {

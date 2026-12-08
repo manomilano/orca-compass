@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimAttempt, readUpdateState, statePath } from '../src/update.js';
 import { acquireInstall } from '../src/system/install-lock.js';
 import { processAlive, unlock } from '../src/system/filelock.js';
@@ -46,10 +46,48 @@ const deadPid = (): number => {
 };
 
 describe('separate processes', () => {
-  it.skipIf(!node.typescript)('a live installer outlasts the lookup stale threshold and only a delegated child enters', async () => {
+  it.skipIf(!node.typescript).each(['staging', 'broken', 'replaced', 'manual-upgrade', 'live-child'])('recovers after the worker exits during %s', fault => {
+    const home = join(dir,'interrupted');
+    const helper = fileURLToPath(new URL('./helpers/interrupt-update.ts', import.meta.url));
+    const child = (action: string) => spawnSync(process.execPath, ['--no-warnings','--import',register,helper,home,fault,action],
+      { encoding:'utf8', timeout:15_000 });
+    const interrupted = child('interrupt');
+    expect(interrupted.status, interrupted.stderr).toBe(77);
+    const cache = join(home,'cache');
+    expect(readdirSync(cache).some(p => p.startsWith('install-'))).toBe(true);
+    if (fault === 'manual-upgrade') writeFileSync(join(home, 'installed.txt'), '0.2.11');
+    if (fault === 'live-child') {
+      expect(child('recover').status).toBe(0);
+      expect(readdirSync(cache).some(p => p.startsWith('install-'))).toBe(true);
+      const directory = join(home, '.orcacompass/recovery');
+      const path = join(directory, readdirSync(directory)[0]!);
+      const journal = JSON.parse(readFileSync(path, 'utf8'));
+      expect(journal.npmPid).toBe(process.pid);
+      const guard = join(home, '.orcacompass-install-child.lock');
+      const record = JSON.parse(readFileSync(guard, 'utf8'));
+      expect(record.pid).toBe(process.pid);
+      const gone = deadPid();
+      writeFileSync(guard, JSON.stringify({ ...record, pid: gone }));
+      journal.npmPid = gone;
+      writeFileSync(path, JSON.stringify(journal));
+    }
+    const recovered = child('recover');
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(readdirSync(cache).some(p => p.startsWith('install-'))).toBe(false);
+    expect(readFileSync(join(home,'installed.txt'),'utf8')).toBe(fault === 'manual-upgrade' ? '0.2.11' : ['replaced', 'live-child'].includes(fault) ? '0.2.8' : '0.2.7');
+    const result = readUpdateState(cache).automatic?.lastResult;
+    if (fault === 'staging' || fault === 'manual-upgrade') expect(result).toBeUndefined();
+    else expect(result).toMatchObject({kind:fault === 'broken' ? 'failed' : 'installed', version:'0.2.8'});
+  });
+  it.skipIf(!node.typescript)('a heartbeat keeps the interactive owner alive and only a delegated child enters', async () => {
+    vi.useFakeTimers();
     const owner = acquireInstall(dir, undefined, 'update')!;
     const earlier = new Date(Date.now() - 31 * 60_000);
     utimesSync(owner.path, earlier, earlier);
+    // Refresh at the real 30-second cadence with a fake timer and an arbitrarily old starting mtime.
+    // The independent child sees the refreshed file through the normal filesystem API.
+    vi.advanceTimersByTime(30_000);
+    vi.useRealTimers();
     try {
       const attempt = (...token: string[]) => run<{ acquired: boolean }>('install-lock', dir, '0', ...token);
       expect(await attempt()).toEqual({ acquired: false });

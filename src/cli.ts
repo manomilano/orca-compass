@@ -4,9 +4,8 @@ import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, 
 import { LedgerError, type ReleaseOutcome } from './routing/reservations.js';
 import { cacheDir } from './paths.js';
 import { createInterface } from 'node:readline';
-import { autoEffects, childEnvironment, consent, consented, installation, layoutReason, WARNING, type AutoEffects } from './auto-install.js';
-import { acquireInstall, installBusyReason } from './system/install-lock.js';
-import { unlock } from './system/filelock.js';
+import { autoEffects, childEnvironment, consent, consented, revokePackageReceipts, installation, layoutReason, networkPolicy, updateWarning, type AutoEffects } from './auto-install.js';
+import { installGroup, releaseInstall } from './system/install-lock.js';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { AXES, parseSnapshot, type Axis, type SnapshotSource } from './evidence/snapshot.js';
@@ -36,7 +35,7 @@ import { configPath } from './paths.js';
 import { readRejections, recordRejection, writeRejections } from './routing/rejections.js';
 import { install, update, uninstall, type InstallDeps } from './install.js';
 import {
-  availableUpdate, BACKGROUND_COMMAND, BACKGROUND_DEADLINE_MS, backgroundCheck, checkNow, claimNotice, effectiveMode, noticeLine, noticeMessage, pendingNotice,
+  availableUpdate, BACKGROUND_COMMAND, BACKGROUND_DEADLINE_MS, backgroundCheck, checkNow, claimNotice, effectiveMode, noticeLine, noticeMessage, observedVersion, pendingNotice,
   readUpdateState, scheduleCheck, transact, UPDATE_COMMANDS, updateEffects, type UpdateNotice,
 } from './update.js';
 import { UPDATE_MODES, type UpdateMode } from './types.js';
@@ -1216,16 +1215,22 @@ async function installCommand(command: 'install' | 'update' | 'uninstall', args:
     return 1;
   }
   const dir = updateDir(deps);
-  let failed: Error | undefined;
-  const held = existsSync(dir) ? acquireInstall(dir, command === 'install' ? process.env.ORCACOMPASS_INSTALL_HANDOVER : undefined, command === 'update' ? 'update' : 'manual', error => { failed = error; }) : undefined;
-  if (failed) io.err(`Warning: cannot lock ${join(dir, 'install.lock')}: ${failed.message}. Continuing.`);
-  else if (!held && existsSync(dir)) throw new Error(installBusyReason(dir));
+  const fx = deps.update?.automatic ?? autoEffects;
+  const held = installGroup(dir, fx.root, fx.consentHome, command === 'update' ? 'update' : 'manual',
+    command === 'install' ? process.env.ORCACOMPASS_INSTALL_HANDOVER : undefined, io.err)!;
   try {
-    return await ({ install, update, uninstall })[command](
+    const code = await ({ install, update, uninstall })[command](
       { global: v.global, yes: v.yes, agents: v.agent, skillOnly: v['skill-only'] },
-      { log: io.out, ...deps.install, handover: command === 'update' ? held?.content : undefined },
+      { log: io.out, ...deps.install, handover: command === 'update' ? held[0]?.content : undefined },
     );
-  } finally { if (held) unlock(held); }
+    if (code === 0 && command === 'uninstall' && v.global && !v['skill-only'] && !v.agent?.length) {
+      try {
+        disableAutomatic(dir, fx);
+        await revokePackageReceipts(fx, deps.install?.run ?? runCommand);
+      } catch (e) { io.err(`Warning: could not update preferences after uninstall: ${(e as Error).message}`); }
+    }
+    return code;
+  } finally { releaseInstall(held); }
 }
 
 // --- setup ----------------------------------------------------------------------------------
@@ -1311,9 +1316,12 @@ function afterCommand(io: IO, deps: MainDeps): void {
   try {
     const settings = (configsRead.get(io) ?? loadConfig()).update;
     const mode = effectiveMode(settings, updateEnv(deps)).mode;
-    const auto = mode === 'auto' && consented(updateDir(deps), deps.update?.automatic ?? autoEffects);
+    const fx = deps.update?.automatic ?? autoEffects;
+    const granted = mode === 'auto' && consented(updateDir(deps), fx);
+    const auto = granted && !networkPolicy(updateEnv(deps), fx.registry);
     scheduleCheck(mode, settings.checkIntervalHours, {
       dir: updateDir(deps),
+      runningVersion: granted ? currentVersion(deps) : undefined,
       now: updateClock(deps),
       spawn: (cmd, args, opts) => {
         const spawn = deps.update?.spawn ?? updateEffects.spawn;
@@ -1342,8 +1350,12 @@ function updateNotice(config: Config, deps: MainDeps, claim: boolean, stamp?: st
     if (mode === 'off') return undefined;
     const dir = updateDir(deps);
     const clock = updateClock(deps);
-    const reason = mode === 'auto' ? layoutReason((deps.update?.automatic ?? autoEffects).root) : undefined;
-    return claim ? claimNotice(dir, currentVersion(deps), clock, reason, stamp) : pendingNotice(readUpdateState(dir), currentVersion(deps), clock(), reason, stamp);
+    const fx = deps.update?.automatic ?? autoEffects;
+    const reason = mode === 'auto' ? networkPolicy(updateEnv(deps), fx.registry) ?? layoutReason(fx.root) : undefined;
+    const current = currentVersion(deps);
+    const observe = mode === 'auto' && consented(dir, fx);
+    return claim ? claimNotice(dir, current, clock, reason, stamp, observe)
+      : pendingNotice(observedVersion(readUpdateState(dir), observe ? current : undefined), current, clock(), reason, stamp);
   } catch {
     return undefined;
   }
@@ -1362,21 +1374,22 @@ const errorLine = (message: string): string => {
 
 function updateStatus(config: Config, deps: MainDeps) {
   const mode = effectiveMode(config.update, updateEnv(deps));
-  const state = readUpdateState(updateDir(deps));
   const current = currentVersion(deps);
-  const latest = availableUpdate(state, current);
   const fx = deps.update?.automatic ?? autoEffects;
+  const on = mode.mode === 'auto' && consented(updateDir(deps), fx);
+  const state = observedVersion(readUpdateState(updateDir(deps)), on ? current : undefined);
+  const latest = availableUpdate(state, current);
   const a = state.automatic;
   const checked = a?.root === fx.root;
-  const reason = layoutReason(fx.root) ?? (checked ? a?.eligibilityReason : undefined);
+  const reason = networkPolicy(updateEnv(deps), fx.registry) ?? layoutReason(fx.root) ?? (checked ? a?.eligibilityReason : undefined);
   const availableReason = mode.mode === 'auto' ? reason ?? (a?.candidate === latest ? a?.reason : undefined) : undefined;
   const event = mode.mode === 'off' ? undefined : pendingNotice(state, current, updateClock(deps)(), availableReason);
-  const on = mode.mode === 'auto' && consented(updateDir(deps), fx);
   const consentReason = mode.mode === 'auto' && !on ? 'Consent is required for this installation. Run orcacompass auto-update enable.' : null;
   const automatic = {
     on,
     eligible: reason ? false : checked ? a?.eligible ?? null : null,
     eligibilityReason: reason ?? (checked ? null : 'Eligibility has not been checked'),
+    highestInstalled: a?.highest ?? null, pausedAt: a?.pausedAt ?? null,
     candidate: a?.candidate ?? null, phase: a?.phase ?? 'idle', reason: consentReason ?? a?.reason ?? null,
     lastResult: a?.lastResult ?? null, nextAttemptAt: a?.failures?.[a.candidate ?? 'lookup']?.next || null,
   };
@@ -1410,7 +1423,7 @@ function updateStatusLine(u: ReturnType<typeof updateStatus>, now: number): stri
   const found = u.available && u.command ? `${u.latest} is available, run ${u.command.global} (or ${u.command.project} in a project)`
     : u.available ? `${u.latest} is available`
     : u.latest ? `up to date (latest ${u.latest})` : 'no release known';
-  const automatic = u.mode === 'auto' ? `; ${u.automatic.eligibilityReason ?? u.automatic.reason ?? u.automatic.phase}` : '';
+  const automatic = u.mode === 'auto' ? `; ${u.automatic.reason ?? u.automatic.eligibilityReason ?? u.automatic.phase}` : '';
   const event = u.kind === 'failed' && !u.available ? `; ${u.message} Run ${UPDATE_COMMANDS.global} (or ${UPDATE_COMMANDS.project} in a project)` :
     u.kind === 'failed' || u.kind === 'installed' ? `; ${u.message}` : '';
   return `update: ${modeText(u)}; ${u.current} installed, ${found}; ${checked}${failed}${automatic}${event}`;
@@ -1451,22 +1464,43 @@ const MODE_WORDS: Record<UpdateMode, string> = {
   off: 'never look for new releases and never tell you',
 };
 
+function discardFailedNotices(dir: string): void {
+  const prior = readUpdateState(dir).automatic;
+  if (prior?.pausedAt || prior?.pending?.some(e => e.kind === 'failed')) {
+    transact(dir, s => ({ next: { ...s, automatic: { ...s.automatic, pausedAt: undefined, pauseNotice: undefined,
+      reason: s.automatic?.pausedAt ? undefined : s.automatic?.reason, pending: s.automatic?.pending?.filter(e => e.kind !== 'failed') } }, result: true }), 2_000);
+  }
+}
+
+function disableAutomatic(dir: string, fx: AutoEffects): UpdateMode {
+  consent(dir, false, fx);
+  discardFailedNotices(dir);
+  const mode = loadConfig().update.mode;
+  if (mode !== 'auto') return mode;
+  updateConfigFile(raw => {
+    const section = raw.update as {mode?: unknown} | undefined;
+    if (section?.mode === 'auto') setUpdateMode(raw, 'notify');
+  });
+  return loadConfig().update.mode;
+}
+
 async function autoUpdateCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
   const { values, positionals } = parsePositionals(args, { json: { type: 'boolean' }, 'accept-risk': { type: 'boolean' }, yes: { type: 'boolean' } });
   const action = positionals[0];
   if (positionals.length > 1 || (action && action !== 'enable' && action !== 'disable') || ((values['accept-risk'] || values.yes) && action !== 'enable'))
     throw new UsageError('use auto-update [enable|disable]');
   const dir = updateDir(deps), fx = deps.update?.automatic ?? autoEffects;
-  let settings = readConfig(io).update;
-  if (action === 'enable') io.err(WARNING);
   if (action === 'disable') {
-    consent(dir, false, fx);
-    const mode = settings.mode === 'auto' ? 'notify' : settings.mode;
-    if (settings.mode === 'auto') updateConfigFile(raw => setUpdateMode(raw, 'notify'));
+    const mode = disableAutomatic(dir, fx);
     io.out(values.json ? JSON.stringify({ on: false, mode }) : 'Automatic updates are off.');
     return 0;
   }
-  const app = await installation(dir, fx);
+  let settings = readConfig(io).update;
+  const minReleaseAgeHours = settings.minReleaseAgeHours;
+  const warning = updateWarning(minReleaseAgeHours);
+  if (action === 'enable') io.err(warning);
+  const policy = networkPolicy(updateEnv(deps), fx.registry);
+  const app = policy ? { eligible: false as const, reason: policy } : await installation(dir, fx);
   if (action === 'enable') {
     if (!app.eligible) throw new Error(app.reason);
     if (deps.terminal) {
@@ -1477,6 +1511,11 @@ async function autoUpdateCommand(args: string[], io: IO, deps: MainDeps): Promis
         if (answer.done || !/^(y|yes)$/i.test(answer.value.trim())) throw new Error('Automatic updates were not enabled');
       } finally { rl.close(); }
     } else if (!values['accept-risk']) throw new Error('Without a terminal, enabling automatic updates requires --accept-risk');
+    // An explicit enable also acknowledges the current version after a deliberate downgrade.
+    // Do not grant consent if that acknowledgment could not be saved.
+    const reset = transact(dir, s => ({ next: { ...s, automatic: { ...s.automatic, highest: currentVersion(deps),
+      pausedAt: undefined, pauseNotice: undefined, reason: undefined } }, result: true }), 2_000);
+    if (!reset.ok) throw new Error('Could not save automatic update state');
     consent(dir, true, fx);
     try { updateConfigFile(raw => setUpdateMode(raw, 'auto')); }
     catch (e) { consent(dir, false, fx); throw e; }
@@ -1487,7 +1526,7 @@ async function autoUpdateCommand(args: string[], io: IO, deps: MainDeps): Promis
   const mode = effectiveMode(settings, updateEnv(deps));
   const on = mode.mode === 'auto' && consented(dir, fx);
   const reason = app.eligible ? null : app.reason;
-  io.out(values.json ? JSON.stringify({ on, mode: mode.mode, variable: mode.variable, configured: settings.mode, eligible: app.eligible, reason, warning: WARNING }) :
+  io.out(values.json ? JSON.stringify({ on, mode: mode.mode, variable: mode.variable, configured: settings.mode, eligible: app.eligible, reason, minReleaseAgeHours, warning }) :
     `Automatic updates are ${on ? 'on' : 'off'}. ${app.eligible ? 'This installation is eligible.' : reason}${mode.variable ? ' (' + mode.variable + ' is set)' : ''}`);
   return 0;
 }
@@ -1503,6 +1542,7 @@ async function updateModeCommand(args: string[], io: IO, deps: MainDeps): Promis
     readConfig(io);
     updateConfigFile((raw) => setUpdateMode(raw, wanted as UpdateMode));
     consent(updateDir(deps), false, deps.update?.automatic ?? autoEffects);
+    discardFailedNotices(updateDir(deps));
     if (!json) io.out(`wrote ${configPath()}`);
   }
   const config = readConfig(io);
@@ -1539,7 +1579,7 @@ async function backgroundCommand(args: string[], deps: MainDeps): Promise<number
   const fx = deps.update?.automatic ?? autoEffects;
   const age = () => {
     const settings = loadConfig().update;
-    return effectiveMode(settings, updateEnv(deps)).mode === 'auto' && dir === updateDir(deps) && consented(dir, fx)
+    return effectiveMode(settings, updateEnv(deps)).mode === 'auto' && !networkPolicy(updateEnv(deps), fx.registry) && dir === updateDir(deps) && consented(dir, fx)
       ? settings.minReleaseAgeHours : undefined;
   };
   const run: Runner = v.automatic ? async (_cmd, args) => ({
@@ -1567,12 +1607,16 @@ function isEntry(): boolean {
   }
 }
 
+export function armBackgroundDeadline(automatic: boolean, exit: (code: number) => void): void {
+  setTimeout(() => exit(1), automatic ? 40 * 60_000 : BACKGROUND_DEADLINE_MS).unref();
+}
+
 if (isEntry()) {
   const io: IO = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) };
   const terminal = process.stdin.isTTY && process.stdout.isTTY ? { input: process.stdin, output: process.stdout } : undefined;
   // The background check ends itself after a fixed time, whatever it is waiting for, so its lookup lock is
   // never held by a live process for long. The automatic worker has a separate budget for idleness and rollback.
-  if (process.argv[2] === BACKGROUND_COMMAND) setTimeout(() => process.exit(1), process.argv.includes('--automatic') ? 40 * 60_000 : BACKGROUND_DEADLINE_MS).unref();
+  if (process.argv[2] === BACKGROUND_COMMAND) armBackgroundDeadline(process.argv.includes('--automatic'), code => process.exit(code));
   void main(process.argv.slice(2), io, terminal ? { terminal } : {}).then((code) => {
     process.exitCode = code;
   });

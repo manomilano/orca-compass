@@ -106,8 +106,13 @@ export interface AutoResult {
   nextAttemptAt?: number;
   stopped?: boolean;
   skillRefresh?: string;
+  operation?: string;
+  repair?: string;
 }
 export interface AutoState {
+  highest?: string;
+  pausedAt?: string;
+  pauseNotice?: boolean;
   eligible?: boolean;
   root?: string;
   eligibilityReason?: string;
@@ -134,6 +139,22 @@ export interface UpdateState {
   /** The releases the user was told about and when, newest first. */
   notified?: { version: string; at: number }[];
   skillNotified?: { current: string; stamp: string; at: number }[];
+}
+
+/** Update the observed version only on a transition. A manual upgrade from a paused version
+ * starts a new baseline, just as explicit re-enablement does. */
+export function observedVersion(state: UpdateState, current?: string): UpdateState {
+  if (!current || !isStableVersion(current)) return state;
+  const a = state.automatic;
+  if (!a?.highest || isNewerStable(current, a.highest) || (a.pausedAt && isNewerStable(current, a.pausedAt))) {
+    return { ...state, automatic: { ...a, highest: current, pausedAt: undefined, pauseNotice: undefined,
+      reason: a?.pausedAt ? undefined : a?.reason } };
+  }
+  if (current !== a.pausedAt && isNewerStable(a.highest, current)) {
+    return { ...state, automatic: { ...a, phase: 'deferred', pausedAt: current, pauseNotice: true,
+      reason: `Installed CLI ${current} is older than the previously observed ${a.highest}. Automatic updates are paused until a manual upgrade or auto-update enable.` } };
+  }
+  return state;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -207,6 +228,8 @@ export function readUpdateState(dir: string): UpdateState {
 
 function parseAuto(raw: Record<string, unknown>): AutoState {
   const a: AutoState = {};
+  for (const k of ['highest', 'pausedAt'] as const) if (typeof raw[k] === 'string' && isStableVersion(raw[k])) a[k] = raw[k];
+  if (raw.pauseNotice === true) a.pauseNotice = true;
   if (typeof raw.eligible === 'boolean') a.eligible = raw.eligible;
   if (typeof raw.root === 'string') a.root = raw.root;
   if (typeof raw.eligibilityReason === 'string') a.eligibilityReason = clipMessage(raw.eligibilityReason);
@@ -219,7 +242,9 @@ function parseAuto(raw: Record<string, unknown>): AutoState {
         !(typeof v.version === 'string' && isStableVersion(v.version) || v.kind === 'failed' && v.version === null) ||
         !isTime(v.at) || !isTime(v.count) || typeof v.stage !== 'string') return undefined;
     return { kind: v.kind, from: v.from, version: v.version, at: v.at, count: v.count, stage: clipMessage(v.stage),
-      ...(typeof v.error === 'string' && { error: clipMessage(v.error) }),
+      ...(typeof v.operation === 'string' && /^[0-9a-f-]{36}$/.test(v.operation) && { operation: v.operation }),
+      ...(typeof v.repair === 'string' && { repair: v.repair }),
+      ...(typeof v.error === 'string' && { error: v.stage === 'rollback' && typeof v.repair === 'string' ? v.error : clipMessage(v.error) }),
       ...(v.kind === 'installed' && typeof v.skillRefresh === 'string' && { skillRefresh: clipMessage(v.skillRefresh) }),
       ...(v.stopped === true && { stopped: true }), ...(isTime(v.nextAttemptAt) && { nextAttemptAt: v.nextAttemptAt }) };
   };
@@ -285,8 +310,10 @@ export function transact<T>(dir: string, change: (s: UpdateState) => { next?: Up
  * Whether a check is due. A last attempt in the future (the clock was set back) is due, so it cannot hold
  * checks off until the clock catches up.
  */
-export function checkDue(state: UpdateState, now: number, intervalHours: number): boolean {
+export function checkDue(state: UpdateState, now: number, intervalHours: number, automatic = false): boolean {
   const last = state.lastAttemptAt;
+  const retry = automatic ? state.automatic?.failures?.[state.automatic.candidate ?? 'lookup']?.next : undefined;
+  if (retry && last !== undefined && last < retry && retry <= now) return true;
   return last === undefined || last > now + CLOCK_SLACK_MS || now - last >= intervalHours * HOUR;
 }
 
@@ -296,10 +323,10 @@ const newAttempt = (s: UpdateState): Attempt => ({ id: randomBytes(8).toString('
  * Claims an attempt in one transaction: when `force` or a check is due, records a new attempt and returns it.
  * Of several processes that find a check due at once, one gets it.
  */
-export function claimAttempt(dir: string, intervalHours: number, now: () => number, opts: { force?: boolean; waitMs?: number } = {}): Attempt | undefined {
+export function claimAttempt(dir: string, intervalHours: number, now: () => number, opts: { force?: boolean; waitMs?: number; automatic?: boolean } = {}): Attempt | undefined {
   const t = transact(dir, (s) => {
     const at = now();
-    if (!opts.force && !checkDue(s, at, intervalHours)) return { result: undefined };
+    if (!opts.force && !checkDue(s, at, intervalHours, opts.automatic)) return { result: undefined };
     const attempt = newAttempt(s);
     return { next: { ...s, lastAttemptAt: at, attempt }, result: attempt };
   }, opts.waitMs ?? 0);
@@ -310,6 +337,7 @@ export interface ScheduleDeps {
   dir: string;
   now: () => number;
   spawn: Detach;
+  runningVersion?: string;
   /** The command line of the background check, without the cache folder and the attempt. */
   command: [cmd: string, ...args: string[]];
 }
@@ -323,8 +351,13 @@ export type ScheduleResult = 'off' | 'not-due' | 'not-claimed' | 'started' | 'no
  */
 export function scheduleCheck(mode: UpdateMode, intervalHours: number, deps: ScheduleDeps): ScheduleResult {
   if (mode === 'off') return 'off';
-  if (!checkDue(readUpdateState(deps.dir), deps.now(), intervalHours)) return 'not-due';
-  const attempt = claimAttempt(deps.dir, intervalHours, deps.now);
+  const state = readUpdateState(deps.dir);
+  if (observedVersion(state, deps.runningVersion) !== state) transact(deps.dir, s => {
+    const observed = observedVersion(s, deps.runningVersion);
+    return { next: observed === s ? undefined : observed, result: true };
+  });
+  if (!checkDue(state, deps.now(), intervalHours, mode === 'auto')) return 'not-due';
+  const attempt = claimAttempt(deps.dir, intervalHours, deps.now, { automatic: mode === 'auto' });
   if (!attempt) return 'not-claimed';
   const [cmd, ...args] = deps.command;
   try {
@@ -359,7 +392,11 @@ export function recordAnswer(dir: string, { id, seq }: Attempt, result: { ok: tr
     const { latest: _latest, lastError, ...rest } = s;
     return {
       next: {
-        ...rest, lastCheckAt: result.at, answerSeq: seq, ...(result.latest ? { latest: result.latest } : {}),
+        ...rest,
+        ...(s.automatic?.failures?.lookup && {
+          automatic: { ...s.automatic, failures: Object.fromEntries(Object.entries(s.automatic.failures).filter(([key]) => key !== 'lookup')) },
+        }),
+        lastCheckAt: result.at, answerSeq: seq, ...(result.latest ? { latest: result.latest } : {}),
         ...(lastError && lastError.seq > seq ? { lastError } : {}),
       },
       result: true,
@@ -449,13 +486,17 @@ export const availableUpdate = (state: UpdateState, current: string): string | u
  * moved away and back. A notice time in the future (the clock was set back) does not hold the notice back.
  */
 function releaseNotice(state: UpdateState, current: string, now: number, installationReason?: string): UpdateNotice | undefined {
-  const event = state.automatic?.pending?.[0];
+  const a = state.automatic;
+  if (a?.pauseNotice && a.pausedAt === current && a.highest && a.reason)
+    return { kind: 'available', current, latest: a.highest, message: a.reason, reason: a.reason, command: UPDATE_COMMANDS };
+  const event = state.automatic?.pending?.find(v => v.kind === 'installed' ? v.version === current : v.from === current && v.stage !== 'lookup');
   if (event) return {
     kind: event.kind, current, latest: event.version, command: UPDATE_COMMANDS,
     message: event.kind === 'installed' ? `OrcaCompass updated itself from ${event.from} to ${event.version}.` +
       (event.skillRefresh ? ` ${event.skillRefresh} Project Skills are refreshed manually with ${SKILL_COMMANDS.project} from the project root.` : '') :
       `Automatic update failed at ${event.stage}: ${clipMessage(event.error ?? 'unknown error')}.${event.stopped ? ' Automatic attempts for this release have stopped.' : ''}`,
   };
+  if (a?.pausedAt === current) return undefined;
   const latest = availableUpdate(state, current);
   if (!latest) return undefined;
   const shown = state.notified?.find((n) => n.version === latest);
@@ -483,13 +524,17 @@ export function pendingNotice(state: UpdateState, current: string, now: number, 
  * find the same notice pending, one gets it. Nothing when the claim cannot be recorded: the notice is then
  * not shown, and stays pending for a later command.
  */
-export function claimNotice(dir: string, current: string, now: () => number, installationReason?: string, stamp?: string): UpdateNotice | undefined {
-  const t = transact(dir, (s) => {
+export function claimNotice(dir: string, current: string, now: () => number, installationReason?: string, stamp?: string, observe = false): UpdateNotice | undefined {
+  const t = transact(dir, (raw) => {
+    const s = observe ? observedVersion(raw, current) : raw;
     const at = now();
-    const notice = pendingNotice(s, current, at, installationReason, stamp);
-    if (!notice) return { result: undefined };
+    const pending = s.automatic?.pending?.filter(v => v.kind === 'installed' ? v.version === current : v.from === current && v.stage !== 'lookup');
+    const pruned = pending?.length !== s.automatic?.pending?.length ? { ...s, automatic: { ...s.automatic, pending } } : undefined;
+    const notice = pendingNotice(pruned ?? s, current, at, installationReason, stamp);
+    if (!notice) return { next: pruned ?? (s === raw ? undefined : s), result: undefined };
     const notified = notice.latest === null ? s.notified : [{ version: notice.latest, at }, ...(s.notified ?? []).filter((n) => n.version !== notice.latest)].slice(0, NOTIFIED_KEEP);
-    const automatic = notice.kind === 'installed' || notice.kind === 'failed' ? { ...s.automatic, pending: s.automatic?.pending?.slice(1) } : s.automatic;
+    let automatic = notice.kind === 'installed' || notice.kind === 'failed' ? { ...s.automatic, pending: pending?.slice(1) } : (pruned ?? s).automatic;
+    if (automatic?.pauseNotice && automatic.pausedAt === current) automatic = { ...automatic, pauseNotice: undefined };
     const skill = notice.skill;
     const skillNotified = skill ? [{ current, stamp: skill.version, at },
       ...(s.skillNotified ?? []).filter(n => n.current !== current || n.stamp !== skill.version)].slice(0, NOTIFIED_KEEP) : s.skillNotified;

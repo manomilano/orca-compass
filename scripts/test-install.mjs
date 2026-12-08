@@ -118,10 +118,10 @@ autoEffects.quietMs = 0;
 autoEffects.waitMs = 400;
 autoEffects.pollMs = 50;
 const realNode = autoEffects.node;
-autoEffects.node = async (args, cwd, timeout) => {
-  if (args[1] !== 'install') return realNode(args, cwd, timeout);
+autoEffects.node = async (args, cwd, timeout, started) => {
+  if (args[1] !== 'install') return realNode(args, cwd, timeout, started);
   const start = Date.now();
-  try { return await realNode(args, cwd, timeout); }
+  try { return await realNode(args, cwd, timeout, started); }
   finally { if (args.at(-1).endsWith('next.tgz')) writeFileSync(join(cwd, 'swap-timing.json'), JSON.stringify({start, end: Date.now()})); }
 };\n`;
   writeFileSync(effectsFile, readFileSync(effectsFile, 'utf8') + instrument);

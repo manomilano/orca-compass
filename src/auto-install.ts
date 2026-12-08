@@ -1,36 +1,58 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { Runner } from './system/run.js';
 import { PACKAGE_ROOT, installedVersion } from './install.js';
 import { clipMessage, readSmallFile } from './update.js';
 import { configPath } from './paths.js';
 import { compareVersions, isNewerStable, isStableVersion } from './semver.js';
 
 export const OFFICIAL_REGISTRY = 'https://registry.npmjs.org/';
-export const WARNING = [
+export const updateWarning = (hours: number): string => [
   'OrcaCompass will install new CLI releases by itself, with your user rights, without asking again.',
   'On the 0.x line it installs only patches of your current minor version. From 1.0 it stays within your major version.',
-  'Only releases from the official npm registry qualify, after the configured public waiting period (72 hours by default).',
-  'It waits until no worker is reserved and OrcaCompass has been quiet. A command starting while npm replaces the files can fail once. Repeat it after the swap.',
+  `Only releases from the official npm registry qualify, after they have been public for ${hours} hours.`,
+  'The integrity check confirms the download matches the registry listing. A matching release can still contain harmful code.',
+  'Locally built packages installed from tarballs are also replaced. Turn automatic updates off before going back to an older version.',
+  'If OrcaCompass stops starting, repair it with npm install -g orcacompass@latest.',
+  'It waits until no worker is reserved in the same profile and that profile has been quiet. A command starting while npm replaces the files can fail once. Repeat it after the swap.',
   'After a successful install it refreshes existing, unmodified user-level Skill copies. Project Skills are always yours to refresh.',
   'Turn automatic updates off with orcacompass auto-update disable.',
 ].join('\n');
 
-export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^(npm_config_|node_options$|node_path$|node_tls_reject_unauthorized$)/i.test(key)));
+function sameRegistry(value: string, registry: string): boolean {
+  try { return new URL(value).href === new URL(registry).href; } catch { return false; }
 }
 
-async function node(args: string[], cwd: string, timeout: number): Promise<string> {
+export function networkPolicy(env: NodeJS.ProcessEnv, registry: string): string | undefined {
+  for (const [key, value] of Object.entries(env)) {
+    if (!value) continue;
+    if (/^npm_config_registry$/i.test(key) && !sameRegistry(value, registry)) return 'The caller configured a different npm registry';
+    if (/^(https?_proxy|all_proxy|npm_config_(https?[-_]proxy|proxy|ca(file)?)|node_extra_ca_certs|ssl_cert_(file|dir))$/i.test(key))
+      return 'The caller configured a proxy or custom certificate authority';
+  }
+}
+
+export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^(npm_config_|node_options$|node_path$|node_tls_reject_unauthorized$|openssl_conf$|node_use_env_proxy$)/i.test(key)));
+}
+
+async function node(args: string[], cwd: string, timeout: number, started?: (pid: number) => void): Promise<string> {
   return new Promise((accept, reject) => {
-    execFile(process.execPath, args, { cwd, env: childEnvironment(process.env), timeout, killSignal: 'SIGKILL', windowsHide: true,
+    let startError: unknown;
+    const child = execFile(process.execPath, args, { cwd, env: childEnvironment(process.env), timeout, killSignal: 'SIGKILL', windowsHide: true,
       maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) reject(new Error(error.killed ? 'process deadline exceeded' : stderr.trim() || error.message));
+      if (startError) reject(startError);
+      else if (error) reject(new Error(error.killed ? 'process deadline exceeded' : stderr.trim() || error.message));
       else accept(stdout.trim());
     });
+    if (started && child.pid) {
+      try { started(child.pid); } catch (e) { startError = e; child.kill('SIGKILL'); }
+    }
   });
 }
 
@@ -111,6 +133,27 @@ export function consent(dir: string, enabled: boolean, fx: AutoEffects): void {
   }
 }
 
+/** Other profiles can point at the same prefix. Run npm only when other grants exist;
+ * the executable doing the uninstall may itself have been loaded by npx. */
+export async function revokePackageReceipts(fx: AutoEffects, run: Runner): Promise<void> {
+  const directory = join(fx.consentHome(), '.orcacompass', 'consent');
+  let names: string[];
+  try { names = readdirSync(directory).filter(n => /^[0-9a-f]{64}$/.test(n)); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
+  if (!names.length) return;
+  const result = await run('npm', ['root', '-g']);
+  const root = result.stdout.trim();
+  if (result.code !== 0 || !isAbsolute(root)) throw new Error('Cannot identify the removed global package to revoke other profiles’ receipts');
+  const target = join(root, 'orcacompass');
+  for (const name of names) {
+    const file = join(directory, name);
+    const value = readSmallFile(file);
+    if (value && isAbsolute(value) && !relative(value, target)) {
+      try { unlinkSync(file); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    }
+  }
+}
+
 export function layoutReason(root: string): string | undefined {
   if (/(?:^|[\\/])(?:_npx|\.pnpm|pnpm|\.volta|volta|yarn|\.yarn|\.bun|bun)(?:[\\/]|$)/i.test(root)) return 'Package-manager cache or managed global installation';
   if (existsSync(join(root, '.git'))) return 'Git checkout';
@@ -139,7 +182,13 @@ export async function installation(dir: string, fx: AutoEffects): Promise<Instal
     if (relative(resolve(root), expected) || lstatSync(pkg).isSymbolicLink() ||
         relative(realpathSync(pkg), realpathSync(fx.root))) return { eligible: false, reason: 'Not the regular package in this npm global root' };
     const registry = await fx.node([npm, 'config', 'get', 'registry', '--global'], dir, 15_000);
-    if (registry !== fx.registry) return { eligible: false, reason: 'npm is configured for a different registry' };
+    if (!sameRegistry(registry, fx.registry)) return { eligible: false, reason: 'npm is configured for a different registry' };
+    const keys = ['proxy', 'https-proxy', 'ca', 'cafile'];
+    let settings: string;
+    try { settings = await fx.node([npm, 'config', 'get', ...keys, '--global'], dir, 15_000); }
+    catch { return { eligible: false, reason: 'Cannot verify npm proxy or certificate authority settings' }; }
+    const lines = settings.split(/\r?\n/);
+    if (!keys.every(key => lines.includes(key + '=null'))) return { eligible: false, reason: 'npm uses a proxy or custom certificate authority' };
     for (const path of [prefix, root, fx.root, ...(process.platform === 'win32' ? [] : [join(prefix, 'bin')])]) fx.writable(path);
     return { eligible: true, npm, prefix };
   } catch (e) {
@@ -214,8 +263,8 @@ export async function stage(path: string, m: Manifest, version: string, fx: Auto
   return integrity;
 }
 
-export async function swap(file: string, app: Extract<Installation, { eligible: true }>, dir: string, fx: AutoEffects): Promise<void> {
-  await fx.node([app.npm, 'install', '--global', '--prefix', app.prefix, '--cache', join(dirname(file), 'npm-cache'), '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--fetch-retries=0', file], dir, 60_000);
+export async function swap(file: string, app: Extract<Installation, { eligible: true }>, dir: string, fx: AutoEffects, started?: (pid: number) => void): Promise<void> {
+  await fx.node([app.npm, 'install', '--global', '--prefix', app.prefix, '--cache', join(dirname(file), 'npm-cache'), '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--fetch-retries=0', file], dir, 60_000, started);
 }
 
 export async function smoke(version: string, dir: string, fx: AutoEffects): Promise<void> {

@@ -1,16 +1,19 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { acceptsNode, autoEffects, childEnvironment, consented, installation, layoutReason, OFFICIAL_REGISTRY, releaseReason, WARNING, type Manifest } from '../src/auto-install.js';
+import { acceptsNode, autoEffects, childEnvironment, consented, installation, layoutReason, OFFICIAL_REGISTRY, releaseReason, updateWarning, type Manifest } from '../src/auto-install.js';
 import { automaticUpdate, idleReason, retryDelay } from '../src/automatic-update.js';
-import { main, type MainDeps } from '../src/cli.js';
+import { armBackgroundDeadline, main, type MainDeps } from '../src/cli.js';
+import { fakeDeps } from './helpers/fakes.js';
 import { loadConfig } from '../src/config.js';
 import { unlock } from '../src/system/filelock.js';
 import { acquireInstall } from '../src/system/install-lock.js';
-import { claimNotice, readUpdateState } from '../src/update.js';
+import * as journals from '../src/update-journal.js';
+import * as updates from '../src/update.js';
+import { claimNotice, readUpdateState, scheduleCheck } from '../src/update.js';
 
 const old = '0.2.7', next = '0.2.8', day = 86_400_000;
 const bytes = Buffer.from('verified test tarball');
@@ -50,7 +53,7 @@ beforeEach(() => {
       switch (args[1]) {
         case 'root': return dirname(root);
         case 'prefix': return prefix;
-        case 'config': return OFFICIAL_REGISTRY;
+        case 'config': return args.includes('registry') ? OFFICIAL_REGISTRY : 'proxy=null\nhttps-proxy=null\nca=null\ncafile=null';
         case 'ls': return JSON.stringify({ dependencies: { orcacompass: { version: installed } } });
         case 'install': {
           expect(timeout).toBe(60_000);
@@ -73,7 +76,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('manual commands without automatic updates', () => {
-  it.each(['install', 'update', 'uninstall'])('%s leaves a missing cache absent and warns through a broken cache', async command => {
+  it.each(['install', 'update', 'uninstall'])('%s leaves a missing cache absent', async command => {
     rmSync(dir, { recursive: true });
     const deps = { install: { interactive: async () => 0, run: async () => ({ code: 0, stdout: JSON.stringify(old), stderr: '' }) } };
     const args = [command, '--yes', '--skill-only'];
@@ -99,6 +102,13 @@ describe('manual commands without automatic updates', () => {
     expect((await invoke(['install', '--skill-only', '--yes'], { install: { interactive: async () => 0 } })).code).toBe(0);
     expect(existsSync(path)).toBe(false);
   });
+  it('revokes consent even when a damaged config prevents reading the saved mode', async () => {
+    await invoke(['auto-update','enable','--accept-risk']);
+    writeFileSync(config, '{');
+    await invoke(['auto-update','disable']);
+    expect(consented(dir,fx)).toBe(false);
+    expect(readFileSync(config,'utf8')).toBe('{');
+  });
   it('disable preserves off and revokes any existing consent', async () => {
     await invoke(['auto-update', 'enable', '--accept-risk']);
     writeFileSync(config, '{"update":{"mode":"off"}}');
@@ -107,17 +117,291 @@ describe('manual commands without automatic updates', () => {
     expect(loadConfig().update.mode).toBe('off');
   });
 });
+describe('automatic update safeguards', () => {
+  const seed = (automatic: object, latest = next) => writeFileSync(join(dir, 'update.json'), JSON.stringify({ latest, automatic }));
+  const fail = () => ({ kind: 'failed', from: old, version: next, at: now, stage: 'install', error: 'old error', count: 1 });
+  it('clears lookup failures on a current release and skips all npm eligibility calls', async () => {
+    seed({ failures: { lookup: { count: 2, next: now - 1 } } });
+    await automaticUpdate(dir, old, async () => ({ ...answer, latest: old }), fx, () => now, () => 72);
+    expect(state()?.failures?.lookup).toBeUndefined();
+    expect(fx.node).not.toHaveBeenCalled();
+  });
+  it('skips eligibility probes entirely when the lookup finds no newer release', async () => {
+    fx.npmCli = vi.fn(() => { throw Error('slow npm'); });
+    await automaticUpdate(dir, old, async () => ({ ...answer, latest: old }), fx, () => now, () => 72);
+    expect(fx.npmCli).not.toHaveBeenCalled();
+    expect(state()?.lastResult).toBeUndefined();
+  });
+  it('records offline lookup failures silently', async () => {
+    await automaticUpdate(dir, old, async () => ({ ok: false, error: 'offline', recorded: true, at: now }), fx, () => now, () => 72);
+    expect(state()?.lastResult?.stage).toBe('lookup');
+    expect(claimNotice(dir, old, () => now)).toBeUndefined();
+  });
+  it('tests the original even when rollback npm throws', async () => {
+    const node = fx.node;
+    fx.node = async (...args) => { if (args[0][1] === 'install') throw Error('busy shim'); return node(...args); };
+    await run();
+    expect(state()?.lastResult?.error).toContain('Restored and tested ' + old);
+  });
+  it('retains the verified offline repair file when the previous CLI fails its test', async () => {
+    const node = fx.node;
+    fx.node = async (...args) => { if (args[0][1] === '--help') throw Error('broken'); return node(...args); };
+    await run();
+    const folder = readdirSync(dir).find(f => f.startsWith('install-'));
+    expect(folder).toBeTruthy();
+    const file = join(dir, folder!, 'previous.tgz');
+    expect(readFileSync(file)).toEqual(bytes);
+    expect(state()?.lastResult?.error).toContain('npm install -g --offline --ignore-scripts');
+    expect(state()?.lastResult?.error).toContain(file);
+  });
+  it('gives a second consenting profile no opportunity to stage the same package', async () => {
+    const other = join(home, 'other');
+    mkdirSync(other);
+    const node = fx.node;
+    const secondNode = vi.fn(async (args: string[], _cwd: string, timeout: number) => node(args, dir, timeout));
+    fx.node = async (...args) => {
+      if (args[0][1] === 'install') {
+        await automaticUpdate(other, old, async () => answer, { ...fx, node: secondNode }, () => now, () => 72);
+      }
+      return node(...args);
+    };
+    await run();
+    expect(secondNode.mock.calls.some(([args]) => args[1] === 'install')).toBe(false);
+    expect(swaps).toEqual(['next.tgz']);
+    expect(readUpdateState(other).automatic?.lastResult).toBeUndefined();
+  });
+  it('excludes a manual command in a second profile while swapping', async () => {
+    const other = join(home, 'other-cache');
+    mkdirSync(other);
+    const node = fx.node;
+    let result;
+    fx.node = async (...args) => {
+      if (args[0][1] === 'install') result = await invoke(['install', '--skill-only', '--yes'], { cacheDir: other, install: { interactive: async () => 0 } });
+      return node(...args);
+    };
+    await run();
+    expect(result).toMatchObject({ code: 1, err: expect.stringContaining('automatic installation') });
+  });
+  it('keeps the verified CLI if saving the Skill summary fails again during recovery', async () => {
+    const persist = journals.saveJournal;
+    const save = vi.spyOn(journals, 'saveJournal').mockImplementation((fx, journal) => {
+      if (journal.skillRefresh) throw Error('disk full');
+      persist(fx, journal);
+    });
+    const recover = () => automaticUpdate(dir, next, async () => 'answered', fx, () => now, () => 72);
+    try {
+      await expect(run()).rejects.toThrow('disk full');
+      await expect(recover()).rejects.toThrow('disk full');
+      expect(swaps).toEqual(['next.tgz']);
+    } finally { save.mockRestore(); }
+    await recover();
+    expect(state()?.lastResult?.kind).toBe('installed');
+  });
+  it('a single failed result write cannot publish a false smoke failure', async () => {
+    const transact = updates.transact;
+    let rejected = false;
+    const save = vi.spyOn(updates, 'transact').mockImplementation((folder, change, wait) => {
+      return transact(folder, state => {
+        const outcome = change(state);
+        if (!rejected && outcome.next?.automatic?.lastResult?.kind === 'installed') {
+          rejected = true;
+          throw Error('disk full once');
+        }
+        return outcome;
+      }, wait);
+    });
+    try {
+      await run().catch(() => {});
+      expect(rejected).toBe(true);
+      expect(state()?.lastResult).toBeUndefined();
+      expect(state()?.pending ?? []).toEqual([]);
+      await automaticUpdate(dir, next, async () => 'answered', fx, () => now, () => 72);
+      expect(state()?.lastResult?.kind).toBe('installed');
+    } finally { save.mockRestore(); }
+  });
+  it('recovers a verified swap after its result write fails without labelling it a smoke failure', async () => {
+    const node = fx.node;
+    let blocked = false;
+    fx.node = async (...args) => {
+      if (args[0][1] === '--help' && !blocked) {
+        blocked = true;
+        writeFileSync(join(dir, 'update.json.lock'), JSON.stringify({pid:process.pid, host:hostname()}));
+      }
+      return node(...args);
+    };
+    await run().catch(() => {});
+    expect(installed).toBe(next);
+    expect(readdirSync(dir).some(f => f.startsWith('install-'))).toBe(true);
+    rmSync(join(dir, 'update.json.lock'));
+    await automaticUpdate(dir, next, async () => 'answered', fx, () => now, () => 72);
+    expect(state()?.lastResult).toMatchObject({ kind: 'installed', version:next });
+    expect(readdirSync(dir).some(f => f.startsWith('install-'))).toBe(false);
+    expect(swaps).toEqual(['next.tgz']);
+  });
+  it('releases the staging lock if a reservation arrives and retries after it settles', async () => {
+    const download = fx.download;
+    let first = true;
+    fx.download = async (...args) => {
+      if (first && args[0].pathname.endsWith(old + '.tgz')) { reserve('running'); first = false; }
+      return download(...args);
+    };
+    fx.sleep = async () => {
+      const manual = await invoke(['install', '--skill-only', '--yes'], { install: { interactive: async () => 0 } });
+      expect(manual.code).toBe(0);
+      reserve('completed');
+      utimesSync(ledger, new Date(now - day), new Date(now - day));
+    };
+    await run();
+    expect(swaps).toEqual(['next.tgz']);
+  });
+  it('schedules the retry when its deadline crosses just after the normal check', () => {
+    writeFileSync(join(dir, 'update.json'), JSON.stringify({ lastAttemptAt: now - 500, automatic: { candidate: next, failures: { [next]: { count: 1, next: now } } } }));
+    expect(scheduleCheck('auto', 24, { dir, now: () => now, command: ['node'], spawn: () => true })).toBe('started');
+  });
+  it('drops superseded failures on CLI change, successful install and disable', async () => {
+    seed({ pending: [fail()] });
+    expect(claimNotice(dir, next, () => now)).toBeUndefined();
+    seed({ pending: [fail()] });
+    await run();
+    expect(state()?.pending?.map(r => r.kind)).toEqual(['installed']);
+    seed({ pending: [fail()] });
+    await invoke(['auto-update', 'disable']);
+    expect(state()?.pending ?? []).toEqual([]);
+  });
+  it('revokes consent only after a completed full global uninstall', async () => {
+    await invoke(['auto-update', 'enable', '--accept-risk']);
+    const deps = { install: { run: async () => ({ code: 0, stdout: '[]', stderr: '' }), interactive: async () => 0 } };
+    await invoke(['uninstall', '--global', '--yes', '--skill-only'], deps);
+    expect(consented(dir, fx)).toBe(true);
+    await invoke(['uninstall', '--global', '--yes'], deps);
+    expect(consented(dir, fx)).toBe(false);
+    expect(loadConfig().update.mode).toBe('notify');
+  });
+  it('invalidates other receipts for the removed global package', async () => {
+    const other = join(home, 'profile-b');
+    mkdirSync(other);
+    await invoke(['auto-update', 'enable', '--accept-risk']);
+    vi.stubEnv('ORCACOMPASS_HOME', other);
+    const otherDir = join(other, 'cache');
+    mkdirSync(otherDir);
+    const node = fx.node;
+    fx.node = (args, _cwd, timeout) => node(args, dir, timeout);
+    await invoke(['auto-update', 'enable', '--accept-risk']);
+    expect(consented(otherDir, fx)).toBe(true);
+    vi.stubEnv('ORCACOMPASS_HOME', home);
+    await invoke(['uninstall', '--global', '--yes'], {
+      install: { run: async (_cmd, args) => ({ code: 0, stdout:args[0] === 'root' ? dirname(root) : '[]', stderr: '' }), interactive:async () => 0 },
+    });
+    vi.stubEnv('ORCACOMPASS_HOME', other);
+    expect(consented(otherDir, fx)).toBe(false);
+  });
+  it('remembers a manually installed CLI seen between scheduled checks and reports a downgrade immediately', async () => {
+    await invoke(['auto-update', 'enable', '--accept-risk']);
+    const deps = { ...fakeDeps, update: { env: {}, version: next } };
+    await invoke(['prefer', '--json'], deps);
+    expect(state()?.highest).toBe(next);
+    const lower = { ...deps, update: { env: {}, version: old } };
+    const status = JSON.parse((await invoke(['status','--json'], lower)).out).update;
+    expect(status.automatic.reason).toMatch(/older/);
+    const args = ['route','--tier','daily','--json'];
+    expect(JSON.parse((await invoke(args, lower)).out).update.message).toMatch(/older/);
+    expect(JSON.parse((await invoke(args, lower)).out).update).toBeUndefined();
+  });
+  it('pauses after an observed downgrade until an explicit enable', async () => {
+    await run();
+    installed = old;
+    await run();
+    expect(swaps).toEqual(['next.tgz']);
+    expect(state()?.reason).toMatch(/older|downgrade/i);
+    expect(claimNotice(dir, old, () => now)?.message).toMatch(/older|downgrade/i);
+    expect(claimNotice(dir, old, () => now)).toBeUndefined();
+    await invoke(['auto-update', 'enable', '--accept-risk']);
+    await run();
+    expect(swaps).toHaveLength(2);
+  });
+  it.each([{ nPm_CoNfIg_ReGiStRy: 'https://mirror.invalid/' }, { HTTPS_PROXY: 'proxy' }, { npm_config_cafile: 'cert' }, { NODE_EXTRA_CA_CERTS: 'cert' }])('refuses caller policy %o', async env => {
+    for (const args of [['auto-update', '--json'], ['auto-update', 'enable', '--accept-risk']]) {
+      const r = await invoke(args, { update: { env } });
+      if (args.includes('--json')) expect(JSON.parse(r.out).eligible).toBe(false);
+      else expect(r.code).toBe(1);
+    }
+    expect(consented(dir, fx)).toBe(false);
+  });
+  it.each(['proxy', 'https-proxy', 'ca', 'cafile'])('honors npm %s', async key => {
+    const node = fx.node;
+    fx.node = async (...args) => args[0].includes('proxy') ? 'proxy=null\nhttps-proxy=null\nca=null\ncafile=null'.replace(key + '=null', key + '=configured') : node(...args);
+    expect((await installation(dir, fx)).eligible).toBe(false);
+  });
+  it('accepts the official registry without its trailing slash', async () => {
+    const node = fx.node;
+    fx.node = async (...args) => args[0].includes('registry') ? OFFICIAL_REGISTRY.slice(0, -1) : node(...args);
+    expect((await installation(dir, fx)).eligible).toBe(true);
+  });
+  it('cleans OpenSSL and Node proxy overrides', () => {
+    expect(childEnvironment({OPENSSL_CONF: 'file', NODE_USE_ENV_PROXY: '1'})).toEqual({});
+  });
+  it('status text shows missing consent first', async () => {
+    writeFileSync(config, '{"update": {"mode":"auto"}}');
+    expect((await invoke(['status'], { ...fakeDeps, update: { env: {} } })).out).toMatch(/Consent is required/);
+  });
+  it('schedules notify for a mirror and passes only cleaned, absolute paths to the automatic child', async () => {
+    await invoke(['auto-update', 'enable', '--accept-risk']);
+    vi.stubEnv('XDG_CACHE_HOME', 'relative-fixture');
+    vi.stubEnv('npm_config_prefix', 'caller-only');
+    vi.stubEnv('OPENSSL_CONF', 'caller-only');
+    const spawn = vi.fn(() => true);
+    for (const mirror of [false, true]) {
+      rmSync(join(dir, 'update.json'), {force: true});
+      await invoke(['prefer', '--json'], { update: { env: mirror ? {NPM_CONFIG_REGISTRY: 'https://mirror.invalid'} : {}, spawn } });
+      const [, args, opts] = spawn.mock.calls.at(-1)! as unknown as [string, string[], {env:NodeJS.ProcessEnv;inheritEnv:boolean}];
+      expect(args.includes('--automatic')).toBe(!mirror);
+      if (!mirror) {
+        expect(opts.inheritEnv).toBe(false);
+        expect(opts.env.XDG_CACHE_HOME).toBe(resolve('relative-fixture'));
+        expect(opts.env.ORCACOMPASS_HOME).toBe(home);
+        expect(opts.env.OPENSSL_CONF).toBeUndefined();
+        expect(opts.env.npm_config_prefix).toBeUndefined();
+      }
+    }
+  });
+  it('arms the process deadline and refuses a swap after the staging deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const exit = vi.fn();
+      armBackgroundDeadline(true, exit);
+      vi.advanceTimersByTime(40 * 60_000 - 1);
+      expect(exit).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(exit).toHaveBeenCalledWith(1);
+      const download = fx.download;
+      fx.download = async (...args) => {
+        if (args[0].pathname.endsWith('previous.tgz') || args[0].pathname.endsWith(old + '.tgz')) vi.advanceTimersByTime(34 * 60_000);
+        return download(...args);
+      };
+      await run();
+      expect(swaps).toEqual([]);
+      expect(state()?.reason).toMatch(/deadline/i);
+    } finally { vi.useRealTimers(); }
+  });
+  it('prints and returns the configured release age and explains repair', async () => {
+    writeFileSync(config, '{"update": {"minReleaseAgeHours": 13}}');
+    const result = JSON.parse((await invoke(['auto-update', '--json'])).out);
+    expect(result.minReleaseAgeHours).toBe(13);
+    expect(result.warning).toContain('13 hours');
+    expect(result.warning).toContain('npm install -g orcacompass@latest');
+  });
+});
 describe('explicit consent', () => {
   it('shows the warning, preserves preferences and requires the specific flag off terminal', async () => {
     writeFileSync(config, '{"unknown":42}');
-    expect(JSON.parse((await invoke(['auto-update', '--json'])).out)).toMatchObject({ on: false, eligible: true, warning: WARNING });
+    expect(JSON.parse((await invoke(['auto-update', '--json'])).out)).toMatchObject({ on: false, eligible: true, warning: updateWarning(72) });
     for (const args of [[], ['--yes']]) {
       expect(await invoke(['auto-update', 'enable', ...args])).toMatchObject({ code: 1, err: expect.stringContaining('--accept-risk') });
       expect(readFileSync(config, 'utf8')).toBe('{"unknown":42}');
       expect(consented(dir, fx)).toBe(false);
     }
     const result = await invoke(['auto-update', 'enable', '--accept-risk', '--json']);
-    expect(result.err).toContain(WARNING);
+    expect(result.err).toContain(updateWarning(72));
     expect(JSON.parse(result.out).on).toBe(true);
     expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ unknown: 42, update: { mode: 'auto' } });
     expect((await invoke(['auto-update', 'disable'])).code).toBe(0);
@@ -313,7 +597,7 @@ describe('waiting, exclusion and recovery', () => {
     writeFileSync(join(dir, 'reservations.lock'), 'held');
     expect(idleReason(dir, now, 0)).toMatch(/busy/);
   });
-  it('allows one bounded waiter, excludes all manual installers, and gives up without staging', async () => {
+  it('allows one bounded waiter, permits manual installers, and gives up without staging', async () => {
     reserve('pending');
     let polling = false;
     fx.sleep = vi.fn(async () => {
@@ -322,8 +606,8 @@ describe('waiting, exclusion and recovery', () => {
       expect(state()?.phase).toBe('waiting');
       await run();
       for (const command of ['install', 'update', 'uninstall']) {
-        const result = await invoke([command, '--yes'], { install: { run: async () => { throw Error('manual command entered'); } } });
-        expect(result).toMatchObject({ code: 1, err: expect.stringContaining('automatic installation is in progress') });
+        const result = await invoke([command, '--yes','--skill-only'], { install: { run: async () => ({code:0,stdout:JSON.stringify(old),stderr:''}), interactive: async () => 0 } });
+        expect(result.code).toBe(0);
       }
       polling = false;
     });
@@ -425,7 +709,7 @@ describe('waiting, exclusion and recovery', () => {
     ['offline', 'lookup'], ['npm missing', 'eligibility'], ['read-only prefix', 'eligibility'],
     ['staging error', 'staging'], ['wrong origin', 'staging'], ['bad digest', 'staging'], ['bad rollback digest', 'staging'],
     ['install error', 'install'], ['deadline', 'install'], ['wrong version', 'smoke'], ['help fails', 'smoke'], ['rollback fails', 'rollback'], ['rollback test fails', 'rollback'],
-  ])('records %s at %s with a retry and a single failed notice', async (fault, stage) => {
+  ])('records %s at %s with the appropriate retry and notice', async (fault, stage) => {
     const protectedFiles = [config, ledger, join(dir, 'rejected-models.json'), join(dir, 'placements.json')];
     writeFileSync(config, 'preferences');
     writeFileSync(ledger, '{"version":2,"reservations":[]}');
@@ -452,10 +736,14 @@ describe('waiting, exclusion and recovery', () => {
     if (fault === 'offline') await automaticUpdate(dir, old, async () => ({ ok: false, error: fault, recorded: true, at: now }), fx, () => now, () => 72);
     else await run();
     expect(state()?.lastResult).toMatchObject({ kind: 'failed', stage, count: 1, at: now, nextAttemptAt: now + day, error: expect.any(String) });
-    expect(claimNotice(dir, old, () => now)).toMatchObject({ kind: 'failed', command: { global: expect.stringContaining('update') } });
+    if (stage !== 'lookup') expect(claimNotice(dir, old, () => now)).toMatchObject({ kind: 'failed', command: { global: expect.stringContaining('update') } });
     expect(claimNotice(dir, old, () => now)).toBeUndefined();
     expect(protectedFiles.map(file => readFileSync(file))).toEqual(before);
-    expect(readdirSync(dir).sort()).toEqual(['placements.json', 'rejected-models.json', 'reservations.json', 'update.json']);
+    const leftovers = readdirSync(dir);
+    const backup = leftovers.filter(p => p.startsWith('install-'));
+    expect(backup).toHaveLength(stage === 'rollback' ? 1 : 0);
+    if (backup.length) expect(readdirSync(join(dir, backup[0]!))).toEqual(['previous.tgz']);
+    expect(leftovers.filter(p => !backup.includes(p)).sort()).toEqual(['placements.json', 'rejected-models.json', 'reservations.json', 'update.json']);
     if (stage === 'smoke' || stage === 'install') {
       expect(swaps.at(-1)).toBe('previous.tgz');
       expect(installed).toBe(old);
