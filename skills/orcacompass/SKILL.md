@@ -435,7 +435,8 @@ or `setup` at most once per conversation. Read `status` when the user asks
 about update state. Without a `message`, say nothing about updates.
 
 - For `update.kind` of `installed`, relay the message once.
-- For `failed`, relay the message once and give the manual update command.
+- For `failed`, relay the repair instruction or manual update command once.
+- For `paused`, tell the user once that automatic updates paused after a downgrade. Leave the installed version in place.
 - For `available`, tell the user the running and available versions
   (`update.current` and `update.latest`) and give the update command.
 - When `update.skill` is present, relay its message once and give its

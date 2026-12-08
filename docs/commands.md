@@ -98,7 +98,7 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `update-mode notify`, `update-mode off` | `update.mode` in the config (list writes nothing) |
 | every other command, at most once per `update.checkIntervalHours` | `update.json` in the cache folder, from the [update check](#the-update-check), with the short-lived locks `update.json.lock` and `update.lock` |
 | `route`, `setup` when they pass an update notice on | `update.json` (not with `--dry-run`) |
-| `uninstall` | The selected Skill files; optionally the global npm package |
+| `uninstall` | Selected Skill files. Full global removal also removes the CLI and matching account consent receipts, changes saved `auto` to `notify` in this profile, and clears obsolete failure notices and downgrade-pause state in `update.json`. |
 
 A command that edits the config creates the file when none exists, even when
 it has nothing to remove (`agents reset`, `prefer clear`, `unban`,
@@ -788,9 +788,9 @@ Run `orcacompass auto-update --json` to see the consent state, installation elig
 
 The inspection and successful enable JSON includes `on` (effective consent), `mode` (effective mode), `configured` (saved mode), optional `variable` (environment off switch), `eligible`, `reason` (null when eligible), `minReleaseAgeHours` and `warning`. Disable returns `on: false` and the saved `mode`.
 
-Only regular global npm installations qualify. Linked packages, checkouts, project dependencies, npx caches, other package managers, unwritable prefixes and alternate registries receive notices only. The automatic installer checks the new CLI's version and help, and tests the previous release after rollback. Manual install, update and uninstall share the install locks across profiles in the same OS account. Only reservations and quiet activity in the same profile defer an update. A waiting worker leaves manual commands free to run.
+Only regular global npm installations qualify. Linked packages, checkouts, project dependencies, npx caches, other package managers, unwritable prefixes and alternate registries receive notices only. The automatic installer checks the new CLI's version and help, and tests the previous release after rollback. Manual installers take the shared locks during the global package step. Skill prompts, Skill-only commands and local uninstalls leave the locks free. Only reservations and quiet activity in the same profile defer an update. A waiting worker leaves manual commands free to run.
 
-A release notice's `kind` is `available`, `installed`, or `failed`. Available notices can include a reason the release was skipped. Installed and failed events are delivered once per event. An installed notice includes the outcome for existing user-level Skills. A failed notice includes manual update commands. Lookup failures are recorded silently in status. `status --json` includes `update.automatic` with consent in effect, last checked eligibility and reason, candidate, phase, last result (including `skillRefresh` after installation) and next retry time. An unknown eligibility is `null`. The first retry is at least one day later, doubling up to seven days. Three failures stop installation attempts for that release. See [configuration](configuration.md#updates) for the timing and accepted swap risk.
+A release notice's `kind` is `available`, `installed`, `failed` or `paused`. A `paused` notice reports a deliberate downgrade once, with no update command. Available notices can include a reason the release was skipped. Installed and failed events are delivered once per event. An installed notice includes the outcome for existing user-level Skills. A failed notice gives manual update advice. A rollback failure gives a repair instruction even if the candidate still runs. An offline repair identifies the shell to use. Lookup failures are recorded silently in status. `status --json` includes `update.automatic` with consent in effect, last checked eligibility and reason, candidate, phase, last result (including `skillRefresh` after installation) and next retry time. A problem recovering an interrupted install appears under `update.automatic.recoveryError`. An unknown eligibility is `null`. The first retry is at least one day later, doubling up to seven days. Three failures stop installation attempts for that release. See [configuration](configuration.md#updates) for the timing and accepted swap risk.
 
 ## `uninstall`
 
@@ -803,5 +803,5 @@ user-wide Skill first and then runs `npm uninstall -g orcacompass`.
 `--global`. Before full global CLI removal, the installer also checks that
 the global Skill is no longer listed; cancellation, inventory errors or a
 remaining copy retain the CLI. A failed Skill removal stops before CLI removal.
-Preferences and caches are preserved. `--yes` is required without an
+Full global removal revokes matching consent receipts, changes this profile’s `auto` mode to `notify`, and clears obsolete automatic-update state in `update.json`. Other preferences and cached data are preserved. `--yes` is required without an
 interactive terminal.

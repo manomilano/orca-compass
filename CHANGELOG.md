@@ -26,11 +26,14 @@
   enable them.
 - **Automatic installation requires explicit consent.** Run
   `orcacompass auto-update enable` to read the warning and confirm. Eligible
-  global npm installations honor registry and proxy settings, wait for a
-  quiet moment with no worker reserved in the same profile, stage verified
-  tarballs and check again before swapping releases. The updater tests the
-  new CLI, rolls back a failed upgrade, recovers interrupted swaps and pauses after
-  a deliberate downgrade. After a verified update, it refreshes existing,
+  global npm installations wait for releases to be public for 72 hours by
+  default. On 0.x only patches of the installed minor version qualify.
+  Installations using a mirror, proxy or custom certificate authority receive
+  notices only. The worker waits for a quiet moment with no worker reserved
+  in the same profile, stages verified tarballs and checks again before the
+  swap. It tests the new CLI, rolls back a failed upgrade and pauses after a
+  deliberate downgrade. When the CLI still starts, the next due check
+  recovers an interrupted swap. After a verified update, it refreshes existing,
   unmodified user-level Skills offline and reports the outcome. Refresh a
   project Skill manually from its project root. `auto-update disable`
   returns automatic mode to notices and preserves an existing off mode.

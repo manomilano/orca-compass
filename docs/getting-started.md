@@ -227,7 +227,7 @@ project copies stay under your control.
 Local uninstall keeps the shared CLI because other projects may use it.
 `uninstall --global` removes the user-wide Skill and then the shared CLI.
 With `--skill-only` or a specific `--agent`, global uninstall keeps the CLI.
-Uninstall and updates preserve OrcaCompass preferences, caches and accounts.
+Full global removal revokes matching automatic-update consent receipts, returns this profile's `auto` mode to `notify` and clears obsolete update state in `update.json`. Other preferences, caches and accounts are preserved.
 
 ### Install the CLI, then the Skill
 
