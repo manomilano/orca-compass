@@ -1,60 +1,71 @@
 # Changelog
 
-## Unreleased
+## 0.2.8
 
-- Upgrade from 0.2.7 by refreshing the Skill once. Its older copy neither relays the new notices nor sends a version stamp. Run `orcacompass install --global --yes --skill-only` for a user Skill, or `orcacompass install --yes --skill-only` from a trusted project root.
-- Automatic installs recover interrupted swaps, honor proxy and registry policy, and pause after a deliberate downgrade. The swap was tested on Windows with Node 22 only. A command starting during the swap can fail once and work on retry. In the Windows end-to-end test, 2 of 8 overlapping commands failed. A route still gathering usage, a dry run and an interactive setup can escape the same profile’s ledger-based quiet check. macOS, Linux, Node 20, nvm, fnm, mise and asdf were not tested.
-
-- Report when the Skill an agent loaded is older or newer than the CLI. Verified
-  automatic updates refresh existing, unmodified user-level Skills offline and
-  report the outcome. Project Skills can be refreshed from the project root
-  with `orcacompass install --yes --skill-only`.
-
-- Add `auto-update enable` for explicitly authorized unattended CLI updates. Eligible global npm installations stage verified tarballs, wait for idle workers in the same profile, test each swap and roll back a failed upgrade. `auto-update disable` returns automatic mode to notices and preserves an existing `off` mode.
-
-- **OrcaCompass tells you when a newer release is out.** At most once a day,
-  after a command has printed its output, a background process asks npm for
-  the latest release (`npm view orcacompass dist-tags.latest`, without
-  retries, killed after 20 seconds, in the cache folder) and records the
-  answer in `update.json` in the cache folder; the command neither waits for
-  it nor contacts the network itself, and a lock keeps concurrent commands to
-  one lookup. When a stable release newer than the running one is known, the
-  JSON of `route` and `setup` gains an optional `update` object (`current`,
-  `latest`, `message`, and `command` with a `global` and a `project` form),
-  once per release and again after 7 days if it is still not installed; text
-  output gets one `update:` line on stderr instead. `route --dry-run` does not
-  use the notice up. `status` always reports the update state in `update`
-  and in one text line. The Skill tells the user once, after launching the
-  worker, and never runs the update by itself. Automatic installation requires separate consent.
-- **`update --check` and `update-mode`.** `orcacompass update --check
-  [--json]` looks now, whatever the interval, and installs nothing.
-  `orcacompass update-mode [notify|off]` shows or saves the new `update.mode`
-  setting (`notify` by default).
-  `update.checkIntervalHours` (default and minimum 24) sets the interval. An
-  invalid `update` section is a warning, never a config error: an invalid
-  mode means off, an invalid interval 24. `ORCACOMPASS_UPDATE=off`, a
-  non-empty `NO_UPDATE_NOTIFIER` or a set `CI` turn checks and notices off for
-  one process; no variable can turn them on.
-- **The update state is safe across processes.** Every change of
-  `update.json` is a short transaction under `update.json.lock` that reads
-  the file again and changes only its own fields; a command never waits for
-  it and skips its update work instead. The due check and the claim of an
-  attempt are one step, so one of several commands starts the lookup. Each
-  attempt has an id and a number, and an answer is kept only when no later
-  attempt has answered, so `latest` never goes back. The lookup lock removes
-  only the exact lock it examined and respects a live owner for 30 minutes.
-  The background process gets the absolute cache folder from the command and
-  stops when it is missing. `update.json` over 64 KB or not a regular file is
-  no state, and a stored error is cut to 500 characters.
-- **Notices are shown once, and only when wanted.** A notice is claimed in
-  the transaction that records it: one of several concurrent commands carries
-  it, a notice that cannot be recorded is not shown, and a cancelled `setup`
-  wizard shows none. The last 8 releases shown are kept, so `latest` moving
-  away and back does not repeat a notice within 7 days. With updates off,
-  `status` keeps the facts but gives no `message` or `command`, and the Skill
-  says nothing. `status --json` adds `notified`, and `status` text shows one
-  short line of a stored error. A deeply nested value in the `update` section
-  no longer crashes the warning about it.
+- **Release notices are on by default.** After a command prints its output,
+  a background process checks for a newer stable release, normally at most
+  once a day. It runs `npm view orcacompass dist-tags.latest` in the cache
+  folder with retries disabled and a 20-second timeout. It saves the answer
+  in `update.json`. The command can finish without waiting for npm or making
+  a network request for updates.
+- **Refresh your Skill once when upgrading from 0.2.7.** Its Skill neither
+  relays the new notices nor sends its version to the CLI. Run
+  `orcacompass install --global --yes --skill-only` for a user-level Skill,
+  or `orcacompass install --yes --skill-only` from a trusted project root
+  for a project Skill. The new Skill passes its version on each route, so
+  OrcaCompass can report when the Skill the agent loaded is older or newer
+  than the CLI.
+- **Choose when to check.** `orcacompass update --check [--json]` checks
+  immediately without installing anything. `orcacompass update-mode` shows
+  the mode. Pass `notify` (the default) or `off` to save `update.mode`.
+  `update.checkIntervalHours` defaults to 24, also its minimum. An invalid
+  update setting produces a warning instead of a config error. An invalid
+  mode falls back to off and an invalid interval to 24 hours. Setting
+  `ORCACOMPASS_UPDATE=off`, a non-empty `NO_UPDATE_NOTIFIER` or `CI`
+  disables checks and notices for that process. No environment variable can
+  enable them.
+- **Automatic installation requires explicit consent.** Run
+  `orcacompass auto-update enable` to read the warning and confirm. Eligible
+  global npm installations honor registry and proxy settings, wait for a
+  quiet moment with no worker reserved in the same profile, stage verified
+  tarballs and check again before swapping releases. The updater tests the
+  new CLI, rolls back a failed upgrade, recovers interrupted swaps and pauses after
+  a deliberate downgrade. After a verified update, it refreshes existing,
+  unmodified user-level Skills offline and reports the outcome. Refresh a
+  project Skill manually from its project root. `auto-update disable`
+  returns automatic mode to notices and preserves an existing off mode.
+- **A command can fail once during npm's file swap.** Repeat it after the
+  swap. In a Windows end-to-end test, 2 of 8 commands started during the
+  swap failed. A route still gathering usage, a dry run and an interactive
+  setup can escape the same profile's ledger-based quiet check. The swap
+  was tested on Windows with Node 22 only. macOS, Linux, Node 20 and the
+  nvm, fnm, mise and asdf version managers were not tested.
+- **Where notices appear.** When a stable release is available, `route` and
+  `setup` can include an `update` object in JSON with `current`, `latest`,
+  `message` and `command` (global and project forms). Text output emits one
+  `update:` line on stderr. The Skill relays the notice once after launching
+  the worker. It runs a manual update only at the user's request.
+  `route --dry-run` preserves the notice and a cancelled setup wizard shows
+  none. `status` always reports update state in JSON and text, including a
+  short error line when relevant. With updates off it keeps the facts, omits
+  `message` and `command`, and the Skill stays silent. `status --json`
+  includes the `notified` history.
+- **Concurrent commands share a lookup and a notice.** Changes to
+  `update.json` use short transactions under `update.json.lock`. Each
+  writer rereads the file and changes only its own fields. If a foreground
+  command cannot take the lock immediately, it skips its update work.
+  Checking the interval and claiming the lookup happen in one step.
+  Attempt IDs and sequence numbers keep a late answer from overwriting a
+  newer one. The lookup lock respects a live owner for 30 minutes and
+  removes only the exact lock it examined. The background process receives
+  an absolute cache path and stops if the folder is missing. A notice is
+  delivered only when its claim is recorded. The last eight notified
+  releases are remembered, so concurrent commands deliver a notice once
+  and a change of npm's latest tag does not repeat it within seven days.
+  An outstanding release can be announced again after seven days.
+- A non-regular `update.json` or one larger than 64 KB counts as missing.
+  Stored error summaries are limited to 500 characters. A deeply nested
+  value in the `update` section no longer crashes the warning about it.
 
 ## 0.2.7
 
