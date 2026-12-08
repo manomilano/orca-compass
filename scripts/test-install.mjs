@@ -44,6 +44,8 @@ function environment(name) {
     npm_config_prefix: prefix, npm_config_cache: join(root, 'cache'), npm_config_userconfig: userconfig,
     npm_config_registry: registry || 'https://registry.npmjs.org', npm_config_audit: 'false', npm_config_fund: 'false',
     ORCACOMPASS_HOME: join(profile, 'orcacompass'),
+    // No background update check outlives a step inside the temporary folders.
+    ORCACOMPASS_UPDATE: 'off',
     // Windows must exercise the product's own skills telemetry mitigation, not
     // inherit one from this harness. Coordinator detection matches a real install.
     ...(process.platform === 'win32' ? { CODEX_THREAD_ID: 'isolated-installer-check' }
