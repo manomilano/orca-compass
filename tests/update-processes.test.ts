@@ -133,11 +133,14 @@ describe('separate processes', () => {
     expect(started).toBeLessThanOrEqual(1);
     expect(lookupCount()).toBe(started);
     if (started === 1) expect(s).toMatchObject({ attempt: { seq: 1 }, answerSeq: 1, latest: '0.2.9' });
-    const shown = n.filter((r) => r.notice !== null);
-    expect(shown.length).toBeLessThanOrEqual(1);
+    const shown = n.flatMap((r) => (r.notice === null ? [] : [r.notice]));
+    // The lookup may answer before or between the claims, and its newer release then earns a notice of its
+    // own: at most one notice per release, and only the release that was known or the one the lookup found.
+    expect(new Set(shown).size).toBe(shown.length);
+    for (const version of shown) expect(['0.2.8', '0.2.9']).toContain(version);
+    if (shown.includes('0.2.9')) expect(started).toBe(1);
     // A notice reported as shown was recorded, and nothing recorded a notice that no one showed.
-    if (shown.length === 1) expect(s.notified).toEqual([{ version: '0.2.8', at: expect.any(Number) }]);
-    else expect(s.notified).toBeUndefined();
+    expect((s.notified ?? []).map((x) => x.version).sort()).toEqual([...shown].sort());
     expect(leftovers()).toEqual([]);
   }, 30_000);
 
