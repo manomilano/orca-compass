@@ -38,11 +38,12 @@
   project Skill manually from its project root. `auto-update disable`
   returns automatic mode to notices and preserves an existing off mode.
 - **A command can fail once during npm's file swap.** Repeat it after the
-  swap. In a Windows end-to-end test, 2 of 8 commands started during the
-  swap failed. A route still gathering usage, a dry run and an interactive
-  setup can escape the same profile's ledger-based quiet check. The swap
-  was tested on Windows with Node 22 only. macOS, Linux, Node 20 and the
-  nvm, fnm, mise and asdf version managers were not tested.
+  swap. In end-to-end tests the swap took 0.6 to 2.9 seconds. Of the
+  commands started during it, 1 of 5 failed on macOS and on Linux, and up
+  to 12 of 21 on Windows. A route still gathering usage, a dry run and an
+  interactive setup can escape the same profile's ledger-based quiet check.
+  The swap is tested on Windows, macOS and Linux with Node 24. Node 20 and
+  the nvm, fnm, mise and asdf version managers were not tested.
 - **Where notices appear.** When a stable release is available, `route` and
   `setup` can include an `update` object in JSON with `current`, `latest`,
   `message` and `command` (global and project forms). Text output emits one
