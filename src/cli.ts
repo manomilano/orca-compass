@@ -3,8 +3,8 @@ import { bindDispatch, clearReservations, endWorker, markRunning, routeAndReserv
 import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, isLive, pointsText, poolKey, scopeOf, type Reservation } from './routing/quota.js';
 import { LedgerError, type ReleaseOutcome } from './routing/reservations.js';
 import { cacheDir } from './paths.js';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { AXES, parseSnapshot, type Axis, type SnapshotSource } from './evidence/snapshot.js';
 import { DEFAULT_TOP_BANDS } from './evidence/refresh.js';
 import { BUNDLED_URL, bundledEvidenceTime } from './evidence/source.js';
@@ -26,13 +26,14 @@ import {
 } from './types.js';
 import { gather, gatherEnvironment, loadPlacements, type Gathered, type GatherDeps } from './routing/environment.js';
 import type { Staleness } from './placements/table.js';
-import { runCommand, spawnDetached, type Detach, type Runner } from './system/run.js';
+import { runCommand, type Detach, type Runner } from './system/run.js';
+import type { LockOptions } from './system/filelock.js';
 import { configPath } from './paths.js';
 import { readRejections, recordRejection, writeRejections } from './routing/rejections.js';
 import { install, update, uninstall, type InstallDeps } from './install.js';
 import {
-  availableUpdate, BACKGROUND_COMMAND, backgroundCheck, effectiveMode, lookUpLatest, markNotified, noticeLine, noticeMessage, pendingNotice, processAlive,
-  readUpdateState, scheduleCheck, UPDATE_COMMANDS, updateUpdateState, type UpdateNotice,
+  availableUpdate, BACKGROUND_COMMAND, BACKGROUND_DEADLINE_MS, backgroundCheck, checkNow, claimNotice, effectiveMode, noticeLine, noticeMessage, pendingNotice,
+  readUpdateState, scheduleCheck, UPDATE_COMMANDS, updateEffects, type UpdateNotice,
 } from './update.js';
 import { UPDATE_MODES, type UpdateMode } from './types.js';
 import { VERSION } from './version.js';
@@ -60,7 +61,7 @@ export interface UpdateDeps {
   run?: Runner;
   /** The clock of the update state; defaults to `now`, then the system clock. */
   clock?: () => number;
-  pid?: number;
+  /** Whether a process holding an update lock is alive; defaults to asking the system. */
   alive?: (pid: number) => boolean;
   /** The running version; tests set it. */
   version?: string;
@@ -276,7 +277,8 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   if (gathered.ledgerRecovered && !d.warnings.includes(gathered.ledgerRecovered)) d.warnings.push(gathered.ledgerRecovered);
   const behind = evidenceBehindWarning(env.evidenceGeneratedAt, deps);
   if (behind) d.warnings.push(behind);
-  const notice = updateNotice(config, deps);
+  // Claimed before the output that carries it; a dry run only looks and uses nothing up.
+  const notice = updateNotice(config, deps, !dryRun);
   if (v.json) {
     const sources = {
       evidenceSource: env.evidenceSource, catalogSource: env.evidenceSource, scoreSource: env.evidenceSource,
@@ -284,9 +286,10 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
     };
     io.out(JSON.stringify({ ...d, launch: formatLaunch(d) ?? null, ...sources, ...(notice ? { update: notice } : {}) }, null, 2));
   }
-  else io.out(decisionText(d, env.now).join('\n'));
-  // A dry run reserves nothing, and does not use up the notice either.
-  noticeShown(notice, v.json === true, io, deps, !dryRun);
+  else {
+    io.out(decisionText(d, env.now).join('\n'));
+    noticeText(notice, io);
+  }
   return 0;
 }
 
@@ -1227,19 +1230,20 @@ async function setupCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   if (v.complete && !existsSync(configPath())) updateConfigFile(() => {});
   const config = readConfig(io);
   const env = await gatherEnvironment(config, deps);
-  const notice = updateNotice(config, deps);
   if (v.json) {
+    const notice = updateNotice(config, deps, true);
     io.out(JSON.stringify({ ...setupInfo(env, config), ...(notice ? { update: notice } : {}) }, null, 2));
-    noticeShown(notice, true, io, deps);
     return 0;
   }
   if (v.complete) {
+    const notice = updateNotice(config, deps, true);
     io.out(`Setup complete. Config: ${configPath()}`);
-    noticeShown(notice, false, io, deps);
+    noticeText(notice, io);
     return 0;
   }
   const code = await setupWizard(deps.terminal!, env, config);
-  noticeShown(notice, false, io, deps);
+  // A cancelled setup shows no notice and leaves it for the next command.
+  if (code === 0) noticeText(updateNotice(config, deps, true), io);
   return code;
 }
 
@@ -1250,14 +1254,14 @@ async function skipSetup(json: boolean | undefined, io: IO, deps: MainDeps): Pro
   const env = await gatherEnvironment(config, deps);
   const used = env.discoveries.filter((d) => !agentSkipReason(d, env, config)).map((d) => d.agent);
   const orca = env.orcaAgents?.known ? 'they follow the agents enabled in Orca' : "Orca's agent switches could not be read";
-  const notice = updateNotice(config, deps);
+  const notice = updateNotice(config, deps, true);
   if (json) {
     io.out(JSON.stringify({ configPath: configPath(), agentsUsed: used, orcaAgents: env.orcaAgents ?? null, ...(notice ? { update: notice } : {}) }, null, 2));
   } else {
     io.out(`Setup skipped; defaults kept in ${configPath()}.
 Agents used now: ${used.join(', ') || 'none'} (${orca}).`);
+    noticeText(notice, io);
   }
-  noticeShown(notice, json === true, io, deps);
   return 0;
 }
 
@@ -1279,8 +1283,10 @@ const CLI_PATH = fileURLToPath(import.meta.url);
 
 const updateEnv = (deps: MainDeps): NodeJS.ProcessEnv => deps.update?.env ?? process.env;
 const updateClock = (deps: MainDeps): (() => number) => deps.update?.clock ?? (() => deps.now ?? Date.now());
-const updateDir = (deps: MainDeps): string => deps.cacheDir ?? cacheDir();
+/** Resolved once, here: the background process gets this exact folder and never resolves it again. */
+const updateDir = (deps: MainDeps): string => resolve(deps.cacheDir ?? cacheDir());
 const currentVersion = (deps: MainDeps): string => deps.update?.version ?? VERSION;
+const updateLock = (deps: MainDeps): Partial<LockOptions> => (deps.update?.alive ? { alive: deps.update.alive } : {});
 
 /**
  * Runs after a command's output: starts the background check when one is due. Never fails the command or
@@ -1291,8 +1297,8 @@ function afterCommand(io: IO, deps: MainDeps): void {
     const settings = (configsRead.get(io) ?? loadConfig()).update;
     scheduleCheck(effectiveMode(settings, updateEnv(deps)).mode, settings.checkIntervalHours, {
       dir: updateDir(deps),
-      now: updateClock(deps)(),
-      spawn: deps.update?.spawn ?? spawnDetached,
+      now: updateClock(deps),
+      spawn: deps.update?.spawn ?? updateEffects.spawn,
       command: [process.execPath, CLI_PATH, BACKGROUND_COMMAND],
     });
   } catch {
@@ -1300,18 +1306,31 @@ function afterCommand(io: IO, deps: MainDeps): void {
   }
 }
 
-/** The notice to put in this command's output, if the state knows of a newer release not yet passed on. */
-function updateNotice(config: Config, deps: MainDeps): UpdateNotice | undefined {
-  if (effectiveMode(config.update, updateEnv(deps)).mode === 'off') return undefined;
-  return pendingNotice(readUpdateState(updateDir(deps)), currentVersion(deps), updateClock(deps)());
+/**
+ * The notice for this command's output. With `claim`, it is recorded as shown in the same step, and a notice
+ * that cannot be recorded is not returned; without, nothing is written (a dry run). Never throws.
+ */
+function updateNotice(config: Config, deps: MainDeps, claim: boolean): UpdateNotice | undefined {
+  try {
+    if (effectiveMode(config.update, updateEnv(deps)).mode === 'off') return undefined;
+    const dir = updateDir(deps);
+    const clock = updateClock(deps);
+    return claim ? claimNotice(dir, currentVersion(deps), clock) : pendingNotice(readUpdateState(dir), currentVersion(deps), clock());
+  } catch {
+    return undefined;
+  }
 }
 
-/** After the output: text output gets the notice on stderr; a notice that was shown is used up unless `consume` is false. */
-function noticeShown(notice: UpdateNotice | undefined, json: boolean, io: IO, deps: MainDeps, consume = true): void {
-  if (!notice) return;
-  if (!json) io.err(noticeLine(notice));
-  if (consume) markNotified(updateDir(deps), notice.latest, updateClock(deps)());
+/** Text output gets the notice on stderr, after the command's own output. */
+function noticeText(notice: UpdateNotice | undefined, io: IO): void {
+  if (notice) io.err(noticeLine(notice));
 }
+
+/** A stored error in status text: its first line, short. */
+const errorLine = (message: string): string => {
+  const line = message.split(/\r?\n/, 1)[0]!.trim();
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+};
 
 function updateStatus(config: Config, deps: MainDeps) {
   const mode = effectiveMode(config.update, updateEnv(deps));
@@ -1326,10 +1345,12 @@ function updateStatus(config: Config, deps: MainDeps) {
     current,
     latest: state.latest ?? null,
     available: latest !== undefined,
-    ...(latest ? { message: noticeMessage(current, latest), command: UPDATE_COMMANDS } : {}),
+    // Advice only when updates are on: with them off, the facts stay and the orchestrator says nothing.
+    ...(latest && mode.mode !== 'off' ? { message: noticeMessage(current, latest), command: UPDATE_COMMANDS } : {}),
     lastCheckAt: state.lastCheckAt ?? null,
     lastAttemptAt: state.lastAttemptAt ?? null,
-    lastError: state.lastError ?? null,
+    lastError: state.lastError ? { at: state.lastError.at, message: state.lastError.message } : null,
+    notified: state.notified ?? [],
   };
 }
 
@@ -1339,21 +1360,24 @@ function modeText(m: { mode: UpdateMode; source: string; variable?: string }): s
 
 function updateStatusLine(u: ReturnType<typeof updateStatus>, now: number): string {
   const checked = u.lastCheckAt !== null ? `checked ${duration(now - u.lastCheckAt)} ago` : 'not checked yet';
-  const failed = u.lastError && (u.lastCheckAt === null || u.lastError.at > u.lastCheckAt) ? `; last check failed: ${u.lastError.message}` : '';
-  const found = u.available ? `${u.latest} is available, run ${u.command!.global} (or ${u.command!.project} in a project)`
+  const failed = u.lastError && (u.lastCheckAt === null || u.lastError.at > u.lastCheckAt) ? `; last check failed: ${errorLine(u.lastError.message)}` : '';
+  const found = u.available && u.command ? `${u.latest} is available, run ${u.command.global} (or ${u.command.project} in a project)`
+    : u.available ? `${u.latest} is available`
     : u.latest ? `up to date (latest ${u.latest})` : 'no release known';
   return `update: ${modeText(u)}; ${u.current} installed, ${found}; ${checked}${failed}`;
 }
 
-/** `update --check`: asks npm now, whatever the interval, and records the answer. Installs nothing. */
+/**
+ * `update --check`: asks npm now, whatever the interval, and records the answer like any check. A lookup
+ * already running is waited for, up to the lookup's own limit. Installs nothing.
+ */
 async function updateCheckCommand(json: boolean, io: IO, deps: MainDeps): Promise<number> {
-  const dir = updateDir(deps);
-  const clock = updateClock(deps);
   const current = currentVersion(deps);
-  // Recorded as an attempt, so the background check does not ask again right after.
-  const at = clock();
-  updateUpdateState(dir, (s) => ({ ...s, lastAttemptAt: at }));
-  const result = await lookUpLatest(dir, deps.update?.run ?? runCommand, clock);
+  const result = await checkNow(updateDir(deps), deps.update?.run ?? updateEffects.run, updateClock(deps), updateLock(deps));
+  if (result === 'busy') {
+    io.err('error: another update check is still running; try again in a minute');
+    return 1;
+  }
   if (!result.ok) {
     io.err(`error: cannot look up the latest release: ${result.error}`);
     return 1;
@@ -1406,16 +1430,22 @@ async function updateModeCommand(args: string[], io: IO, deps: MainDeps): Promis
   return 0;
 }
 
-/** The detached process: `__update-check --attempt <ms>`. Prints nothing; its output goes nowhere. */
+/**
+ * The detached process: `__update-check --cache-dir <absolute folder> --attempt <id> --seq <n>`. It uses that
+ * folder as it is and exits 1, creating nothing, when it is not an absolute path to an existing folder. Prints
+ * nothing; its output goes nowhere.
+ */
 async function backgroundCommand(args: string[], deps: MainDeps): Promise<number> {
-  const v = parse(args, { attempt: { type: 'string' } });
-  const attempt = Number(v.attempt);
-  if (!Number.isSafeInteger(attempt)) return 1;
-  await backgroundCheck(attempt, updateDir(deps), deps.update?.run ?? runCommand, {
-    now: updateClock(deps),
-    pid: deps.update?.pid ?? process.pid,
-    alive: deps.update?.alive ?? processAlive,
-  });
+  const v = parse(args, { 'cache-dir': { type: 'string' }, attempt: { type: 'string' }, seq: { type: 'string' } });
+  const dir = v['cache-dir'];
+  const seq = Number(v.seq);
+  if (dir === undefined || !isAbsolute(dir) || v.attempt === undefined || !/^[0-9a-f]{1,64}$/.test(v.attempt) || !Number.isSafeInteger(seq) || seq < 1) return 1;
+  try {
+    if (!statSync(dir).isDirectory()) return 1;
+  } catch {
+    return 1;
+  }
+  await backgroundCheck(dir, { id: v.attempt, seq }, deps.update?.run ?? updateEffects.run, updateClock(deps), updateLock(deps));
   return 0;
 }
 
@@ -1436,6 +1466,9 @@ function isEntry(): boolean {
 if (isEntry()) {
   const io: IO = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) };
   const terminal = process.stdin.isTTY && process.stdout.isTTY ? { input: process.stdin, output: process.stdout } : undefined;
+  // The background check ends itself after a fixed time, whatever it is waiting for, so its lookup lock is
+  // never held by a live process for long; a lock older than that belongs to a reused pid or a frozen process.
+  if (process.argv[2] === BACKGROUND_COMMAND) setTimeout(() => process.exit(1), BACKGROUND_DEADLINE_MS).unref();
   void main(process.argv.slice(2), io, terminal ? { terminal } : {}).then((code) => {
     process.exitCode = code;
   });

@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main, type MainDeps } from '../src/cli.js';
 import type { Detach, Runner } from '../src/system/run.js';
-import { acquireLock, BACKGROUND_COMMAND, backgroundCheck, statePath } from '../src/update.js';
+import { BACKGROUND_COMMAND, backgroundCheck, claimAttempt, statePath } from '../src/update.js';
 import { configPath } from '../src/paths.js';
 import { fakeDeps, NOW, runner } from './helpers/fakes.js';
 
@@ -61,7 +61,7 @@ interface Machine {
 }
 
 /** The fake machine with the update check injected: spawns are recorded, npm answers `latest`. */
-function machine(update: { env?: NodeJS.ProcessEnv; spawn?: Detach; npm?: Runner } = {}): Machine {
+function machine(update: { env?: NodeJS.ProcessEnv; spawn?: Detach; npm?: Runner; alive?: (pid: number) => boolean } = {}): Machine {
   const m: Machine = { deps: {} as MainDeps, spawned: [], lookups: 0 };
   const npm: Runner = update.npm ?? (async () => {
     m.lookups++;
@@ -72,9 +72,16 @@ function machine(update: { env?: NodeJS.ProcessEnv; spawn?: Detach; npm?: Runner
   let elapsed = 0;
   m.deps = {
     ...fakeDeps, run: orca, sleep: async (ms) => { elapsed += ms; }, clock: () => NOW + elapsed,
-    update: { env: update.env ?? {}, spawn, run: npm, version: CURRENT, pid: 4242, alive: () => false },
+    update: { env: update.env ?? {}, spawn, run: npm, version: CURRENT, alive: update.alive ?? (() => false) },
   };
   return m;
+}
+
+/** The command line of the background check for a newly claimed attempt, as a command would start it. */
+function backgroundArgs(): string[] {
+  mkdirSync(cache, { recursive: true });
+  const a = claimAttempt(cache, 24, () => NOW, { force: true })!;
+  return [BACKGROUND_COMMAND, '--cache-dir', cache, '--attempt', a.id, '--seq', String(a.seq)];
 }
 
 type Scenario = 'off' | 'notify, nothing new' | 'notify, newer known';
@@ -190,10 +197,14 @@ describe('failures of the update check never reach the command', () => {
     ['the state file is truncated', () => { mkdirSync(cache, { recursive: true }); writeFileSync(statePath(cache), '{"lastAttemptAt": 17'); }, {}],
     ['the state file is not JSON', () => { mkdirSync(cache, { recursive: true }); writeFileSync(statePath(cache), '\u0000\u0001 binary'); }, {}],
     ['the state file is a directory', () => mkdirSync(statePath(cache), { recursive: true }), {}],
-    ['the state write fails', () => mkdirSync(`${statePath(cache)}.${process.pid}.tmp`, { recursive: true }), {}],
+    // A folder with something in it where update.json goes: the temp file is written, the rename over it fails.
+    ['the state write fails', () => mkdirSync(join(statePath(cache), 'inner'), { recursive: true }), {}],
     ['the detached spawn throws', () => {}, { spawn: () => { throw new Error('EAGAIN'); } }],
     ['the detached spawn fails', () => {}, { spawn: () => false }],
-    ['the lock is held by another process', () => { mkdirSync(cache, { recursive: true }); acquireLock(cache, { pid: 1, alive: () => true, now: () => NOW }); }, {}],
+    ['the locks are held by another process', () => {
+      mkdirSync(cache, { recursive: true });
+      for (const lock of ['update.lock', 'update.json.lock']) writeFileSync(join(cache, lock), JSON.stringify({ pid: 1, host: hostname(), token: 'other', at: NOW }));
+    }, { alive: () => true }],
     ...npmAnswers.map(([what, npm]): [string, () => void, Partial<Parameters<typeof machine>[0]>] => [what, () => {}, { npm }]),
   ];
 
@@ -215,9 +226,9 @@ describe('failures of the update check never reach the command', () => {
 
   it.each(npmAnswers.filter(([what]) => what !== 'npm never answers'))('the background process exits 0 and records the failure when %s', async (what, npm) => {
     const m = machine({ npm });
-    expect(await run([BACKGROUND_COMMAND, '--attempt', String(NOW)], m.deps)).toEqual({ code: 0, stdout: '', stderr: [] });
+    expect(await run(backgroundArgs(), m.deps)).toEqual({ code: 0, stdout: '', stderr: [] });
     const state = JSON.parse(readFileSync(statePath(cache), 'utf8'));
-    expect(state.lastError).toMatchObject({ at: NOW, message: expect.any(String) });
+    expect(state.lastError).toMatchObject({ at: NOW, message: expect.any(String), seq: 1 });
     expect(state).not.toHaveProperty('latest');
     // And the next command routes as before.
     expect((await run(route, m.deps)).code, what).toBe(0);
@@ -264,7 +275,7 @@ describe('the reservation ledger is untouched by the update check', () => {
     const before = ledgerFiles();
     expect(Object.keys(before)).toContain('reservations.json');
 
-    expect((await run([BACKGROUND_COMMAND, '--attempt', String(NOW)], m.deps)).code).toBe(0);
+    expect((await run(backgroundArgs(), m.deps)).code).toBe(0);
     expect((await run(['update', '--check', '--json'], m.deps)).code).toBe(0);
     expect((await run(['update-mode', 'off'], m.deps)).code).toBe(0);
     expect((await run(['update-mode', 'notify', '--json'], { ...m.deps, now: NOW + 48 * HOUR })).code).toBe(0);
@@ -342,8 +353,9 @@ describe('concurrent commands', () => {
     expect(new Set(ids).size).toBe(6);
     const ledger = JSON.parse(readFileSync(join(cache, 'reservations.json'), 'utf8'));
     expect(ledger.reservations.map((r: { id: string }) => r.id).sort()).toEqual([...ids].sort());
-    expect(m.spawned.length).toBeLessThanOrEqual(1);
-    expect(m.lookups).toBeLessThanOrEqual(1);
+    // All six found the check due; exactly one claimed it, started the process and looked up.
+    expect(m.spawned).toHaveLength(1);
+    expect(m.lookups).toBe(1);
   });
 
   it('processes that all found the check due run one lookup between them', async () => {
@@ -354,11 +366,13 @@ describe('concurrent commands', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       return { code: 0, stdout: '"9.9.9"', stderr: '' };
     };
-    // As if several commands raced past the due check before any recorded its attempt.
-    await Promise.all([1, 2, 3, 4].map((pid) => backgroundCheck(NOW, cache, slow, { pid, alive: () => true, now: () => NOW + pid })));
+    // As if several processes were started for the same attempt.
+    const attempt = claimAttempt(cache, 24, () => NOW)!;
+    await Promise.all([1, 2, 3, 4].map((i) => backgroundCheck(cache, attempt, slow, () => NOW + i)));
     // One more started after the answer was recorded.
-    await backgroundCheck(NOW, cache, slow, { pid: 5, alive: () => true, now: () => NOW + 100 });
+    expect(await backgroundCheck(cache, attempt, slow, () => NOW + 100)).toBe('answered');
     expect(lookups).toBe(1);
     expect(existsSync(join(cache, 'update.lock'))).toBe(false);
+    expect(existsSync(join(cache, 'update.json.lock'))).toBe(false);
   });
 });

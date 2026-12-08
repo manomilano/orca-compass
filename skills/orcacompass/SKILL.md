@@ -425,7 +425,8 @@ if choosing one explicitly.
 ## New releases
 
 A `route` or `setup` document with an `update` object, or a `status` document
-whose `update` has `available: true`, means a newer OrcaCompass is out. Finish
+whose `update` has a `message`, means a newer OrcaCompass is out. Without a
+`message` (updates are off, or nothing is new), say nothing about updates. Finish
 launching the current worker first, then tell the user once that a newer
 release exists (`update.current` and `update.latest`) and how to update: give
 `update.command.global` if this Skill was loaded from the user-level skills

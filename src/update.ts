@@ -1,21 +1,54 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants, fstatSync, openSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { latestRelease } from './install.js';
 import { isNewerStable, isStableVersion } from './semver.js';
-import type { Detach, Runner } from './system/run.js';
+import { holds, sleepSync, tryLock, unlock, type Held, type LockOptions } from './system/filelock.js';
+import { runCommand, spawnDetached, type Detach, type Runner } from './system/run.js';
 import type { UpdateConfig, UpdateMode } from './types.js';
 
 // The update check: at most once per interval a detached process asks npm for the latest release and
 // records the answer in update.json in the cache folder; commands read that file and pass a notice on.
 // Nothing here installs anything.
+//
+// Every change of update.json is one short transaction under update.json.lock: the file is read again inside
+// it, only the transaction's own fields change, and it is replaced through a temp file and a rename. A
+// foreground command never waits for that lock; it skips its update work instead. The npm lookup runs under
+// another lock, update.lock, and never holds the state lock while it waits for npm.
+//
+// Each check is an attempt with a random id and a sequence number, claimed in a transaction. An answer is
+// recorded only when it belongs to a later attempt than the answer already recorded, so a late or displaced
+// lookup never replaces a newer answer, whatever the clock says.
+//
+// Clock changes: a last attempt more than CLOCK_SLACK_MS in the future (the clock was set back) makes a check
+// due at once and the new attempt replaces it; a clock set far forward makes one check due, after which the
+// interval runs from the new time. The same holds for the notice repeat: a notice time in the future no longer
+// holds the notice back, and a jump forward of 7 days or more lets it be shown again.
 
 const HOUR = 3_600_000;
 /** A notice the user has seen is repeated after this long if they still have not updated. */
 export const NOTICE_REPEAT_MS = 7 * 24 * HOUR;
-/** The background lookup is killed after this long. */
+/** The npm lookup is killed after this long. */
 export const LOOKUP_TIMEOUT_MS = 20_000;
-/** A lock older than this belongs to a lookup that is long over, whatever its process is doing now. */
-const LOCK_STALE_MS = 2 * 60_000;
+/** The background process ends itself after this long, whatever it is doing. */
+export const BACKGROUND_DEADLINE_MS = 2 * 60_000;
+/** Times this far in the future are taken as a clock that was set back. */
+const CLOCK_SLACK_MS = 60_000;
+/** update.json is a few hundred bytes; anything larger than this, or not a regular file, is no state. */
+export const STATE_MAX_BYTES = 64 * 1024;
+/** A stored error message is cut to this length. */
+export const ERROR_MAX_CHARS = 500;
+/** The releases whose notice was shown, newest first, kept so a `latest` tag moving back and forth does not repeat it. */
+const NOTIFIED_KEEP = 8;
+
+/** The state lock is held for a read and a rename: one held this long was left by a frozen or dead process. */
+const STATE_LOCK: LockOptions = { staleMs: 10_000, liveOwnerMaxMs: 10_000 };
+/**
+ * The lookup lock is held while npm answers, at most LOOKUP_TIMEOUT_MS, and its process ends after
+ * BACKGROUND_DEADLINE_MS. A live owner is respected far longer than that: only a reused pid (another program
+ * that got the same id) or a frozen process holds a lock for 30 minutes, and then it is taken over.
+ */
+export const LOOKUP_LOCK: LockOptions = { staleMs: 30 * 60_000, liveOwnerMaxMs: 30 * 60_000 };
 
 /** The hidden command the detached process runs. */
 export const BACKGROUND_COMMAND = '__update-check';
@@ -24,7 +57,14 @@ export const BACKGROUND_COMMAND = '__update-check';
 export const UPDATE_COMMANDS = { global: 'orcacompass update --global --yes', project: 'orcacompass update --yes' } as const;
 
 export const statePath = (dir: string): string => join(dir, 'update.json');
-const lockPath = (dir: string): string => join(dir, 'update.lock');
+export const stateLockPath = (dir: string): string => join(dir, 'update.json.lock');
+export const lookupLockPath = (dir: string): string => join(dir, 'update.lock');
+
+/**
+ * What the update check does by default: start a real detached process and run real npm. The test setup
+ * replaces both for every test file, so no test can start either.
+ */
+export const updateEffects: { spawn: Detach; run: Runner } = { spawn: spawnDetached, run: runCommand };
 
 // --- mode -----------------------------------------------------------------------------------
 
@@ -48,55 +88,134 @@ export function effectiveMode(update: Pick<UpdateConfig, 'mode' | 'modeSource'>,
 
 // --- state ----------------------------------------------------------------------------------
 
+/** One check: a random id, and a number that grows with every attempt claimed. */
+export interface Attempt {
+  id: string;
+  seq: number;
+}
+
 export interface UpdateState {
-  /** When a check last started, successful or not. */
+  /** When the last attempt was claimed, successful or not. */
   lastAttemptAt?: number;
-  /** When a check last got an answer. */
+  /** The last attempt claimed. */
+  attempt?: Attempt;
+  /** When the recorded answer came. */
   lastCheckAt?: number;
-  /** The stable release npm's `latest` tag pointed at on the last answer; absent when it pointed at none. */
+  /** The attempt the recorded answer belongs to. */
+  answerSeq?: number;
+  /** The stable release npm's `latest` tag pointed at on the recorded answer; absent when it pointed at none. */
   latest?: string;
-  lastError?: { at: number; message: string };
-  /** The release the user was last told about, and when. */
-  notified?: { version: string; at: number };
+  lastError?: { at: number; message: string; seq: number };
+  /** The releases the user was told about and when, newest first. */
+  notified?: { version: string; at: number }[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isSeq = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 
-/** A missing, truncated or invalid file is no state; a field of the wrong shape is left out. */
+/** One line of at most ERROR_MAX_CHARS characters. */
+export const clipMessage = (message: string): string => {
+  const line = message.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+  return line.length > ERROR_MAX_CHARS ? `${line.slice(0, ERROR_MAX_CHARS - 1)}…` : line;
+};
+
+/** The file's text when it is a regular file of at most STATE_MAX_BYTES; never blocks on a pipe or a device. */
+function readSmallFile(path: string): string | undefined {
+  try {
+    const st = statSync(path);
+    if (!st.isFile() || st.size > STATE_MAX_BYTES) return undefined;
+    // O_NONBLOCK: a FIFO swapped in after the check above does not wait for a writer (not defined on Windows).
+    const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+      const f = fstatSync(fd);
+      if (!f.isFile() || f.size > STATE_MAX_BYTES) return undefined;
+      const buf = Buffer.alloc(Math.min(f.size, STATE_MAX_BYTES) + 1);
+      const n = readSync(fd, buf, 0, buf.length, 0);
+      return n > STATE_MAX_BYTES ? undefined : buf.toString('utf8', 0, n);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/** A missing, oversized, truncated or invalid file is no state; a field of the wrong shape is left out. */
 export function readUpdateState(dir: string): UpdateState {
+  const text = readSmallFile(statePath(dir));
+  if (text === undefined) return {};
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(statePath(dir), 'utf8'));
+    raw = JSON.parse(text);
   } catch {
     return {};
   }
   if (!isObj(raw)) return {};
   const s: UpdateState = {};
   if (isTime(raw.lastAttemptAt)) s.lastAttemptAt = raw.lastAttemptAt;
+  const a = raw.attempt;
+  if (isObj(a) && typeof a.id === 'string' && /^[0-9a-f]{1,64}$/.test(a.id) && isSeq(a.seq)) s.attempt = { id: a.id, seq: a.seq };
   if (isTime(raw.lastCheckAt)) s.lastCheckAt = raw.lastCheckAt;
+  if (isSeq(raw.answerSeq)) s.answerSeq = raw.answerSeq;
   if (typeof raw.latest === 'string' && isStableVersion(raw.latest)) s.latest = raw.latest;
   const e = raw.lastError;
-  if (isObj(e) && isTime(e.at) && typeof e.message === 'string') s.lastError = { at: e.at, message: e.message };
-  const n = raw.notified;
-  if (isObj(n) && isTime(n.at) && typeof n.version === 'string') s.notified = { version: n.version, at: n.at };
+  if (isObj(e) && isTime(e.at) && typeof e.message === 'string') s.lastError = { at: e.at, message: clipMessage(e.message), seq: isSeq(e.seq) ? e.seq : 0 };
+  // Earlier versions kept one notice as an object.
+  const notified: unknown = isObj(raw.notified) ? [raw.notified] : raw.notified;
+  if (Array.isArray(notified)) {
+    const seen = new Set<string>();
+    const list = notified.filter((n): n is { version: string; at: number } =>
+      isObj(n) && typeof n.version === 'string' && isStableVersion(n.version) && isTime(n.at) && !seen.has(n.version) && Boolean(seen.add(n.version)));
+    if (list.length > 0) s.notified = list.slice(0, NOTIFIED_KEEP).map(({ version, at }) => ({ version, at }));
+  }
   return s;
 }
 
-/**
- * Applies `change` to the state as it is on disk now and replaces the file in one step. Returns whether it
- * was written; a failure is not an error for anyone.
- */
-export function updateUpdateState(dir: string, change: (s: UpdateState) => UpdateState): boolean {
+function replaceState(dir: string, next: UpdateState): void {
+  const file = statePath(dir);
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
-    const next = change(readUpdateState(dir));
-    mkdirSync(dir, { recursive: true });
-    const tmp = `${statePath(dir)}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
-    renameSync(tmp, statePath(dir));
-    return true;
+    // Windows refuses the rename for a moment while another process has the target open.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(tmp, file);
+        return;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (attempt >= 20 || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw e;
+        sleepSync(5);
+      }
+    }
+  } finally {
+    try { unlinkSync(tmp); } catch { /* renamed, or never written */ }
+  }
+}
+
+export type Transaction<T> = { ok: true; result: T } | { ok: false };
+
+/**
+ * One change of update.json: takes the state lock (at once, or within `waitMs`), reads the file again, and
+ * writes `next` when `change` returns one. `ok: false` when the lock could not be taken, the lock was lost, or
+ * the write failed; nothing was changed then that anyone may rely on. Never throws.
+ */
+export function transact<T>(dir: string, change: (s: UpdateState) => { next?: UpdateState; result: T }, waitMs = 0): Transaction<T> {
+  let held: Held | undefined;
+  try {
+    held = tryLock(stateLockPath(dir), { ...STATE_LOCK, waitMs });
+    if (!held) return { ok: false };
+    const { next, result } = change(readUpdateState(dir));
+    if (next) {
+      // A holder that froze past the lock's limit may have been taken over: it must not write.
+      if (!holds(held)) return { ok: false };
+      replaceState(dir, next);
+    }
+    return { ok: true, result };
   } catch {
-    return false;
+    return { ok: false };
+  } finally {
+    if (held) unlock(held);
   }
 }
 
@@ -108,150 +227,134 @@ export function updateUpdateState(dir: string, change: (s: UpdateState) => Updat
  */
 export function checkDue(state: UpdateState, now: number, intervalHours: number): boolean {
   const last = state.lastAttemptAt;
-  return last === undefined || last > now || now - last >= intervalHours * HOUR;
+  return last === undefined || last > now + CLOCK_SLACK_MS || now - last >= intervalHours * HOUR;
+}
+
+const newAttempt = (s: UpdateState): Attempt => ({ id: randomBytes(8).toString('hex'), seq: (s.attempt?.seq ?? 0) + 1 });
+
+/**
+ * Claims an attempt in one transaction: when `force` or a check is due, records a new attempt and returns it.
+ * Of several processes that find a check due at once, one gets it.
+ */
+export function claimAttempt(dir: string, intervalHours: number, now: () => number, opts: { force?: boolean; waitMs?: number } = {}): Attempt | undefined {
+  const t = transact(dir, (s) => {
+    const at = now();
+    if (!opts.force && !checkDue(s, at, intervalHours)) return { result: undefined };
+    const attempt = newAttempt(s);
+    return { next: { ...s, lastAttemptAt: at, attempt }, result: attempt };
+  }, opts.waitMs ?? 0);
+  return t.ok ? t.result : undefined;
 }
 
 export interface ScheduleDeps {
   dir: string;
-  now: number;
+  now: () => number;
   spawn: Detach;
-  /** The command line of the background check, without the attempt time. */
+  /** The command line of the background check, without the cache folder and the attempt. */
   command: [cmd: string, ...args: string[]];
 }
 
+export type ScheduleResult = 'off' | 'not-due' | 'not-claimed' | 'started' | 'not-started';
+
 /**
- * Starts the background check when one is due: records the attempt first, so a failed or slow check still
- * waits a full interval, then starts the detached process in the cache folder. Costs one small file read
- * when no check is due. Never throws.
+ * Starts the background check when one is due. When no check is due this costs one small file read. When one
+ * is, the attempt is claimed first in a transaction (so a failed or slow check still waits a full interval),
+ * and only the process that claimed it starts the detached process, in the cache folder. Never throws.
  */
-export function scheduleCheck(mode: UpdateMode, intervalHours: number, deps: ScheduleDeps): 'off' | 'not-due' | 'unrecorded' | 'started' | 'not-started' {
+export function scheduleCheck(mode: UpdateMode, intervalHours: number, deps: ScheduleDeps): ScheduleResult {
   if (mode === 'off') return 'off';
-  if (!checkDue(readUpdateState(deps.dir), deps.now, intervalHours)) return 'not-due';
-  // Without a record of the attempt every command would start one.
-  if (!updateUpdateState(deps.dir, (s) => ({ ...s, lastAttemptAt: deps.now }))) return 'unrecorded';
+  if (!checkDue(readUpdateState(deps.dir), deps.now(), intervalHours)) return 'not-due';
+  const attempt = claimAttempt(deps.dir, intervalHours, deps.now);
+  if (!attempt) return 'not-claimed';
   const [cmd, ...args] = deps.command;
   try {
-    return deps.spawn(cmd, [...args, '--attempt', String(deps.now)], { cwd: deps.dir }) ? 'started' : 'not-started';
+    const started = deps.spawn(cmd, [...args, '--cache-dir', deps.dir, '--attempt', attempt.id, '--seq', String(attempt.seq)], { cwd: deps.dir });
+    return started ? 'started' : 'not-started';
   } catch {
     return 'not-started';
   }
 }
 
-// --- the lock -------------------------------------------------------------------------------
-
-export interface LockDeps {
-  now: () => number;
-  pid: number;
-  /** Whether a process with this id exists. */
-  alive: (pid: number) => boolean;
-}
-
-export const processAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    // EPERM: it exists, under another user.
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
-
-/**
- * Takes the lookup lock by creating its file exclusively. A lock whose process is gone, or that is older than
- * any lookup can run, is taken over. Returns whether this process holds it.
- */
-export function acquireLock(dir: string, deps: LockDeps): boolean {
-  const path = lockPath(dir);
-  try {
-    mkdirSync(dir, { recursive: true });
-  } catch {
-    return false;
-  }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(path, JSON.stringify({ pid: deps.pid, at: deps.now() }), { flag: 'wx' });
-      return true;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return false;
-    }
-    if (!lockIsStale(path, deps)) return false;
-    // Move the stale lock aside rather than delete it: of two processes taking it over, only one can move it.
-    const aside = `${path}.${deps.pid}.stale`;
-    try {
-      renameSync(path, aside);
-      rmSync(aside, { force: true });
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
-
-function lockIsStale(path: string, deps: LockDeps): boolean {
-  const now = deps.now();
-  let held: unknown;
-  try {
-    held = JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    // Being written right now, or damaged: judge it by its age.
-    try {
-      return now - statSync(path).mtimeMs > LOCK_STALE_MS;
-    } catch {
-      return false;
-    }
-  }
-  if (!isObj(held) || !isTime(held.pid) || !isTime(held.at)) return true;
-  return !deps.alive(held.pid) || now - held.at > LOCK_STALE_MS || held.at > now + LOCK_STALE_MS;
-}
-
-export function releaseLock(dir: string, pid: number): void {
-  try {
-    const held = JSON.parse(readFileSync(lockPath(dir), 'utf8'));
-    if (isObj(held) && held.pid === pid) rmSync(lockPath(dir), { force: true });
-  } catch {
-    // Already gone or taken over.
-  }
-}
-
 // --- the lookup -----------------------------------------------------------------------------
 
-export type CheckResult = { ok: true; latest: string | null; at: number } | { ok: false; error: string; at: number };
+export type CheckResult =
+  | { ok: true; latest: string | null; at: number; recorded: boolean }
+  | { ok: false; error: string; at: number; recorded: boolean };
+
+/** Another attempt with the same number replaced this one: the state was reset or rewritten meanwhile. */
+const superseded = (s: UpdateState, a: Attempt): boolean => s.attempt !== undefined && s.attempt.seq === a.seq && s.attempt.id !== a.id;
 
 /**
- * Asks npm for the latest release and records the answer. `latest` is null when npm's `latest` tag points
- * at a prerelease, which is never offered. A failure keeps the last answer and records the error.
+ * Records an answer of attempt `seq` when no later attempt has answered: an answer never goes back to an
+ * older attempt's, and an error never replaces a later answer or error. A successful answer clears older errors.
  */
-export async function lookUpLatest(dir: string, run: Runner, now: () => number, cwd = dir): Promise<CheckResult> {
-  let result: CheckResult;
-  try {
-    const version = await latestRelease(run, { noRetries: true, timeoutMs: LOOKUP_TIMEOUT_MS, cwd });
-    result = { ok: true, latest: isStableVersion(version) ? version : null, at: now() };
-  } catch (e) {
-    result = { ok: false, error: e instanceof Error ? e.message : String(e), at: now() };
-  }
-  updateUpdateState(dir, (s) => {
-    if (!result.ok) return { ...s, lastError: { at: result.at, message: result.error.slice(0, 500) } };
-    const { latest: _latest, lastError: _error, ...rest } = s;
-    return { ...rest, lastCheckAt: result.at, ...(result.latest ? { latest: result.latest } : {}) };
-  });
-  return result;
+export function recordAnswer(dir: string, { id, seq }: Attempt, result: { ok: true; latest: string | null; at: number } | { ok: false; error: string; at: number }): boolean {
+  const t = transact(dir, (s) => {
+    const answered = s.answerSeq ?? 0;
+    if (seq <= answered || superseded(s, { id, seq })) return { result: false };
+    if (!result.ok) {
+      if (seq <= (s.lastError?.seq ?? 0)) return { result: false };
+      return { next: { ...s, lastError: { at: result.at, message: clipMessage(result.error), seq } }, result: true };
+    }
+    const { latest: _latest, lastError, ...rest } = s;
+    return {
+      next: {
+        ...rest, lastCheckAt: result.at, answerSeq: seq, ...(result.latest ? { latest: result.latest } : {}),
+        ...(lastError && lastError.seq > seq ? { lastError } : {}),
+      },
+      result: true,
+    };
+  }, 2_000);
+  return t.ok && t.result;
 }
 
 /**
- * The detached process: one lookup at a time. A process that finds the lock held leaves, and one that takes
- * the lock after another lookup already answered this attempt leaves too.
+ * Asks npm for the latest release in `cwd` and records the answer for attempt `seq`. `latest` is null when npm's
+ * `latest` tag points at a prerelease, which is never offered. A failure keeps the last answer.
  */
-export async function backgroundCheck(attempt: number, dir: string, run: Runner, lock: LockDeps): Promise<void> {
-  if (!acquireLock(dir, lock)) return;
+export async function lookUpLatest(dir: string, attempt: Attempt, run: Runner, now: () => number): Promise<CheckResult> {
+  let result: { ok: true; latest: string | null; at: number } | { ok: false; error: string; at: number };
+  try {
+    const version = await latestRelease(run, { noRetries: true, timeoutMs: LOOKUP_TIMEOUT_MS, cwd: dir });
+    result = { ok: true, latest: isStableVersion(version) ? version : null, at: now() };
+  } catch (e) {
+    result = { ok: false, error: clipMessage(e instanceof Error ? e.message : String(e)), at: now() };
+  }
+  return { ...result, recorded: recordAnswer(dir, attempt, result) };
+}
+
+export type BackgroundResult = 'busy' | 'answered' | 'superseded' | CheckResult;
+
+/**
+ * The detached process: one lookup at a time, under the lookup lock. A process that finds the lock held
+ * leaves, and one that finds its attempt (or a later one) already answered leaves too.
+ */
+export async function backgroundCheck(dir: string, attempt: Attempt, run: Runner, now: () => number, lock: Partial<LockOptions> = {}): Promise<BackgroundResult> {
+  const held = tryLock(lookupLockPath(dir), { ...LOOKUP_LOCK, ...lock, waitMs: 0 });
+  if (!held) return 'busy';
   try {
     const s = readUpdateState(dir);
-    const now = lock.now();
-    // Times in the future (the clock was set back) say nothing about this attempt.
-    const answered = [s.lastCheckAt, s.lastError?.at].some((t) => t !== undefined && t >= attempt && t <= now);
-    if (answered) return;
-    await lookUpLatest(dir, run, lock.now);
+    if ((s.answerSeq ?? 0) >= attempt.seq || (s.lastError?.seq ?? 0) >= attempt.seq) return 'answered';
+    if (superseded(s, attempt)) return 'superseded';
+    return await lookUpLatest(dir, attempt, run, now);
   } finally {
-    releaseLock(dir, lock.pid);
+    unlock(held);
+  }
+}
+
+/**
+ * `update --check`: claims an attempt whatever the interval, waits for a running lookup to finish (up to the
+ * lookup's own limit), then asks npm under the same lock. `busy` when the lock stayed held.
+ */
+export async function checkNow(dir: string, run: Runner, now: () => number, lock: Partial<LockOptions> = {}): Promise<CheckResult | 'busy'> {
+  const attempt = claimAttempt(dir, 0, now, { force: true, waitMs: 2_000 });
+  if (!attempt) return 'busy';
+  const held = tryLock(lookupLockPath(dir), { ...LOOKUP_LOCK, waitMs: LOOKUP_TIMEOUT_MS + 5_000, ...lock });
+  if (!held) return 'busy';
+  try {
+    return await lookUpLatest(dir, attempt, run, now);
+  } finally {
+    unlock(held);
   }
 }
 
@@ -271,18 +374,33 @@ export const noticeMessage = (current: string, latest: string): string =>
 export const availableUpdate = (state: UpdateState, current: string): string | undefined =>
   state.latest !== undefined && isNewerStable(state.latest, current) ? state.latest : undefined;
 
-/** A notice to show now: once per new release, again after NOTICE_REPEAT_MS while it is still not installed. */
+/**
+ * A notice to show now: once per release, again after NOTICE_REPEAT_MS while it is still not installed. A
+ * release shown before (kept in a short history) is not shown again within that time, even when `latest`
+ * moved away and back. A notice time in the future (the clock was set back) does not hold the notice back.
+ */
 export function pendingNotice(state: UpdateState, current: string, now: number): UpdateNotice | undefined {
   const latest = availableUpdate(state, current);
   if (!latest) return undefined;
-  const n = state.notified;
-  if (n && n.version === latest && n.at <= now && now - n.at < NOTICE_REPEAT_MS) return undefined;
+  const shown = state.notified?.find((n) => n.version === latest);
+  if (shown && shown.at <= now + CLOCK_SLACK_MS && now - shown.at < NOTICE_REPEAT_MS) return undefined;
   return { current, latest, message: noticeMessage(current, latest), command: UPDATE_COMMANDS };
 }
 
-/** Records that the user was told about this release. */
-export function markNotified(dir: string, version: string, now: number): void {
-  updateUpdateState(dir, (s) => ({ ...s, notified: { version, at: now } }));
+/**
+ * Claims the pending notice in one transaction: records it as shown and returns it. Of several commands that
+ * find the same notice pending, one gets it. Nothing when the claim cannot be recorded: the notice is then
+ * not shown, and stays pending for a later command.
+ */
+export function claimNotice(dir: string, current: string, now: () => number): UpdateNotice | undefined {
+  const t = transact(dir, (s) => {
+    const at = now();
+    const notice = pendingNotice(s, current, at);
+    if (!notice) return { result: undefined };
+    const notified = [{ version: notice.latest, at }, ...(s.notified ?? []).filter((n) => n.version !== notice.latest)].slice(0, NOTIFIED_KEEP);
+    return { next: { ...s, notified }, result: notice };
+  });
+  return t.ok ? t.result : undefined;
 }
 
 /** The notice as one line of text output. */

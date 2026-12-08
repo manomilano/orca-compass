@@ -168,8 +168,14 @@ describe('SKILL.md', () => {
     stdout = [];
     expect(await main(['status', '--json'], io, { ...deps, update: on })).toBe(0);
     const u = JSON.parse(stdout.join('\n')).update;
-    for (const field of ['update', 'available', 'current', 'latest', 'command', 'global', 'project']) named(field);
-    expect(u).toMatchObject({ available: true, current: expect.any(String), latest: '999.0.0', command: { global: expect.any(String), project: expect.any(String) } });
+    // The Skill keys on `message`, present only when a newer release is known and updates are on.
+    for (const field of ['update', 'message', 'current', 'latest', 'command', 'global', 'project']) named(field);
+    expect(u).toMatchObject({
+      available: true, message: expect.any(String), current: expect.any(String), latest: '999.0.0', command: { global: expect.any(String), project: expect.any(String) },
+    });
+    stdout = [];
+    expect(await main(['status', '--json'], io, deps)).toBe(0);
+    expect(JSON.parse(stdout.join('\n')).update).not.toHaveProperty('message');
     stdout = [];
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...deps, update: on })).toBe(0);
     expect(JSON.parse(stdout.join('\n')).update).toMatchObject({ current: u.current, latest: '999.0.0', command: u.command });

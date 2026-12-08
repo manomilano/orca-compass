@@ -850,7 +850,7 @@ describe('verify and rejected', () => {
       }
       return { code: 0, stderr: '', stdout: JSON.stringify({ ok: true, result: {} }) };
     };
-    const timing: MainDeps = { run, clock: () => elapsed, sleep: async (ms) => { elapsed += ms; } };
+    const timing: MainDeps = { run, clock: () => elapsed, sleep: async (ms) => { elapsed += ms; }, update: fakeDeps.update };
     expect(await main(['verify', '--dispatch', 'ctx_1', '--json'], io, timing)).toBe(0);
     expect(JSON.parse(out()).status).toBe('unknown');
     expect(elapsed).toBe(60_000);

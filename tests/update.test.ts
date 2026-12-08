@@ -1,14 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main, type MainDeps } from '../src/cli.js';
 import { compareVersions, isNewerStable, versionParts } from '../src/semver.js';
 import type { Detach, Runner } from '../src/system/run.js';
 import {
-  acquireLock, backgroundCheck, BACKGROUND_COMMAND, checkDue, effectiveMode, NOTICE_REPEAT_MS, pendingNotice, readUpdateState, releaseLock, scheduleCheck,
+  backgroundCheck, BACKGROUND_COMMAND, checkDue, claimAttempt, effectiveMode, LOOKUP_LOCK, NOTICE_REPEAT_MS, pendingNotice, readUpdateState, scheduleCheck,
   statePath, UPDATE_COMMANDS, type UpdateState,
 } from '../src/update.js';
+import { holds, tryLock, unlock } from '../src/system/filelock.js';
 import { configPath } from '../src/paths.js';
 import { fakeDeps, NOW } from './helpers/fakes.js';
 
@@ -43,6 +44,10 @@ const writeState = (s: object | string) => {
 };
 const state = (): UpdateState => readUpdateState(cache);
 const rawState = () => JSON.parse(readFileSync(statePath(cache), 'utf8'));
+/** The first attempt claimed: a random id of 16 hex digits and number 1. */
+const FIRST = { id: expect.stringMatching(/^[0-9a-f]{16}$/), seq: 1 };
+/** The background command line a spawn carried, without the CLI path, to run it in the test. */
+const background = (s: { args: string[] }): string[] => s.args.slice(1);
 
 interface Spawned { cmd: string; args: string[]; cwd: string }
 
@@ -61,7 +66,7 @@ function updateDeps(opts: { env?: NodeJS.ProcessEnv; latest?: string; npm?: Runn
   const deps: MainDeps = {
     ...fakeDeps,
     now: opts.now ?? NOW,
-    update: { env: opts.env ?? {}, spawn, run: npm, version: opts.version ?? CURRENT, pid: 4242, alive: () => false },
+    update: { env: opts.env ?? {}, spawn, run: npm, version: opts.version ?? CURRENT, alive: () => false },
   };
   return { deps, spawned, npmCalls };
 }
@@ -128,7 +133,7 @@ describe('the state file', () => {
 
   it('keeps the valid fields of a partly damaged file', () => {
     writeState({ lastAttemptAt: NOW, lastCheckAt: -1, latest: 'bogus', lastError: { at: NOW, message: 'offline' }, notified: { version: '0.2.8' } });
-    expect(state()).toEqual({ lastAttemptAt: NOW, lastError: { at: NOW, message: 'offline' } });
+    expect(state()).toEqual({ lastAttemptAt: NOW, lastError: { at: NOW, message: 'offline', seq: 0 } });
   });
 
   it('replaces a damaged file on the next write and never creates config.json', async () => {
@@ -136,7 +141,7 @@ describe('the state file', () => {
     const { deps, spawned } = updateDeps();
     expect(await run(['rejected', '--json'], deps)).toBe(0);
     expect(spawned).toHaveLength(1);
-    expect(rawState()).toEqual({ lastAttemptAt: NOW });
+    expect(rawState()).toEqual({ lastAttemptAt: NOW, attempt: FIRST });
     expect(existsSync(configPath())).toBe(false);
   });
 });
@@ -166,13 +171,15 @@ describe('scheduleCheck', () => {
       calls.push({ args, o });
       return true;
     };
-    expect(scheduleCheck('notify', 24, { dir: cache, now: NOW, spawn, command: ['node', 'cli.js', BACKGROUND_COMMAND] })).toBe('started');
-    expect(calls).toEqual([{ args: ['cli.js', BACKGROUND_COMMAND, '--attempt', String(NOW)], o: { cwd: cache } }]);
+    expect(scheduleCheck('notify', 24, { dir: cache, now: () => NOW, spawn, command: ['node', 'cli.js', BACKGROUND_COMMAND] })).toBe('started');
+    const { attempt } = readUpdateState(cache);
+    expect(attempt).toEqual(FIRST);
+    expect(calls).toEqual([{ args: ['cli.js', BACKGROUND_COMMAND, '--cache-dir', cache, '--attempt', attempt!.id, '--seq', '1'], o: { cwd: cache } }]);
   });
 
   it('does nothing when off, reading nothing', () => {
     const calls: unknown[] = [];
-    expect(scheduleCheck('off', 24, { dir: cache, now: NOW, spawn: spawnInto(calls), command: ['node'] })).toBe('off');
+    expect(scheduleCheck('off', 24, { dir: cache, now: () => NOW, spawn: spawnInto(calls), command: ['node'] })).toBe('off');
     expect(calls).toEqual([]);
     expect(existsSync(statePath(cache))).toBe(false);
   });
@@ -181,7 +188,7 @@ describe('scheduleCheck', () => {
     const calls: unknown[] = [];
     // The cache folder is a file: nothing can be written in it.
     writeFileSync(join(process.env.ORCACOMPASS_HOME!, 'blocked'), '');
-    expect(scheduleCheck('notify', 24, { dir: join(process.env.ORCACOMPASS_HOME!, 'blocked'), now: NOW, spawn: spawnInto(calls), command: ['node'] })).toBe('unrecorded');
+    expect(scheduleCheck('notify', 24, { dir: join(process.env.ORCACOMPASS_HOME!, 'blocked'), now: () => NOW, spawn: spawnInto(calls), command: ['node'] })).toBe('not-claimed');
     expect(calls).toEqual([]);
   });
 });
@@ -192,10 +199,13 @@ describe('the check after a command', () => {
   it('starts one detached check when due, then none until the interval has passed', async () => {
     const { deps, spawned, npmCalls } = updateDeps();
     expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
-    expect(spawned).toEqual([{ cmd: process.execPath, args: [expect.stringMatching(/cli\.(ts|js)$/), BACKGROUND_COMMAND, '--attempt', String(NOW)], cwd: cache }]);
+    const id = state().attempt?.id;
+    expect(spawned).toEqual([{
+      cmd: process.execPath, args: [expect.stringMatching(/cli\.(ts|js)$/), BACKGROUND_COMMAND, '--cache-dir', cache, '--attempt', id, '--seq', '1'], cwd: cache,
+    }]);
     // The foreground never asks npm.
     expect(npmCalls).toEqual([]);
-    expect(state()).toEqual({ lastAttemptAt: NOW });
+    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST });
 
     for (const now of [NOW + HOUR, NOW + 23 * HOUR]) {
       expect(await run(['status', '--json'], { ...deps, now })).toBe(0);
@@ -209,8 +219,8 @@ describe('the check after a command', () => {
     const { deps, spawned } = updateDeps({ npm: async () => ({ code: null, stdout: '', stderr: '', error: 'timed out after 20000 ms' }) });
     expect(await run(['rejected'], deps)).toBe(0);
     // The detached process runs and fails.
-    expect(await run([BACKGROUND_COMMAND, '--attempt', String(NOW)], { ...deps, now: NOW + 1000 })).toBe(0);
-    expect(state()).toEqual({ lastAttemptAt: NOW, lastError: { at: NOW + 1000, message: 'timed out after 20000 ms' } });
+    expect(await run(background(spawned[0]!), { ...deps, now: NOW + 1000 })).toBe(0);
+    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST, lastError: { at: NOW + 1000, message: 'timed out after 20000 ms', seq: 1 } });
     expect(await run(['rejected'], { ...deps, now: NOW + 2000 })).toBe(0);
     expect(await run(['rejected'], { ...deps, now: NOW + 23 * HOUR })).toBe(0);
     expect(spawned).toHaveLength(1);
@@ -249,7 +259,8 @@ describe('the check after a command', () => {
 
   it('starts no check from the background process itself', async () => {
     const { deps, spawned } = updateDeps();
-    expect(await run([BACKGROUND_COMMAND, '--attempt', String(NOW)], deps)).toBe(0);
+    mkdirSync(cache, { recursive: true });
+    expect(await run([BACKGROUND_COMMAND, '--cache-dir', cache, '--attempt', 'ab12', '--seq', '1'], deps)).toBe(0);
     expect(spawned).toEqual([]);
     expect(stdout).toEqual([]);
   });
@@ -319,72 +330,114 @@ describe('the check after a command', () => {
     expect(raised[0]).toThrow(/started a background update check/);
     expect(raised[1]).toThrow(/ran npm for an update check/);
   });
+
+  it('fails loudly in tests whose deps have no update fakes at all, whatever the environment', async () => {
+    // The test setup replaced the real spawner and npm for every test file (vitest.config.ts).
+    const raised: (() => void)[] = [];
+    const spy = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((fn) => void raised.push(fn));
+    try {
+      const { update: _update, ...bare } = fakeDeps;
+      vi.stubEnv('CI', '');
+      vi.stubEnv('ORCACOMPASS_UPDATE', '');
+      vi.stubEnv('NO_UPDATE_NOTIFIER', '');
+      expect(await run(['rejected', '--json'], bare)).toBe(0);
+      expect(await run(['update', '--check'], bare)).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(raised).toHaveLength(2);
+    expect(raised[0]).toThrow(/started a real background update check/);
+    expect(raised[1]).toThrow(/ran real npm for an update check/);
+  });
 });
 
 // --- the lock and the background lookup -----------------------------------------------------
 
 describe('the background lookup', () => {
-  const lockDeps = (pid: number, alive: (pid: number) => boolean = () => true, now = () => NOW) => ({ pid, alive, now });
   const npm = (calls: string[][], answer = '"0.2.8"'): Runner => async (_cmd, args) => {
     calls.push(args);
     return { code: 0, stdout: answer, stderr: '' };
   };
+  /** Claims an attempt, as a command would, and runs its background check. */
+  const check = (calls: string[][], answer?: string, now = () => NOW, alive: (pid: number) => boolean = () => true) => {
+    const attempt = claimAttempt(cache, 24, () => NOW, { force: true });
+    expect(attempt).toBeDefined();
+    return backgroundCheck(cache, attempt!, npm(calls, answer), now, { alive });
+  };
+  const lock = () => join(cache, 'update.lock');
+  const record = (pid: number) => JSON.stringify({ pid, host: hostname(), token: 'other', at: NOW });
+  const age = (path: string, ms: number) => utimesSync(path, (Date.now() - ms) / 1000, (Date.now() - ms) / 1000);
 
   it('asks npm without retries, with a hard timeout, in the cache folder, and records the answer', async () => {
-    const { deps, npmCalls } = updateDeps({ latest: '0.2.9' });
-    expect(await run([BACKGROUND_COMMAND, '--attempt', String(NOW)], { ...deps, now: NOW + 500 })).toBe(0);
+    const { deps, spawned, npmCalls } = updateDeps({ latest: '0.2.9' });
+    expect(await run(['rejected'], deps)).toBe(0);
+    expect(await run(background(spawned[0]!), { ...deps, now: NOW + 500 })).toBe(0);
     expect(npmCalls).toEqual([{ args: ['view', 'orcacompass', 'dist-tags.latest', '--json', '--fetch-retries=0'], cwd: cache, timeoutMs: 20_000 }]);
-    expect(state()).toEqual({ lastCheckAt: NOW + 500, latest: '0.2.9' });
-    expect(existsSync(join(cache, 'update.lock'))).toBe(false);
+    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST, lastCheckAt: NOW + 500, answerSeq: 1, latest: '0.2.9' });
+    expect(readdirSync(cache)).toEqual(['update.json']);
   });
 
   it('runs one lookup while another process holds the lock', async () => {
     mkdirSync(cache, { recursive: true });
-    expect(acquireLock(cache, lockDeps(1))).toBe(true);
+    const held = tryLock(lock(), LOOKUP_LOCK);
+    expect(held).toBeDefined();
     const calls: string[][] = [];
-    await backgroundCheck(NOW, cache, npm(calls), lockDeps(2));
+    expect(await check(calls)).toBe('busy');
     expect(calls).toEqual([]);
-    // The owner is untouched.
-    expect(JSON.parse(readFileSync(join(cache, 'update.lock'), 'utf8')).pid).toBe(1);
-    releaseLock(cache, 2);
-    expect(existsSync(join(cache, 'update.lock'))).toBe(true);
-    releaseLock(cache, 1);
-    expect(existsSync(join(cache, 'update.lock'))).toBe(false);
+    // The owner is untouched, and only the owner removes it.
+    expect(holds(held!)).toBe(true);
+    unlock({ path: lock(), content: record(2) });
+    expect(existsSync(lock())).toBe(true);
+    unlock(held!);
+    expect(existsSync(lock())).toBe(false);
   });
 
   it('does not look up again for an attempt another process already answered', async () => {
     const calls: string[][] = [];
-    await backgroundCheck(NOW, cache, npm(calls), lockDeps(1, () => true, () => NOW + 1000));
-    // A second process started for the same (or an earlier) attempt finds the answer and leaves.
-    await backgroundCheck(NOW, cache, npm(calls), lockDeps(2, () => true, () => NOW + 2000));
+    const attempt = claimAttempt(cache, 24, () => NOW)!;
+    expect(await backgroundCheck(cache, attempt, npm(calls), () => NOW + 1000)).toMatchObject({ ok: true, recorded: true });
+    // A second process started for the same attempt finds the answer and leaves.
+    expect(await backgroundCheck(cache, attempt, npm(calls), () => NOW + 2000)).toBe('answered');
     expect(calls).toHaveLength(1);
   });
 
-  it('ignores an answer in the future, from before the clock was set back', async () => {
-    writeState({ lastCheckAt: NOW + 100 * HOUR, latest: '0.2.8' });
-    const calls: string[][] = [];
-    await backgroundCheck(NOW, cache, npm(calls, '"0.2.9"'), lockDeps(1, () => true, () => NOW + 1000));
-    expect(calls).toHaveLength(1);
-    expect(state()).toEqual({ lastCheckAt: NOW + 1000, latest: '0.2.9' });
+  it('records the answer of a newer attempt whatever the clock said for the older one', async () => {
+    // Written before the clock was set back, by this version and by an earlier one that kept no attempt number.
+    for (const before of [{ lastCheckAt: NOW + 100 * HOUR, latest: '0.2.8', answerSeq: 1, attempt: { id: 'aa', seq: 1 } }, { lastCheckAt: NOW + 100 * HOUR, latest: '0.2.8' }]) {
+      writeState(before);
+      const calls: string[][] = [];
+      await check(calls, '"0.2.9"', () => NOW + 1000);
+      expect(calls).toHaveLength(1);
+      expect(state()).toMatchObject({ lastCheckAt: NOW + 1000, latest: '0.2.9' });
+    }
   });
 
-  it('takes over a lock whose process is gone, or that is clearly stale', async () => {
+  it('takes over a lock whose process is gone, or that is clearly stale, and nothing younger of a live process', async () => {
     mkdirSync(cache, { recursive: true });
-    const lock = join(cache, 'update.lock');
     const calls: string[][] = [];
-    writeFileSync(lock, JSON.stringify({ pid: 1, at: NOW }));
-    await backgroundCheck(NOW, cache, npm(calls), lockDeps(2, (pid) => pid !== 1));
+    writeFileSync(lock(), record(1));
+    await check(calls, undefined, () => NOW, (pid) => pid !== 1);
     expect(calls).toHaveLength(1);
 
-    writeFileSync(lock, JSON.stringify({ pid: 1, at: NOW - 10 * 60_000 }));
-    await backgroundCheck(NOW + 1, cache, npm(calls), lockDeps(2, () => true, () => NOW + 5000));
+    // A live process ten minutes in: far past the lookup's own limit, but it is not taken over.
+    writeFileSync(lock(), record(1));
+    age(lock(), 10 * 60_000);
+    expect(await check(calls)).toBe('busy');
+    expect(calls).toHaveLength(1);
+
+    // Past the threshold only a reused pid or a frozen process holds it: it is taken over.
+    age(lock(), LOOKUP_LOCK.liveOwnerMaxMs + 60_000);
+    await check(calls);
     expect(calls).toHaveLength(2);
 
     // A lock that cannot be read may be being written: it is judged by the age of the file.
-    writeFileSync(lock, 'garbage');
-    expect(acquireLock(cache, lockDeps(3, () => true, () => Date.now()))).toBe(false);
-    expect(acquireLock(cache, lockDeps(3, () => true, () => Date.now() + 10 * 60_000))).toBe(true);
-    expect(JSON.parse(readFileSync(lock, 'utf8')).pid).toBe(3);
+    writeFileSync(lock(), 'garbage');
+    expect(tryLock(lock(), { ...LOOKUP_LOCK, alive: () => true })).toBeUndefined();
+    age(lock(), LOOKUP_LOCK.staleMs + 60_000);
+    const held = tryLock(lock(), { ...LOOKUP_LOCK, alive: () => true });
+    expect(held).toBeDefined();
+    expect(JSON.parse(readFileSync(lock(), 'utf8')).pid).toBe(process.pid);
+    unlock(held!);
   });
 
   it.each([
@@ -392,7 +445,7 @@ describe('the background lookup', () => {
     ['an older release', '"0.2.6"', { latest: '0.2.6' }],
   ])('records %s on latest without offering it', async (_what, answer, expected) => {
     writeState({ latest: '0.2.8', lastError: { at: NOW - HOUR, message: 'offline' } });
-    await backgroundCheck(NOW, cache, npm([], answer), lockDeps(1));
+    await check([], answer);
     const s = state();
     expect(s.latest).toBe(expected.latest);
     expect(s.lastError).toBeUndefined();
@@ -403,8 +456,8 @@ describe('the background lookup', () => {
     ['no version', '{"latest": 1}'], ['not JSON', 'npm ERR!'], ['an invalid version', '"0.2"'],
   ])('records %s as a failed check and keeps the last answer', async (_what, answer) => {
     writeState({ latest: '0.2.8', lastCheckAt: NOW - HOUR });
-    await backgroundCheck(NOW, cache, npm([], answer), lockDeps(1));
-    expect(state()).toMatchObject({ latest: '0.2.8', lastCheckAt: NOW - HOUR, lastError: { at: NOW, message: expect.any(String) } });
+    await check([], answer);
+    expect(state()).toMatchObject({ latest: '0.2.8', lastCheckAt: NOW - HOUR, lastError: { at: NOW, message: expect.any(String), seq: 1 } });
   });
 });
 
@@ -422,7 +475,7 @@ describe('the notice', () => {
     expect(d.update).toEqual({ current: CURRENT, latest: '0.2.8', message: 'OrcaCompass 0.2.8 is available (this is 0.2.7).', command: UPDATE_COMMANDS });
     expect(d.update.command).toEqual({ global: 'orcacompass update --global --yes', project: 'orcacompass update --yes' });
     expect(d.status).toBe('ok');
-    expect(state().notified).toEqual({ version: '0.2.8', at: NOW });
+    expect(state().notified).toEqual([{ version: '0.2.8', at: NOW }]);
 
     expect(await run(routeJson, { ...deps, now: NOW + HOUR })).toBe(0);
     expect(JSON.parse(out())).not.toHaveProperty('update');
@@ -465,7 +518,7 @@ describe('the notice', () => {
     expect(state().notified).toBeUndefined();
     expect(await run(routeJson, deps)).toBe(0);
     expect(JSON.parse(out()).update.latest).toBe('0.2.8');
-    expect(state().notified).toEqual({ version: '0.2.8', at: NOW });
+    expect(state().notified).toEqual([{ version: '0.2.8', at: NOW }]);
   });
 
   it('is not shown or used up by a route that fails', async () => {
@@ -532,7 +585,7 @@ describe('status', () => {
     expect(await run(['status', '--json'], deps)).toBe(0);
     expect(JSON.parse(out()).update).toEqual({
       mode: 'notify', source: 'default', checkIntervalHours: 24, current: CURRENT, latest: null, available: false,
-      lastCheckAt: null, lastAttemptAt: null, lastError: null,
+      lastCheckAt: null, lastAttemptAt: null, lastError: null, notified: [],
     });
 
     writeFileSync(configPath(), JSON.stringify({ update: { mode: 'auto' } }));
@@ -543,10 +596,10 @@ describe('status', () => {
       expect(JSON.parse(out()).update).toEqual({
         mode: 'auto', source: 'config', checkIntervalHours: 24, current: CURRENT, latest: '0.2.8', available: true,
         message: 'OrcaCompass 0.2.8 is available (this is 0.2.7).', command: UPDATE_COMMANDS,
-        lastCheckAt: NOW - 2 * HOUR, lastAttemptAt: NOW - HOUR, lastError: { at: NOW - HOUR, message: 'offline' },
+        lastCheckAt: NOW - 2 * HOUR, lastAttemptAt: NOW - HOUR, lastError: { at: NOW - HOUR, message: 'offline' }, notified: [{ version: '0.2.8', at: NOW }],
       });
     }
-    expect(state().notified).toEqual({ version: '0.2.8', at: NOW });
+    expect(state().notified).toEqual([{ version: '0.2.8', at: NOW }]);
   });
 
   it('has a matching line in text', async () => {
@@ -576,7 +629,7 @@ describe('update --check', () => {
     expect(npmCalls).toEqual([{ args: ['view', 'orcacompass', 'dist-tags.latest', '--json', '--fetch-retries=0'], cwd: cache, timeoutMs: 20_000 }]);
     expect(interactive).not.toHaveBeenCalled();
     expect(spawned).toEqual([]);
-    expect(state()).toEqual({ lastAttemptAt: NOW, lastCheckAt: NOW, latest: '0.2.8' });
+    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST, lastCheckAt: NOW, answerSeq: 1, latest: '0.2.8' });
     // It needs no terminal and no --yes.
     expect(await run(['update', '--check'], deps)).toBe(0);
     expect(out()).toContain('OrcaCompass 0.2.8 is available (this is 0.2.7).');
@@ -603,7 +656,9 @@ describe('update --check', () => {
     expect(await run(['update', '--check', '--json'], deps)).toBe(1);
     expect(stdout).toEqual([]);
     expect(stderr.join('\n')).toBe('error: cannot look up the latest release: npm ERR! network ECONNREFUSED');
-    expect(state()).toEqual({ lastAttemptAt: NOW, lastCheckAt: NOW - HOUR, latest: '0.2.8', lastError: { at: NOW, message: 'npm ERR! network ECONNREFUSED' } });
+    expect(state()).toEqual({
+      lastAttemptAt: NOW, attempt: FIRST, lastCheckAt: NOW - HOUR, latest: '0.2.8', lastError: { at: NOW, message: 'npm ERR! network ECONNREFUSED', seq: 1 },
+    });
   });
 
   it.each([
