@@ -43,14 +43,22 @@ export const fakeDeps: MainDeps = {
   bundled: new URL('../fixtures/evidence-bundled.json', import.meta.url),
   now: NOW,
   // Update checks are off here, as the environment switch turns them off. A test that turns them on and
-  // forgets its own spawner or npm fails at once instead of starting a real process or asking the registry.
+  // forgets its own spawner or npm starts no real process and asks no registry: it fails instead.
   update: {
     env: { ORCACOMPASS_UPDATE: 'off' },
-    spawn: () => {
-      throw new Error('a test started a background update check; give it deps.update.spawn');
-    },
-    run: async () => {
-      throw new Error('a test ran npm for an update check; give it deps.update.run');
-    },
+    spawn: () => unexpected('a test started a background update check; give it deps.update.spawn'),
+    run: async () => unexpected('a test ran npm for an update check; give it deps.update.run'),
   },
 };
+
+/**
+ * Fails the test run even where the code under test swallows the error (the update check never lets one
+ * reach a command): the error is thrown again outside it, where Vitest reports it as unhandled.
+ */
+export function unexpected(message: string): never {
+  const error = new Error(message);
+  queueMicrotask(() => {
+    throw error;
+  });
+  throw error;
+}

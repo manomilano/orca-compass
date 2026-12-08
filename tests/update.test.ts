@@ -304,9 +304,20 @@ describe('the check after a command', () => {
     expect(spawned).toEqual([]);
   });
 
-  it('fails loudly in tests that turn checks on without their own spawner', async () => {
-    const deps: MainDeps = { ...fakeDeps, update: { ...fakeDeps.update, env: {} } };
-    await expect(run(['rejected'], deps)).rejects.toThrow(/started a background update check/);
+  it('fails loudly in tests that turn checks on without their own spawner or npm', async () => {
+    // The default test spawner and npm raise an error outside the code that swallows it; catch it here.
+    const raised: (() => void)[] = [];
+    const spy = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((fn) => void raised.push(fn));
+    try {
+      const deps: MainDeps = { ...fakeDeps, update: { ...fakeDeps.update, env: {} } };
+      expect(await run(['rejected', '--json'], deps)).toBe(0);
+      expect(await run(['update', '--check'], deps)).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(raised).toHaveLength(2);
+    expect(raised[0]).toThrow(/started a background update check/);
+    expect(raised[1]).toThrow(/ran npm for an update check/);
   });
 });
 

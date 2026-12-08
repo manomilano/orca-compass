@@ -123,6 +123,8 @@ describe('loadConfig', () => {
       allowAgents: ['claude', 'codex', 'cursor'],
       pins: { daily: { agent: 'claude', model: 'claude-sonnet-5-5' } },
       tierOverrides: { 'grok-4.7': 'advanced' },
+      // The example names the default mode, so it comes from the file.
+      update: { mode: 'notify', modeSource: 'config', checkIntervalHours: 24 },
     });
   });
 

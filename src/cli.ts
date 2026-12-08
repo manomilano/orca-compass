@@ -1304,22 +1304,21 @@ const updateDir = (deps: MainDeps): string => deps.cacheDir ?? cacheDir();
 const currentVersion = (deps: MainDeps): string => deps.update?.version ?? VERSION;
 
 /**
- * Runs after a command's output: starts the background check when one is due. Never fails the command:
- * a config that cannot be read means no check. The spawner never throws; a test's spawner may, loudly.
+ * Runs after a command's output: starts the background check when one is due. Never fails the command or
+ * changes its exit code; a config that cannot be read means no check.
  */
 function afterCommand(io: IO, deps: MainDeps): void {
-  let settings: Config['update'];
   try {
-    settings = (configsRead.get(io) ?? loadConfig()).update;
+    const settings = (configsRead.get(io) ?? loadConfig()).update;
+    scheduleCheck(effectiveMode(settings, updateEnv(deps)).mode, settings.checkIntervalHours, {
+      dir: updateDir(deps),
+      now: updateClock(deps)(),
+      spawn: deps.update?.spawn ?? spawnDetached,
+      command: [process.execPath, CLI_PATH, BACKGROUND_COMMAND],
+    });
   } catch {
-    return;
+    // Nothing about the update check may reach the command.
   }
-  scheduleCheck(effectiveMode(settings, updateEnv(deps)).mode, settings.checkIntervalHours, {
-    dir: updateDir(deps),
-    now: updateClock(deps)(),
-    spawn: deps.update?.spawn ?? spawnDetached,
-    command: [process.execPath, CLI_PATH, BACKGROUND_COMMAND],
-  });
 }
 
 /** The notice to put in this command's output, if the state knows of a newer release not yet passed on. */

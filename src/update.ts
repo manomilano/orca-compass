@@ -122,7 +122,7 @@ export interface ScheduleDeps {
 /**
  * Starts the background check when one is due: records the attempt first, so a failed or slow check still
  * waits a full interval, then starts the detached process in the cache folder. Costs one small file read
- * when no check is due. The spawner never throws.
+ * when no check is due. Never throws.
  */
 export function scheduleCheck(mode: UpdateMode, intervalHours: number, deps: ScheduleDeps): 'off' | 'not-due' | 'unrecorded' | 'started' | 'not-started' {
   if (mode === 'off') return 'off';
@@ -130,7 +130,11 @@ export function scheduleCheck(mode: UpdateMode, intervalHours: number, deps: Sch
   // Without a record of the attempt every command would start one.
   if (!updateUpdateState(deps.dir, (s) => ({ ...s, lastAttemptAt: deps.now }))) return 'unrecorded';
   const [cmd, ...args] = deps.command;
-  return deps.spawn(cmd, [...args, '--attempt', String(deps.now)], { cwd: deps.dir }) ? 'started' : 'not-started';
+  try {
+    return deps.spawn(cmd, [...args, '--attempt', String(deps.now)], { cwd: deps.dir }) ? 'started' : 'not-started';
+  } catch {
+    return 'not-started';
+  }
 }
 
 // --- the lock -------------------------------------------------------------------------------
