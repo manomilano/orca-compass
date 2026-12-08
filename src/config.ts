@@ -197,25 +197,40 @@ function tierKey(k: string, key: string): Tier {
  * The `update` section. It never fails the config: an invalid value is warned about and replaced, an
  * invalid mode (or section) by `off` because the user's intent is unknown, an interval by the minimum.
  */
+/**
+ * A value in a warning: its type and a short preview, built without recursion, so a deeply nested or huge
+ * value in the config cannot make the warning itself fail.
+ */
+export function preview(v: unknown): string {
+  const MAX = 40;
+  const clip = (s: string): string => (s.length > MAX ? `${s.slice(0, MAX - 1)}…` : s);
+  if (typeof v === 'string') return `string ${JSON.stringify(clip(v))}`;
+  if (typeof v === 'number' || typeof v === 'boolean') return `${typeof v} ${clip(String(v))}`;
+  if (v === null) return 'null';
+  if (Array.isArray(v)) return `an array of ${v.length}`;
+  if (typeof v === 'object') return 'an object';
+  return typeof v;
+}
+
 function updateSection(v: unknown, warn?: (message: string) => void): UpdateConfig {
   const c = structuredClone(DEFAULT_CONFIG.update);
   if (v === undefined) return c;
   if (!isObj(v)) {
-    warn?.(`update must be an object (got ${JSON.stringify(v)}); update checks are off until it is fixed`);
+    warn?.(`update must be an object (got ${preview(v)}); update checks are off until it is fixed`);
     return { ...c, mode: 'off', modeSource: 'config' };
   }
   if (v.mode !== undefined) {
     c.modeSource = 'config';
     if (UPDATE_MODES.includes(v.mode as UpdateMode)) c.mode = v.mode as UpdateMode;
     else {
-      warn?.(`update.mode must be one of ${UPDATE_MODES.join(', ')} (got ${JSON.stringify(v.mode)}); update checks are off until it is fixed`);
+      warn?.(`update.mode must be one of ${UPDATE_MODES.join(', ')} (got ${preview(v.mode)}); update checks are off until it is fixed`);
       c.mode = 'off';
     }
   }
   if (v.checkIntervalHours !== undefined) {
     const h = v.checkIntervalHours;
     if (typeof h === 'number' && Number.isFinite(h) && h >= MIN_CHECK_INTERVAL_HOURS) c.checkIntervalHours = h;
-    else warn?.(`update.checkIntervalHours must be a number of at least ${MIN_CHECK_INTERVAL_HOURS} (got ${JSON.stringify(h)}); using ${MIN_CHECK_INTERVAL_HOURS}`);
+    else warn?.(`update.checkIntervalHours must be a number of at least ${MIN_CHECK_INTERVAL_HOURS} (got ${preview(h)}); using ${MIN_CHECK_INTERVAL_HOURS}`);
   }
   return c;
 }
