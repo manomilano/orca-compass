@@ -42,7 +42,7 @@ reservations and refusals as well as the cached metadata:
 | `placements.json` | The placement table: every model's tiers with the numbers behind them, built from every source; reused for `placementsTtlHours` |
 | `cursor-models.json`, `grok-models.json`, `antigravity-models.json`, `opencode-models.json` | Last good model listing per agent, used only when the live command fails |
 | `rejected-models.json` | Models agents refused at launch, written by `verify` |
-| `update.json`, `update.lock` | The [update check](commands.md#the-update-check): when it last ran and answered, the latest release npm reported, the last error, and which release you were last told about; the lock keeps it to one lookup at a time. A missing or damaged file means no state |
+| `update.json`, `update.json.lock`, `update.lock` | The [update check](commands.md#the-update-check): when it last ran and answered, the attempt in progress, the latest release npm reported, the last error, and the releases you were told about; the locks exist only while the file is changed or npm is asked. A missing or damaged file, one larger than 64 KB, or one that is not a regular file means no state |
 
 The four model-list caches use `schemaVersion: 1`, `agent`, `fetchedAt` (Unix
 milliseconds), and `models`: an array of `{ "id": "..." }` objects with an optional

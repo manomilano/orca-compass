@@ -92,7 +92,7 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `install`, `update` | Agents' skills folders; a global npm package |
 | `update --check` | `update.json` in the cache folder |
 | `update-mode notify`, `update-mode off` | `update.mode` in the config (list writes nothing) |
-| every other command, at most once per `update.checkIntervalHours` | `update.json` and `update.lock` in the cache folder, from the [update check](#the-update-check) |
+| every other command, at most once per `update.checkIntervalHours` | `update.json` in the cache folder, from the [update check](#the-update-check), with the short-lived locks `update.json.lock` and `update.lock` |
 | `route`, `setup` when they pass an update notice on | `update.json` (not with `--dry-run`) |
 | `uninstall` | The selected Skill files; optionally the global npm package |
 
@@ -478,7 +478,7 @@ Text output contains:
 | `rejected` | Active refusals |
 | `tiers` | Per tier: `status`, `pick` (with `note` when the pick's task coverage could not be verified, see `coverageNote` under `route`), `alternatives`, `warnings`, and `options` when the status is `decide` |
 | `unclassified` | `{ agent, model }` pairs that are never routed automatically; `preferredFor` lists the tiers whose model preference names one, which routes it for that tier |
-| `update` | Always present, never throttled: `mode` (`notify`, `auto` or `off`, after the environment switches), `source` (`config`, `default` or `environment`), `variable` (the environment variable that turned checks off, when `source` is `environment`), `checkIntervalHours`, `current`, `latest` (the last stable release npm reported, or `null`), `available`, `message` and `command` when `available` is true (as in [Update notices](#update-notices)), `lastCheckAt` (last answer), `lastAttemptAt`, `lastError` (`{ at, message }` or `null`); times are epoch ms or `null` |
+| `update` | Always present, never throttled: `mode` (`notify`, `auto` or `off`, after the environment switches), `source` (`config`, `default` or `environment`), `variable` (the environment variable that turned checks off, when `source` is `environment`), `checkIntervalHours`, `current`, `latest` (the last stable release npm reported, or `null`), `available`, `message` and `command` when `available` is true (as in [Update notices](#update-notices)), `lastCheckAt` (last answer), `lastAttemptAt`, `lastError` (`{ at, message }` or `null`), `notified` (the releases you were told about, newest first, as `{ version, at }`, at most 8; `[]` when none); times are epoch ms or `null`. `message` and `command` appear only when `mode` is not `off`: with updates off, the facts stay and there is no advice |
 
 ## `tiers`
 
@@ -657,8 +657,10 @@ update` once.
 `update --check` only looks: it asks npm for the latest release now, whatever
 the interval and the update mode, records the answer in `update.json`, and
 says whether an update exists. It installs nothing and needs no terminal.
-It exits 0 when npm answered and 1 when the lookup failed (the error on
-stderr, nothing on stdout). It takes no other option than `--json`, which
+When a background lookup is running, it waits for it (at most 25 seconds)
+and then asks npm itself. It exits 0 when npm answered and 1 when the lookup
+failed or another lookup kept running (the error on stderr, nothing on
+stdout). It takes no other option than `--json`, which
 returns `{ current, latest, available, checkedAt }`, plus `message` and
 `command` when `available` is true. `latest` is `null` when npm's `latest` tag
 points at a prerelease.
@@ -668,13 +670,46 @@ points at a prerelease.
 After a command has printed its output, OrcaCompass reads `update.json` in the
 cache folder. When the [update mode](configuration.md#updates) is not `off`
 and `update.checkIntervalHours` (24 by default) have passed since the last
-attempt, it records the attempt and starts a background process that runs
+attempt, it claims the attempt and starts a background process that runs
 `npm view orcacompass dist-tags.latest --json --fetch-retries=0` in the cache
 folder, killed after 20 seconds, and records the answer. The command itself
 neither waits for it nor contacts the network. A failed lookup still counts as
-the attempt: the next one is a full interval later. A lock file
-(`update.lock`) keeps concurrent commands to one lookup. `install`, `update`,
+the attempt: the next one is a full interval later. `install`, `update`,
 `uninstall`, `--help` and `--version` start no check.
+
+The cache folder is resolved to an absolute path once, by the command, and
+given to the background process, which uses that folder for its state, its
+lock and its working directory, and stops without creating anything when it
+does not exist.
+
+Concurrent commands and processes share the state safely:
+
+- Every change of `update.json` is one short transaction under
+  `update.json.lock`: the file is read again inside it, only the
+  transaction's own fields change, and the new file replaces the old one in
+  one rename. A command never waits for this lock: when another process holds
+  it, the command skips its update work this time (no check, no notice). It
+  is never held while npm is asked.
+- The due check and the claim of the attempt are one transaction, so of
+  several commands that find a check due exactly one starts the background
+  process.
+- Each attempt has a random id and a number that grows with every attempt.
+  An answer is recorded only when no later attempt has answered, so a slow
+  lookup that finishes late never replaces a newer answer and `latest` never
+  goes back to an older answer.
+- The npm lookup runs under `update.lock`, one at a time. A lock whose process
+  is gone is taken over at once. A lock of a live process is respected for 30
+  minutes, far above the 20-second lookup and the 2 minutes after which the
+  background process ends itself; a lock that old belongs to a process id
+  that was reused by another program, or to a frozen process, and is taken
+  over. Only the exact lock that was examined is removed.
+- `update.json` larger than 64 KB, or not a regular file, counts as no state.
+  A stored error is cut to 500 characters.
+
+A clock set back makes a last attempt more than a minute in the future: the
+check is then due at once and the attempt is replaced. A clock set far
+forward makes one check due, after which the interval runs from the new
+time.
 
 Only a stable release (`x.y.z`) newer than the running one counts as an
 update; a prerelease, an equal or older `latest`, or an unreadable answer does
@@ -698,10 +733,21 @@ top-level field, `update`:
 `command.global` updates a Skill installed for the user, `command.project` a
 Skill installed in a project (run it from the project root). The notice
 appears once per release, and again after 7 days while that release is still
-not installed. `route --dry-run` shows it without using it up; a route that
-fails prints nothing, notice included. In text output the same notice is one
-line on stderr starting with `update:`. `status` always reports the full
-state instead (see [`status`](#status)).
+not installed. A release you were told about is not repeated within those 7
+days even when npm's `latest` moves to another release and back: the last 8
+releases you were told about are kept. A notice time in the future (the
+clock was set back) no longer holds the notice back.
+
+The notice is claimed in the same transaction that records it, before the
+command prints it: of several commands running at once, one carries it, and
+when the claim cannot be recorded the notice is not shown and stays for a
+later command. `route --dry-run` shows it without using it up; a route that
+fails prints nothing, notice included, and a cancelled `setup` wizard shows
+none. In text output the same notice is one line on stderr starting with
+`update:`. JSON and text output share one throttle: a notice shown in either
+is not shown again in the other within 7 days. `status` always reports the
+full state instead (see [`status`](#status)), with no advice when updates are
+off.
 
 ## `update-mode`
 

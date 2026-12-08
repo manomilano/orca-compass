@@ -27,6 +27,26 @@
   mode means off, an invalid interval 24. `ORCACOMPASS_UPDATE=off`, a
   non-empty `NO_UPDATE_NOTIFIER` or a set `CI` turn checks and notices off for
   one process; no variable can turn them on.
+- **The update state is safe across processes.** Every change of
+  `update.json` is a short transaction under `update.json.lock` that reads
+  the file again and changes only its own fields; a command never waits for
+  it and skips its update work instead. The due check and the claim of an
+  attempt are one step, so one of several commands starts the lookup. Each
+  attempt has an id and a number, and an answer is kept only when no later
+  attempt has answered, so `latest` never goes back. The lookup lock removes
+  only the exact lock it examined and respects a live owner for 30 minutes.
+  The background process gets the absolute cache folder from the command and
+  stops when it is missing. `update.json` over 64 KB or not a regular file is
+  no state, and a stored error is cut to 500 characters.
+- **Notices are shown once, and only when wanted.** A notice is claimed in
+  the transaction that records it: one of several concurrent commands carries
+  it, a notice that cannot be recorded is not shown, and a cancelled `setup`
+  wizard shows none. The last 8 releases shown are kept, so `latest` moving
+  away and back does not repeat a notice within 7 days. With updates off,
+  `status` keeps the facts but gives no `message` or `command`, and the Skill
+  says nothing. `status --json` adds `notified`, and `status` text shows one
+  short line of a stored error. A deeply nested value in the `update` section
+  no longer crashes the warning about it.
 
 ## 0.2.7
 
