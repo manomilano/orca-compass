@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -66,6 +66,21 @@ const json = (): Record<string, unknown> => JSON.parse(stdout.join('\n')) as Rec
 const leftovers = (): string[] => (existsSync(cache) ? readdirSync(cache).filter((f) => f !== 'update.json' && f.startsWith('update')) : []);
 
 describe('F3: the cache folder is resolved once and passed to the background process', () => {
+  // A folder on another Windows drive has no relative path, so there the test home moves into the
+  // working directory's git-ignored tmp/ folder.
+  let local: string | undefined;
+  beforeEach(() => {
+    if (!isAbsolute(relative(process.cwd(), home))) return;
+    mkdirSync(join(process.cwd(), 'tmp'), { recursive: true });
+    local = home = mkdtempSync(join(process.cwd(), 'tmp', 'oc-update-findings-'));
+    process.env.ORCACOMPASS_HOME = home;
+    cache = join(home, 'cache');
+  });
+  afterEach(() => {
+    if (local) rmSync(local, { recursive: true, force: true });
+    local = undefined;
+  });
+
   it('passes an absolute cache folder, also used as the working directory, when ORCACOMPASS_HOME is relative', async () => {
     process.env.ORCACOMPASS_HOME = relative(process.cwd(), home);
     expect(isAbsolute(process.env.ORCACOMPASS_HOME)).toBe(false);
@@ -83,6 +98,7 @@ describe('F3: the cache folder is resolved once and passed to the background pro
   it('refuses a relative or missing cache folder in the background process and creates nothing', async () => {
     const m = machine();
     const rel = relative(process.cwd(), join(home, 'elsewhere'));
+    expect(isAbsolute(rel)).toBe(false);
     expect(await main(['__update-check', '--cache-dir', rel, '--attempt', 'ab12', '--seq', '1'], io, m.deps)).toBe(1);
     expect(await main(['__update-check', '--cache-dir', join(home, 'missing'), '--attempt', 'ab12', '--seq', '1'], io, m.deps)).toBe(1);
     expect(m.lookups()).toBe(0);

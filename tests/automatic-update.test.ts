@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -33,7 +33,8 @@ const invoke = (args: string[], deps: MainDeps = {}) => {
   }).then(code => ({ code, out: out.join('\n'), err: err.join('\n') }));
 };
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'oc-auto-'));
+  // The updater works on resolved paths, and the temp folder is itself a link on macOS.
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'oc-auto-')));
   vi.stubEnv('ORCACOMPASS_HOME', home);
   dir = join(home, 'cache');
   prefix = join(home, 'prefix');
