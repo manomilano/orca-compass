@@ -92,6 +92,8 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `setup --complete` | An empty config if absent; table caches when stale |
 | `setup --skip` | An empty config if absent; table caches when stale |
 | `install`, `update` | Agents' skills folders; a global npm package |
+| `auto-update`, `auto-update enable\|disable` | Eligibility in `update.json` and temporary `.orcacompass-write-*` probes under the global prefix. Enable/disable also write the consent receipt and update mode. |
+| Automatic worker | The waiter and install locks in the same profile, account install locks, a recovery journal, private `install-*` staging folders, the global package and matching user Skills. See [Updates](configuration.md#updates) for paths. |
 | `update --check` | `update.json` in the cache folder |
 | `update-mode notify`, `update-mode off` | `update.mode` in the config (list writes nothing) |
 | every other command, at most once per `update.checkIntervalHours` | `update.json` in the cache folder, from the [update check](#the-update-check), with the short-lived locks `update.json.lock` and `update.lock` |
@@ -481,7 +483,7 @@ Text output contains:
 | `rejected` | Active refusals |
 | `tiers` | Per tier: `status`, `pick` (with `note` when the pick's task coverage could not be verified, see `coverageNote` under `route`), `alternatives`, `warnings`, and `options` when the status is `decide` |
 | `unclassified` | `{ agent, model }` pairs that are never routed automatically; `preferredFor` lists the tiers whose model preference names one, which routes it for that tier |
-| `update` | Always present, never throttled: `mode` (`notify`, `auto` or `off`, after the environment switches), `source` (`config`, `default` or `environment`), `variable` (the environment variable that turned checks off, when `source` is `environment`), `checkIntervalHours`, `current`, `latest` (the last stable release npm reported, or `null`), `available`, `message` and `command` when `available` is true (as in [Update notices](#update-notices)), `lastCheckAt` (last answer), `lastAttemptAt`, `lastError` (`{ at, message }` or `null`), `notified` (the releases you were told about, newest first, as `{ version, at }`, at most 8; `[]` when none); times are epoch ms or `null`. `message` and `command` appear only when `mode` is not `off`: with updates off, the facts stay and there is no advice |
+| `update` | Always present, never throttled: `mode` (`notify`, `auto` or `off`, after the environment switches), `source` (`config`, `default` or `environment`), `variable` (the environment variable that turned checks off, when `source` is `environment`), `checkIntervalHours`, `current`, `latest` (the last stable release npm reported, or `null`), `available`, optional `kind`, `message`, `command` and `reason` (an installed or failed event can carry advice even when `available` is false), `automatic` (consent, eligibility and reason, candidate, phase, highest observed version, downgrade pause, last result and retry time), `lastCheckAt` (last answer), `lastAttemptAt`, `lastError` (`{ at, message }` or `null`), `notified` (the releases you were told about, newest first, as `{ version, at }`, at most 8; `[]` when none); times are epoch ms or `null`. `message` and `command` appear only when `mode` is not `off`: with updates off, the facts stay and there is no advice |
 
 ## `tiers`
 
@@ -705,7 +707,7 @@ Concurrent commands and processes share the state safely:
   minutes, far above the 20-second lookup and the 2 minutes allowed for a
   notification-only process; a lock that old belongs to a process id
   that was reused by another program, or to a frozen process, and is taken
-  over. Only the exact lock that was examined is removed. Automatic workers release the lookup lock before waiting for idleness and hold a separate install lock with a heartbeat.
+  over. Only the exact lock that was examined is removed. Automatic workers release the lookup lock before waiting for idleness and hold a waiter lock in the same profile while checking idleness. Staging, swap and recovery use separate heartbeat locks in the profile and account.
 - `update.json` larger than 64 KB, or not a regular file, counts as no state.
   A stored error is cut to 500 characters.
 
@@ -735,7 +737,7 @@ top-level field, `update`:
 ```
 
 `command.global` updates a Skill installed for the user, `command.project` a
-Skill installed in a project (run it from the project root). The notice
+Skill installed in a project (run it from the project root). Offer the user-level command by default. Only offer the project command in a project the user works in by choice, because npm and npx use that project's `.npmrc`. The notice
 appears once per release, and again after 7 days while that release is still
 not installed. A release you were told about is not repeated within those 7
 days even when npm's `latest` moves to another release and back: the last 8
@@ -782,11 +784,13 @@ the config.
 
 ## `auto-update`
 
-Run `orcacompass auto-update --json` to see the consent state, installation eligibility, reason and warning. Run `orcacompass auto-update enable` to read the warning and answer the terminal prompt (default no). Without a terminal, explicit consent requires `--accept-risk`. The command refuses an ineligible installation. `orcacompass auto-update disable` restores `notify`.
+Run `orcacompass auto-update --json` to see the consent state, installation eligibility, reason and warning. Run `orcacompass auto-update enable` to read the warning and answer the terminal prompt (default no). Without a terminal, explicit consent requires `--accept-risk`. The command refuses an ineligible installation. `orcacompass auto-update disable` revokes consent and changes `auto` to `notify`. It preserves an existing `off` or `notify` mode.
 
-Only regular global npm installations qualify. Linked packages, checkouts, project dependencies, npx caches, other package managers, unwritable prefixes and alternate registries receive notices only. The automatic installer checks the new CLI's version and help, and tests the previous release after rollback. Manual install, update and uninstall share its lock.
+The inspection and successful enable JSON includes `on` (effective consent), `mode` (effective mode), `configured` (saved mode), optional `variable` (environment off switch), `eligible`, `reason` (null when eligible), `minReleaseAgeHours` and `warning`. Disable returns `on: false` and the saved `mode`.
 
-A release notice's `kind` is `available`, `installed`, or `failed`. Available notices can include a reason the release was skipped. Installed and failed events are delivered once per event. An installed notice includes the outcome for existing user-level Skills. A failed notice includes manual update commands. Its `latest` is `null` if the registry lookup failed before a candidate was known. `status --json` includes `update.automatic` with consent in effect, last checked eligibility and reason, candidate, phase, last result (including `skillRefresh` after installation) and next retry time. An unknown eligibility is `null`. The first retry is at least one day later, doubling up to seven days. Three failures stop installation attempts for that release. See [configuration](configuration.md#updates) for the timing and accepted swap risk.
+Only regular global npm installations qualify. Linked packages, checkouts, project dependencies, npx caches, other package managers, unwritable prefixes and alternate registries receive notices only. The automatic installer checks the new CLI's version and help, and tests the previous release after rollback. Manual install, update and uninstall share the install locks across profiles in the same OS account. Only reservations and quiet activity in the same profile defer an update. A waiting worker leaves manual commands free to run.
+
+A release notice's `kind` is `available`, `installed`, or `failed`. Available notices can include a reason the release was skipped. Installed and failed events are delivered once per event. An installed notice includes the outcome for existing user-level Skills. A failed notice includes manual update commands. Lookup failures are recorded silently in status. `status --json` includes `update.automatic` with consent in effect, last checked eligibility and reason, candidate, phase, last result (including `skillRefresh` after installation) and next retry time. An unknown eligibility is `null`. The first retry is at least one day later, doubling up to seven days. Three failures stop installation attempts for that release. See [configuration](configuration.md#updates) for the timing and accepted swap risk.
 
 ## `uninstall`
 

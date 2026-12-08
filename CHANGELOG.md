@@ -2,12 +2,15 @@
 
 ## Unreleased
 
+- Upgrade from 0.2.7 by refreshing the Skill once. Its older copy neither relays the new notices nor sends a version stamp. Run `orcacompass install --global --yes --skill-only` for a user Skill, or `orcacompass install --yes --skill-only` from a trusted project root.
+- Automatic installs recover interrupted swaps, honor proxy and registry policy, and pause after a deliberate downgrade. The swap was tested on Windows with Node 22 only. A command starting during the swap can fail once and work on retry. In the Windows end-to-end test, 2 of 8 overlapping commands failed. A route still gathering usage, a dry run and an interactive setup can escape the same profile’s ledger-based quiet check. macOS, Linux, Node 20, nvm, fnm, mise and asdf were not tested.
+
 - Report when the Skill an agent loaded is older or newer than the CLI. Verified
   automatic updates refresh existing, unmodified user-level Skills offline and
   report the outcome. Project Skills can be refreshed from the project root
   with `orcacompass install --yes --skill-only`.
 
-- Add `auto-update enable` for explicitly authorized unattended CLI updates. Eligible global npm installations stage verified tarballs, wait for idle workers, test each swap and roll back a failed upgrade. `auto-update disable` restores notices.
+- Add `auto-update enable` for explicitly authorized unattended CLI updates. Eligible global npm installations stage verified tarballs, wait for idle workers in the same profile, test each swap and roll back a failed upgrade. `auto-update disable` returns automatic mode to notices and preserves an existing `off` mode.
 
 - **OrcaCompass tells you when a newer release is out.** At most once a day,
   after a command has printed its output, a background process asks npm for

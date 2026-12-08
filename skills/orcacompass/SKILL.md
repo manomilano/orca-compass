@@ -196,7 +196,8 @@ Ask the user before relaxing or removing their explicit effort requirement.
 
    Pass this Skill's version from the template on every route. If it exits 1
    with `Unknown option '--skill'` and empty stdout, retry once without
-   `--skill` and its value. Tell the user their CLI predates this stamped Skill.
+   `--skill` and its value. Tell the user once that their CLI predates this stamped Skill.
+   Omit the flag for the rest of this conversation.
 
    `--demand` takes `low`, `moderate`, `high` or `exceptional`. Restrict agents
    with repeated `--agent <id>` or `--exclude-agent <id>`. Use `--effort <e>` only
@@ -375,7 +376,8 @@ Ask the user before relaxing or removing their explicit effort requirement.
   any explicit agent or model choice. If no route can honor an explicit effort,
   report the available levels and ask before launching with a different effort
   or without one. Do not silently bypass other explicit constraints.
-- Command missing: say OrcaCompass was absent. Use the same default fallback
+- Command missing: tell the user OrcaCompass is unavailable. If it stopped starting, give
+  `npm install -g orcacompass@latest` as the repair. Run it only if they ask. Use the same default fallback
   only if it can honor explicit user constraints; otherwise ask before launching.
 - Exit 1 means a command usage or runtime error, including a route whose quota could not be reserved
   (nothing on stdout, nothing routed); fix the command or report it. Exit 2 means invalid config;
@@ -428,8 +430,9 @@ if choosing one explicitly.
 
 ## New releases
 
-After launching the current worker, check the `update` object in `route`,
-`setup` or `status` output. Without a `message`, say nothing about updates.
+After launching the current worker, relay each `update` message from `route`
+or `setup` at most once per conversation. Read `status` when the user asks
+about update state. Without a `message`, say nothing about updates.
 
 - For `update.kind` of `installed`, relay the message once.
 - For `failed`, relay the message once and give the manual update command.
@@ -439,11 +442,12 @@ After launching the current worker, check the `update` object in `route`,
   `command.global` or `command.project` for the loaded copy. Refresh the
   Skill only when the user asks.
 
-Use `update.command.global` for a user-level Skill or `update.command.project`
-from the project root for a project Skill. Run a manual update only at the
+Offer `update.command.global` by default. Offer `update.command.project`
+from the project root only for a project Skill in a project the user works in by choice. Run a manual update only at the
 user's request after the current run's workers have finished.
 `orcacompass update-mode off` stops the notices.
 
 Never enable automatic updates on your own. When the user asks, show them the
 warning from `orcacompass auto-update --json`. Only after they agree, run
-`orcacompass auto-update enable --accept-risk`.
+`orcacompass auto-update enable --accept-risk`. With a terminal attached,
+the user answers the confirmation prompt. As the agent, never type the answer.

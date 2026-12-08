@@ -102,6 +102,15 @@ describe('SKILL.md', () => {
     expect(description.length).toBeLessThanOrEqual(1024);
   });
 
+  it('limits legacy retry, notice relays, terminal consent and repairs to the user’s intent', () => {
+    const text = skill.replace(/\s+/g,' ');
+    expect(text).toContain('rest of this conversation');
+    expect(text).toContain('at most once per conversation');
+    expect(text).toContain('the user answers');
+    expect(text).toContain('never type the answer');
+    expect(text).toContain('npm install -g orcacompass@latest');
+    expect(text).toContain('project the user works in by choice');
+  });
   it('names enough commands for this check to mean something', () => {
     expect(commands.length).toBeGreaterThan(15);
     for (const start of ['route', 'verify', 'setup', 'agents', 'prefer', 'ban', 'status', 'refresh']) {
