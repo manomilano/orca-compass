@@ -1215,14 +1215,17 @@ async function installCommand(command: 'install' | 'update' | 'uninstall', args:
     io.err(`orcacompass ${command} asks questions in a terminal, and this is not one. Run it in a terminal, or add --yes (with --global or --local and --agent <name> to choose).`);
     return 1;
   }
-  const held = acquireInstall(updateDir(deps), command === 'install' ? process.env.ORCACOMPASS_INSTALL_HANDOVER : undefined, command === 'update' ? 'update' : 'manual');
-  if (!held) throw new Error(installBusyReason(updateDir(deps)));
+  const dir = updateDir(deps);
+  let failed: Error | undefined;
+  const held = existsSync(dir) ? acquireInstall(dir, command === 'install' ? process.env.ORCACOMPASS_INSTALL_HANDOVER : undefined, command === 'update' ? 'update' : 'manual', error => { failed = error; }) : undefined;
+  if (failed) io.err(`Warning: cannot lock ${join(dir, 'install.lock')}: ${failed.message}. Continuing.`);
+  else if (!held && existsSync(dir)) throw new Error(installBusyReason(dir));
   try {
     return await ({ install, update, uninstall })[command](
       { global: v.global, yes: v.yes, agents: v.agent, skillOnly: v['skill-only'] },
-      { log: io.out, ...deps.install, handover: command === 'update' ? held.content : undefined },
+      { log: io.out, ...deps.install, handover: command === 'update' ? held?.content : undefined },
     );
-  } finally { unlock(held); }
+  } finally { if (held) unlock(held); }
 }
 
 // --- setup ----------------------------------------------------------------------------------
@@ -1457,9 +1460,10 @@ async function autoUpdateCommand(args: string[], io: IO, deps: MainDeps): Promis
   let settings = readConfig(io).update;
   if (action === 'enable') io.err(WARNING);
   if (action === 'disable') {
-    updateConfigFile(raw => setUpdateMode(raw, 'notify'));
     consent(dir, false, fx);
-    io.out(values.json ? JSON.stringify({ on: false, mode: 'notify' }) : 'Automatic updates are off. Release notices are on.');
+    const mode = settings.mode === 'auto' ? 'notify' : settings.mode;
+    if (settings.mode === 'auto') updateConfigFile(raw => setUpdateMode(raw, 'notify'));
+    io.out(values.json ? JSON.stringify({ on: false, mode }) : 'Automatic updates are off.');
     return 0;
   }
   const app = await installation(dir, fx);

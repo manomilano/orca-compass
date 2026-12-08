@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -72,6 +72,41 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
+describe('manual commands without automatic updates', () => {
+  it.each(['install', 'update', 'uninstall'])('%s leaves a missing cache absent and warns through a broken cache', async command => {
+    rmSync(dir, { recursive: true });
+    const deps = { install: { interactive: async () => 0, run: async () => ({ code: 0, stdout: JSON.stringify(old), stderr: '' }) } };
+    const args = [command, '--yes', '--skill-only'];
+    expect((await invoke(args, deps)).code).toBe(0);
+    expect(existsSync(dir)).toBe(false);
+  });
+  it.each(['install', 'update', 'uninstall'])('%s continues with one diagnostic for an unusable lock', async command => {
+    rmSync(dir, { recursive: true });
+    const deps = { install: { interactive: async () => 0, run: async () => ({ code: 0, stdout: JSON.stringify(old), stderr: '' }) } };
+    const args = [command, '--yes', '--skill-only'];
+    writeFileSync(dir, 'keep');
+    const result = await invoke(args, deps);
+    expect(result.code).toBe(0);
+    expect(result.err.split('\n')).toHaveLength(1);
+    expect(result.err).toContain(join(dir, 'install.lock'));
+    expect(result.err).toMatch(/ENOTDIR|EEXIST|ENOENT/);
+    expect(readFileSync(dir, 'utf8')).toBe('keep');
+  });
+  it.each(['empty', 'reused pid'])('reclaims a silent %s lock after five minutes', async variant => {
+    const path = join(dir, 'install.lock');
+    writeFileSync(path, variant === 'empty' ? '' : JSON.stringify({ pid: process.pid, host: hostname(), purpose: 'manual' }));
+    utimesSync(path, new Date(now - 301_000), new Date(now - 301_000));
+    expect((await invoke(['install', '--skill-only', '--yes'], { install: { interactive: async () => 0 } })).code).toBe(0);
+    expect(existsSync(path)).toBe(false);
+  });
+  it('disable preserves off and revokes any existing consent', async () => {
+    await invoke(['auto-update', 'enable', '--accept-risk']);
+    writeFileSync(config, '{"update":{"mode":"off"}}');
+    expect(JSON.parse((await invoke(['auto-update', 'disable', '--json'])).out).mode).toBe('off');
+    expect(consented(dir, fx)).toBe(false);
+    expect(loadConfig().update.mode).toBe('off');
+  });
+});
 describe('explicit consent', () => {
   it('shows the warning, preserves preferences and requires the specific flag off terminal', async () => {
     writeFileSync(config, '{"unknown":42}');

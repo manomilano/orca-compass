@@ -10,6 +10,8 @@ import { dirname } from 'node:path';
 export interface LockOptions {
   /** A lock of another host, or one that names no owner, is taken over once it is this old. */
   staleMs: number;
+  createParent?: boolean;
+  onError?: (error: Error) => void;
   /** Identifies lock owners allowed to delegate to a child installer. */
   purpose?: string;
   /** Refreshes the file age while a long-running install or interactive prompt owns it. */
@@ -107,12 +109,12 @@ function retire(path: string, expected: string): 'retired' | 'mismatch' | 'missi
   return matched ? 'retired' : 'mismatch';
 }
 
-function create(held: Held): boolean {
+function create(held: Held, diagnose = false): boolean {
   let fd: number;
   try {
     fd = openSync(held.path, 'wx');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST' || transient(e)) return false;
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST' || (!diagnose && transient(e))) return false;
     throw e;
   }
   try {
@@ -151,19 +153,26 @@ export function tryLock(path: string, opts: LockOptions): Held | undefined {
   const alive = opts.alive ?? processAlive;
   const deadline = Date.now() + (opts.waitMs ?? 0);
   try {
-    mkdirSync(dirname(path), { recursive: true });
+    if (opts.createParent !== false) mkdirSync(dirname(path), { recursive: true });
     for (let round = 0; ; round++) {
-      if (create(held)) {
+      if (create(held, Boolean(opts.onError))) {
         if (opts.heartbeatMs) held.heartbeat = setInterval(() => refresh(held), opts.heartbeatMs).unref();
         return held;
       }
       const found = inspect(path);
+      if (!found && opts.onError) {
+        // An existing directory, unreadable path or failed create is an I/O problem.
+        try { readFileSync(path, 'utf8'); } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+        }
+      }
       if (found !== undefined && abandoned(found.content, found.ageMs, opts.staleMs, opts.liveOwnerMaxMs, alive) && takeOver(path, opts, alive)) continue;
       // Once around after a takeover attempt even without waiting: the lock may have been free by then.
       if (Date.now() >= deadline && round > 0) return undefined;
       if (Date.now() < deadline) sleepSync(5 + Math.floor(Math.random() * 20));
     }
-  } catch {
+  } catch (e) {
+    opts.onError?.(e as Error);
     return undefined;
   }
 }
