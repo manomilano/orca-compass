@@ -28,8 +28,8 @@ const state = () => readUpdateState(dir).automatic;
 const invoke = (args: string[], deps: MainDeps = {}) => {
   const out: string[] = [], err: string[] = [];
   return main(args, { out: s => out.push(s), err: s => err.push(s) }, {
-    ...deps, install: { run: async () => { throw Error('unexpected manual npm'); }, interactive: async () => { throw Error('unexpected interactive installer'); }, ...deps.install },
-    update: { automatic: fx, env: {}, spawn: () => true, ...deps.update },
+    ...deps, install: { packageRoot: root, run: async () => { throw Error('unexpected manual npm'); }, interactive: async () => { throw Error('unexpected interactive installer'); }, ...deps.install },
+    update: { version: old, automatic: fx, env: {}, spawn: () => true, ...deps.update },
   }).then(code => ({ code, out: out.join('\n'), err: err.join('\n') }));
 };
 beforeEach(() => {
@@ -39,6 +39,7 @@ beforeEach(() => {
   prefix = join(home, 'prefix');
   root = join(prefix, ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules', 'orcacompass');
   for (const p of [dir, root, join(prefix, 'bin')]) mkdirSync(p, { recursive: true });
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ version: old }));
   config = join(home, 'config.json');
   ledger = join(dir, 'reservations.json');
   now = Date.now();
@@ -656,15 +657,14 @@ describe('waiting, exclusion and recovery', () => {
     unlock(legacyChild);
   });
   it('update forwards the lock through npx; the new install and pre-lock parents both work', async () => {
-    writeFileSync(join(root, 'package.json'), JSON.stringify({ version: old }));
     let handed = false;
-    const deps = { packageRoot: root, run: async () => ({ code: 0, stderr: '', stdout: JSON.stringify(next) }),
+    const deps = { run: async () => ({ code: 0, stderr: '', stdout: JSON.stringify(next) }),
       interactive: async (_cmd: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
         expect(args).toContain('install');
         const token = opts?.env?.ORCACOMPASS_INSTALL_HANDOVER;
         expect(token).toBeTruthy();
         vi.stubEnv('ORCACOMPASS_INSTALL_HANDOVER', token);
-        const result = await invoke(['install', '--skill-only', '--yes'], { install: { packageRoot: root, interactive: async () => 0 } });
+        const result = await invoke(['install', '--skill-only', '--yes'], { install: { interactive: async () => 0 } });
         expect(result.code).toBe(0);
         handed = true;
         return 0;
@@ -672,7 +672,7 @@ describe('waiting, exclusion and recovery', () => {
     expect((await invoke(['update', '--yes'], { install: deps })).code).toBe(0);
     expect(handed).toBe(true);
     vi.stubEnv('ORCACOMPASS_INSTALL_HANDOVER', undefined);
-    expect((await invoke(['install', '--yes', '--skill-only'], { install: { packageRoot: root, interactive: async () => 0 } })).code).toBe(0);
+    expect((await invoke(['install', '--yes', '--skill-only'], { install: { interactive: async () => 0 } })).code).toBe(0);
   });
   it('explains an ineligible release in the available notice and does not stage anything', async () => {
     m.versions[next].deprecated = 'obsolete';

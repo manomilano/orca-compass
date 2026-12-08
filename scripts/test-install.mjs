@@ -21,6 +21,7 @@ const fixtureSkill = version => skill.replaceAll('--skill ' + source.version, '-
 const published = await fetch('https://registry.npmjs.org/orcacompass/latest', { signal: AbortSignal.timeout(30_000) }).then(response => response.json());
 const [major, minor, patch] = published.version.split('.').map(Number);
 const oldVersion = '0.0.1';
+const unstampedVersion = '0.2.7';
 // This source, numbered as the release after the published one so that it is the registry's latest.
 const newVersion = `${major}.${minor}.${patch + 1}`;
 const tarballs = new Map();
@@ -134,6 +135,12 @@ autoEffects.node = async (args, cwd, timeout, started) => {
   tarballs.set(version, readFileSync(join(root, filename)));
 }
 tarballs.set(published.version, Buffer.from(await (await fetch(published.dist.tarball, { signal: AbortSignal.timeout(30_000) })).arrayBuffer()));
+if (published.version !== unstampedVersion) {
+  const tar = `https://registry.npmjs.org/orcacompass/-/orcacompass-${unstampedVersion}.tgz`;
+  const response = await fetch(tar, { signal: AbortSignal.timeout(30_000) });
+  assert.ok(response.ok, 'Cannot fetch the last release without Skill stamps');
+  tarballs.set(unstampedVersion, Buffer.from(await response.arrayBuffer()));
+}
 
 const installedRoot = test => join(test.prefix, ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules/orcacompass');
 const skillPath = test => join(test.profile, '.agents/skills/orcacompass/SKILL.md');
@@ -299,6 +306,53 @@ async function automaticScenarios() {
   console.log('PASS: ordinary command installs a mature patch, defers a young patch and a reservation, announces an out-of-line release, and rolls back a broken CLI');
 }
 
+async function checkPublishedUpgrade(version) {
+  const release = environment('published-' + version);
+  mkdirSync(join(release.profile, '.codex'));
+  // Official packages are unmodified. Their install locks use the OS account home,
+  // which HOME and USERPROFILE alone cannot isolate.
+  const account = join(release.folder, 'account.cjs');
+  writeFileSync(account, `const os = require('node:os');
+const userInfo = os.userInfo;
+os.userInfo = (...args) => ({ ...userInfo(...args), homedir: os.homedir() });
+require('node:module').syncBuiltinESMExports();
+`);
+  release.env.NODE_OPTIONS = '--import=' + pathToFileURL(account).href;
+  const home = await run(release, 'account-home', ['--input-type=module', '-e', "import { userInfo } from 'node:os'; console.log(userInfo().homedir)"]);
+  assert.equal(home.stdout.trim(), release.profile);
+  await run(release, 'published-install', command(version));
+  if (version === unstampedVersion) {
+    const args = ['route', '--tier', 'daily', '--dry-run', '--json'];
+    const rejected = await run(release, 'unknown-stamp', globalCommand(...args, '--skill', source.version), 1);
+    const error = rejected.stderr.split(/\r?\n/)[0];
+    assert.equal(error, "Unknown option '--skill'");
+    assert.equal(rejected.stdout, '');
+    assert.ok(skill.includes(error) && skill.includes('retry once without'));
+    assert.ok(JSON.parse((await run(release, 'legacy-retry', globalCommand(...args))).stdout).status);
+    console.log(`PASS: published ${version} returned exit 1, empty stdout and "${error}"; the unstamped dry-run retry returned a route`);
+  }
+  assert.equal(JSON.parse(readFileSync(join(installedRoot(release), 'package.json'), 'utf8')).version, version);
+  const releaseConfig = join(release.env.ORCACOMPASS_HOME, 'config.json');
+  mkdirSync(dirname(releaseConfig), { recursive: true });
+  // Includes keys that earlier releases accepted and later ones removed.
+  const releasePreferences = JSON.stringify({
+    denyAgents: ['grok'], tierOverrides: { 'claude-sonnet-5-5': 'daily' }, banModels: ['example-model'],
+    scoreWeight: 0.4, modelsDevTtlHours: 24, classWeight: 0.1, placementsTtlHours: 5, preferRiskLimit: 100,
+  });
+  writeFileSync(releaseConfig, releasePreferences);
+  // The published CLI writes its caches; it may warn about keys it does not know.
+  for (const args of [['status', '--json'], ['route', '--tier', 'daily', '--json']]) await run(release, `published-${args[0]}`, globalCommand(...args));
+  const released = await run(release, 'published-update', globalCommand('update', '--global', '--yes', '--agent', 'codex', '--agent', 'claude-code'));
+  assert.ok(released.stdout.includes(`updated from ${version} to ${newVersion}`), released.stdout);
+  verify(release, newVersion);
+  assert.equal(readFileSync(releaseConfig, 'utf8'), releasePreferences, 'Updating must preserve user preferences');
+  for (const args of [['status', '--json'], ['route', '--tier', 'daily', '--json'], ['setup', '--json'], ['tiers'], ['agents'], ['prefer'], ['ban']]) {
+    const result = await run(release, `updated-${args[0]}`, globalCommand(...args));
+    if (args.includes('--json')) JSON.parse(result.stdout);
+  }
+  console.log(`PASS: published ${version} updates itself to this source, which runs on the config and caches it left`);
+}
+
 try {
   await automaticScenarios();
   latest = newVersion;
@@ -377,43 +431,8 @@ try {
     console.log('PASS: Windows Skill removal exits cleanly without outer telemetry or CI overrides');
   }
 
-  // The published release, not a copy of this source: its own update command, config and caches.
-  const release = environment('published');
-  mkdirSync(join(release.profile, '.codex'));
-  await run(release, 'published-install', command(published.version));
-  const legacy = published.version === '0.2.7' ? release : environment('legacy-stamp');
-  if (legacy !== release) {
-    const tar = 'https://registry.npmjs.org/orcacompass/-/orcacompass-0.2.7.tgz';
-    await run(legacy, 'legacy-cli', [npmCli, 'install', '-g', '--ignore-scripts', tar]);
-  }
-  const args = ['route', '--tier', 'daily', '--dry-run', '--json'];
-  const rejected = await run(legacy, 'unknown-stamp', globalCommand(...args, '--skill', source.version), 1);
-  const error = rejected.stderr.split(/\r?\n/)[0];
-  assert.equal(error, "Unknown option '--skill'");
-  assert.equal(rejected.stdout, '');
-  assert.ok(skill.includes(error) && skill.includes('retry once without'));
-  assert.ok(JSON.parse((await run(legacy, 'legacy-retry', globalCommand(...args))).stdout).status);
-  console.log(`PASS: published 0.2.7 returned exit 1, empty stdout and "${error}"; the unstamped dry-run retry returned a route`);
-  assert.equal(JSON.parse(readFileSync(join(installedRoot(release), 'package.json'), 'utf8')).version, published.version);
-  const releaseConfig = join(release.env.ORCACOMPASS_HOME, 'config.json');
-  mkdirSync(dirname(releaseConfig), { recursive: true });
-  // Includes keys that earlier releases accepted and later ones removed.
-  const releasePreferences = JSON.stringify({
-    denyAgents: ['grok'], tierOverrides: { 'claude-sonnet-5-5': 'daily' }, banModels: ['example-model'],
-    scoreWeight: 0.4, modelsDevTtlHours: 24, classWeight: 0.1, placementsTtlHours: 5, preferRiskLimit: 100,
-  });
-  writeFileSync(releaseConfig, releasePreferences);
-  // The published CLI writes its caches; it may warn about keys it does not know.
-  for (const args of [['status', '--json'], ['route', '--tier', 'daily', '--json']]) await run(release, `published-${args[0]}`, globalCommand(...args));
-  const released = await run(release, 'published-update', globalCommand('update', '--global', '--yes', '--agent', 'codex', '--agent', 'claude-code'));
-  assert.ok(released.stdout.includes(`updated from ${published.version} to ${newVersion}`), released.stdout);
-  verify(release, newVersion);
-  assert.equal(readFileSync(releaseConfig, 'utf8'), releasePreferences, 'Updating must preserve user preferences');
-  for (const args of [['status', '--json'], ['route', '--tier', 'daily', '--json'], ['setup', '--json'], ['tiers'], ['agents'], ['prefer'], ['ban']]) {
-    const result = await run(release, `updated-${args[0]}`, globalCommand(...args));
-    if (args.includes('--json')) JSON.parse(result.stdout);
-  }
-  console.log(`PASS: published ${published.version} updates itself to this source, which runs on the config and caches it left`);
+  // Exercise both the current public release and the pre-lock installer that cannot pass ownership.
+  for (const version of new Set([published.version, unstampedVersion])) await checkPublishedUpgrade(version);
 
   const failed = environment('failed-update');
   await run(failed, 'old-install', command(oldVersion));
