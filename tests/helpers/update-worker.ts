@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { acquireInstall } from '../../src/system/install-lock.js';
 import { unlock } from '../../src/system/filelock.js';
 import type { Runner } from '../../src/system/run.js';
@@ -35,6 +35,20 @@ if (mode === 'hook') {
 } else if (mode === 'background') {
   const checked = await backgroundCheck(dir!, { id: id!, seq: Number(seq) }, fakeNpm, Date.now, lock);
   process.stdout.write(JSON.stringify({ checked }));
+} else if (mode === 'skill-only') {
+  const { main } = await import('../../src/cli.js');
+  const { autoEffects } = await import('../../src/auto-install.js');
+  process.chdir(lookups!);
+  const code = await main(['install', '--skill-only', '--yes'], { out() {}, err() {} }, {
+    cacheDir: dir, update: { automatic: { ...autoEffects, consentHome: () => dir! } },
+    install: { interactive: async () => {
+      writeFileSync('entered', '');
+      const deadline = Date.now() + 3000;
+      while (!existsSync(answer!) && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
+      return existsSync(answer!) ? 0 : 1;
+    } },
+  });
+  process.stdout.write(JSON.stringify(code));
 } else if (mode === 'install-lock') {
   const held = acquireInstall(dir!, lookups);
   process.stdout.write(JSON.stringify({ acquired: Boolean(held) }));

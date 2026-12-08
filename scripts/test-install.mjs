@@ -183,6 +183,18 @@ async function automaticScenarios() {
   const stateFile = join(cacheDir, 'update.json');
   const ledger = join(cacheDir, 'reservations.json');
   const config = join(test.env.ORCACOMPASS_HOME, 'config.json');
+  // Check the caller's selected files before using the temporary account defaults.
+  delete test.env.npm_config_registry;
+  writeFileSync(test.env.npm_config_userconfig, 'registry=http://127.0.0.1:1/\n');
+  const mirror = await run(test, 'caller-userconfig', [cli, 'auto-update', '--json']);
+  assert.match(JSON.parse(mirror.stdout).reason, /different registry/);
+  test.env.npm_config_userconfig = join(test.profile, '.npmrc');
+  test.env.NPM_CONFIG_GLOBALCONFIG = join(test.folder, 'global.npmrc');
+  writeFileSync(test.env.NPM_CONFIG_GLOBALCONFIG, 'https-proxy=http://127.0.0.1:1/\n');
+  const proxy = await run(test, 'caller-globalconfig', [cli, 'auto-update', '--json']);
+  assert.match(JSON.parse(proxy.stdout).reason, /proxy/);
+  writeFileSync(test.env.NPM_CONFIG_GLOBALCONFIG, '');
+  console.log('PASS: a mirror or proxy in a caller-selected npmrc prevents automatic installation');
   await run(test, 'consent', [cli, 'auto-update', 'enable', '--accept-risk']);
   const preferences = readFileSync(config, 'utf8');
   async function trigger(label, tag, done, probe) {

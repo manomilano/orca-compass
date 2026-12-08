@@ -107,9 +107,9 @@ export interface AutoResult {
   stopped?: boolean;
   skillRefresh?: string;
   operation?: string;
-  repair?: string;
 }
 export interface AutoState {
+  recoveryError?: { at: number; path: string; message: string };
   highest?: string;
   pausedAt?: string;
   pauseNotice?: boolean;
@@ -141,6 +141,9 @@ export interface UpdateState {
   skillNotified?: { current: string; stamp: string; at: number }[];
 }
 
+const pauseReason = (current: string, highest: string) =>
+  `Installed CLI ${current} is older than the previously observed ${highest}. Automatic updates are paused until a manual upgrade or auto-update enable.`;
+
 /** Update the observed version only on a transition. A manual upgrade from a paused version
  * starts a new baseline, just as explicit re-enablement does. */
 export function observedVersion(state: UpdateState, current?: string): UpdateState {
@@ -152,7 +155,7 @@ export function observedVersion(state: UpdateState, current?: string): UpdateSta
   }
   if (current !== a.pausedAt && isNewerStable(a.highest, current)) {
     return { ...state, automatic: { ...a, phase: 'deferred', pausedAt: current, pauseNotice: true,
-      reason: `Installed CLI ${current} is older than the previously observed ${a.highest}. Automatic updates are paused until a manual upgrade or auto-update enable.` } };
+      reason: pauseReason(current, a.highest) } };
   }
   return state;
 }
@@ -228,6 +231,8 @@ export function readUpdateState(dir: string): UpdateState {
 
 function parseAuto(raw: Record<string, unknown>): AutoState {
   const a: AutoState = {};
+  if (isObj(raw.recoveryError) && isTime(raw.recoveryError.at) && typeof raw.recoveryError.message === 'string' && typeof raw.recoveryError.path === 'string')
+    a.recoveryError = { at: raw.recoveryError.at, path: raw.recoveryError.path, message: clipMessage(raw.recoveryError.message) };
   for (const k of ['highest', 'pausedAt'] as const) if (typeof raw[k] === 'string' && isStableVersion(raw[k])) a[k] = raw[k];
   if (raw.pauseNotice === true) a.pauseNotice = true;
   if (typeof raw.eligible === 'boolean') a.eligible = raw.eligible;
@@ -243,13 +248,13 @@ function parseAuto(raw: Record<string, unknown>): AutoState {
         !isTime(v.at) || !isTime(v.count) || typeof v.stage !== 'string') return undefined;
     return { kind: v.kind, from: v.from, version: v.version, at: v.at, count: v.count, stage: clipMessage(v.stage),
       ...(typeof v.operation === 'string' && /^[0-9a-f-]{36}$/.test(v.operation) && { operation: v.operation }),
-      ...(typeof v.repair === 'string' && { repair: v.repair }),
-      ...(typeof v.error === 'string' && { error: v.stage === 'rollback' && typeof v.repair === 'string' ? v.error : clipMessage(v.error) }),
+      ...(typeof v.error === 'string' && { error: v.stage === 'rollback' && typeof v.repair === 'string' ? 'Rollback failed' : clipMessage(v.error) }),
       ...(v.kind === 'installed' && typeof v.skillRefresh === 'string' && { skillRefresh: clipMessage(v.skillRefresh) }),
       ...(v.stopped === true && { stopped: true }), ...(isTime(v.nextAttemptAt) && { nextAttemptAt: v.nextAttemptAt }) };
   };
   const last = result(raw.lastResult);
   if (last) a.lastResult = last;
+  if (last?.stage === 'rollback') a.reason = 'Rollback failed';
   if (Array.isArray(raw.pending)) a.pending = raw.pending.map(result).filter((v): v is AutoResult => v !== undefined).slice(-16);
   if (isObj(raw.failures)) a.failures = Object.fromEntries(Object.entries(raw.failures).filter(
     (e): e is [string, { count: number; next: number }] => (isStableVersion(e[0]) || e[0] === 'lookup') &&
@@ -464,12 +469,12 @@ interface SkillNotice {
   command: typeof UPDATE_COMMANDS | typeof SKILL_COMMANDS;
 }
 export interface UpdateNotice {
-  kind: 'available' | 'installed' | 'failed' | 'skill';
+  kind: 'available' | 'installed' | 'failed' | 'skill' | 'paused';
   reason?: string;
   current: string;
   latest: string | null;
   message: string;
-  command: SkillNotice['command'];
+  command?: SkillNotice['command'];
   skill?: SkillNotice;
 }
 
@@ -480,16 +485,29 @@ export const noticeMessage = (current: string, latest: string): string =>
 export const availableUpdate = (state: UpdateState, current: string): string | undefined =>
   state.latest !== undefined && isNewerStable(state.latest, current) ? state.latest : undefined;
 
+type RepairAdvice = (event: AutoResult) => string | undefined;
+const rollbackMessage = (advice?: string) => 'Automatic rollback failed. ' +
+  (advice ?? 'To repair OrcaCompass, run npm install -g orcacompass@latest');
+
 /**
  * A notice to show now: once per release, again after NOTICE_REPEAT_MS while it is still not installed. A
  * release shown before (kept in a short history) is not shown again within that time, even when `latest`
  * moved away and back. A notice time in the future (the clock was set back) does not hold the notice back.
  */
-function releaseNotice(state: UpdateState, current: string, now: number, installationReason?: string): UpdateNotice | undefined {
+function matchingEvent(state: UpdateState, current: string): AutoResult | undefined {
+  return state.automatic?.pending?.find(v => v.kind === 'installed' ? v.version === current :
+    v.stage !== 'lookup' && (v.from === current || v.stage === 'rollback' && v.version === current));
+}
+
+function releaseNotice(state: UpdateState, current: string, now: number, installationReason?: string, repair?: RepairAdvice): UpdateNotice | undefined {
   const a = state.automatic;
-  if (a?.pauseNotice && a.pausedAt === current && a.highest && a.reason)
-    return { kind: 'available', current, latest: a.highest, message: a.reason, reason: a.reason, command: UPDATE_COMMANDS };
-  const event = state.automatic?.pending?.find(v => v.kind === 'installed' ? v.version === current : v.from === current && v.stage !== 'lookup');
+  const event = matchingEvent(state, current);
+  if (event?.stage === 'rollback') return { kind: 'failed', current, latest: event.version,
+    message: rollbackMessage(repair?.(event)) };
+  if (a?.pauseNotice && a.pausedAt === current && a.highest) {
+    const message = pauseReason(current, a.highest);
+    return { kind: 'paused', current, latest: null, message, reason: message };
+  }
   if (event) return {
     kind: event.kind, current, latest: event.version, command: UPDATE_COMMANDS,
     message: event.kind === 'installed' ? `OrcaCompass updated itself from ${event.from} to ${event.version}.` +
@@ -505,12 +523,12 @@ function releaseNotice(state: UpdateState, current: string, now: number, install
   return { kind: 'available', current, latest, message: noticeMessage(current, latest) + (reason ? ' ' + reason : ''), ...(reason && { reason }), command: UPDATE_COMMANDS };
 }
 
-export function pendingNotice(state: UpdateState, current: string, now: number, installationReason?: string, stamp?: string): UpdateNotice | undefined {
-  const release = releaseNotice(state, current, now, installationReason);
+export function pendingNotice(state: UpdateState, current: string, now: number, installationReason?: string, stamp?: string, repair?: RepairAdvice): UpdateNotice | undefined {
+  const release = releaseNotice(state, current, now, installationReason, repair);
   if (!stamp || stamp.length > 256 || stamp.trim() !== stamp) return release;
   let order: number;
   try { order = compareVersions(stamp, current); } catch { return release; }
-  if (!order) return release;
+  if (!order || order > 0 && state.automatic?.pausedAt === current) return release;
   const shown = state.skillNotified?.find(n => n.current === current && n.stamp === stamp);
   if (shown && shown.at <= now + CLOCK_SLACK_MS && now - shown.at < NOTICE_REPEAT_MS) return release;
   const skill: SkillNotice = order < 0
@@ -524,22 +542,25 @@ export function pendingNotice(state: UpdateState, current: string, now: number, 
  * find the same notice pending, one gets it. Nothing when the claim cannot be recorded: the notice is then
  * not shown, and stays pending for a later command.
  */
-export function claimNotice(dir: string, current: string, now: () => number, installationReason?: string, stamp?: string, observe = false): UpdateNotice | undefined {
+export function claimNotice(dir: string, current: string, now: () => number, installationReason?: string, stamp?: string, installed?: string, repair?: RepairAdvice): UpdateNotice | undefined {
+  let rollback: AutoResult | undefined;
   const t = transact(dir, (raw) => {
-    const s = observe ? observedVersion(raw, current) : raw;
+    const s = observedVersion(raw, installed);
     const at = now();
-    const pending = s.automatic?.pending?.filter(v => v.kind === 'installed' ? v.version === current : v.from === current && v.stage !== 'lookup');
-    const pruned = pending?.length !== s.automatic?.pending?.length ? { ...s, automatic: { ...s.automatic, pending } } : undefined;
-    const notice = pendingNotice(pruned ?? s, current, at, installationReason, stamp);
-    if (!notice) return { next: pruned ?? (s === raw ? undefined : s), result: undefined };
+    const notice = pendingNotice(s, current, at, installationReason, stamp);
+    if (!notice) return { next: s === raw ? undefined : s, result: undefined };
     const notified = notice.latest === null ? s.notified : [{ version: notice.latest, at }, ...(s.notified ?? []).filter((n) => n.version !== notice.latest)].slice(0, NOTIFIED_KEEP);
-    let automatic = notice.kind === 'installed' || notice.kind === 'failed' ? { ...s.automatic, pending: pending?.slice(1) } : (pruned ?? s).automatic;
-    if (automatic?.pauseNotice && automatic.pausedAt === current) automatic = { ...automatic, pauseNotice: undefined };
+    const event = notice.kind === 'installed' || notice.kind === 'failed' ? matchingEvent(s, current) : undefined;
+    if (event?.stage === 'rollback') rollback = event;
+    let automatic = event ? { ...s.automatic, pending: s.automatic?.pending?.filter(v => v !== event) } : s.automatic;
+    if (notice.kind === 'paused') automatic = { ...automatic, pauseNotice: undefined };
     const skill = notice.skill;
     const skillNotified = skill ? [{ current, stamp: skill.version, at },
       ...(s.skillNotified ?? []).filter(n => n.current !== current || n.stamp !== skill.version)].slice(0, NOTIFIED_KEEP) : s.skillNotified;
     return { next: { ...s, notified, automatic, skillNotified }, result: notice };
   });
+  // Verify the exceptional offline backup outside the short notice-claim transaction.
+  if (t.ok && t.result && rollback && repair) return { ...t.result, message: rollbackMessage(repair(rollback)) };
   return t.ok ? t.result : undefined;
 }
 
@@ -547,6 +568,6 @@ export function claimNotice(dir: string, current: string, now: () => number, ins
 export function noticeLine(n: UpdateNotice): string {
   const advice = (command: SkillNotice['command']) =>
     `To update, run \`${command.global}\` (Skill installed for your user) or \`${command.project}\` from the project root (Skill installed in a project).`;
-  const line = `update: ${n.message}` + (n.kind === 'installed' ? '' : ' ' + advice(n.command));
+  const line = `update: ${n.message}` + (!n.command || n.kind === 'installed' ? '' : ' ' + advice(n.command));
   return n.skill && n.kind !== 'skill' ? `${line} ${n.skill.message} ${advice(n.skill.command)}` : line;
 }

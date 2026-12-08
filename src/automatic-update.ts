@@ -1,15 +1,15 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { globalVersion, installation, metadata, releaseReason, smoke, stage, swap, type AutoEffects } from './auto-install.js';
+import { diskVersion, globalVersion, installation, metadata, releaseReason, smoke, stage, swap, type AutoEffects } from './auto-install.js';
 import { LEDGER_FILE, LOCK_FILE, readLedgerState } from './routing/reservations.js';
 import { isNewerStable, isStableVersion } from './semver.js';
 import { bundledSkill, refreshUserSkills } from './skill-refresh.js';
 import { holds, processAlive, tryLock, unlock, type Held } from './system/filelock.js';
-import { installGroup, installLockOptions, profileInstallerActive, releaseInstall } from './system/install-lock.js';
+import { accountLockDir, installGroup, installLockOptions, profileInstallerActive, releaseInstall } from './system/install-lock.js';
 import { clipMessage, observedVersion, readUpdateState, transact, type AutoResult, type AutoState, type BackgroundResult } from './update.js';
-import { closeJournal, previousFile, readJournal, repairCommand, saveJournal, stageFolder, startJournal, type Journal } from './update-journal.js';
+import { closeJournal, journalPath, previousFile, readJournal, saveJournal, stageFolder, startJournal, type Journal } from './update-journal.js';
 
 export function idleReason(dir: string, now: number, quiet: number): string | undefined {
   if (existsSync(join(dir, LOCK_FILE))) return 'Reservation ledger is busy';
@@ -44,10 +44,13 @@ function recordResult(dir: string, result: AutoResult, announceFailure = true): 
       delete failures.lookup;
       pending = pending.filter(v => v.kind !== 'failed');
       highest = result.version!;
-    } else failures[key] = { count: result.count, next: result.nextAttemptAt ?? 0 };
+    } else {
+      failures[key] = { count: result.count, next: result.nextAttemptAt ?? 0 };
+      if (['install', 'smoke', 'rollback'].includes(result.stage)) highest = result.from;
+    }
     if (result.kind === 'installed' || (result.stage !== 'lookup' && announceFailure)) pending = [...pending, result].slice(-16);
     const reason = result.stopped ? 'Three attempts failed. Automatic updates for this release have stopped.' : result.error;
-    return { ...a, highest, phase: 'idle', reason, lastResult: result, candidate: result.version ?? undefined, pending, failures };
+    return { ...a, highest, ...(['install', 'smoke', 'rollback', 'complete'].includes(result.stage) && { pausedAt: undefined, pauseNotice: undefined }), phase: 'idle', reason, lastResult: result, candidate: result.version ?? undefined, pending, failures };
   });
 }
 
@@ -74,7 +77,7 @@ async function runSwap(j: Journal, file: string, app: App, fx: AutoEffects): Pro
     await swap(file, app, j.dir, fx, pid => {
       // The npm process can outlive a killed Node parent. Publish its own PID to the
       // same account gate manual installers respect, and to the recovery journal.
-      const path = join(fx.consentHome(), '.orcacompass-install-child.lock');
+      const path = join(accountLockDir(fx.consentHome()), 'install-child.lock');
       const record = JSON.stringify({ pid, host: hostname(), purpose: 'automatic', token: j.id });
       child = tryLock(path, { ...installLockOptions, record });
       if (!child) throw new Error('Cannot protect npm during the swap');
@@ -85,23 +88,18 @@ async function runSwap(j: Journal, file: string, app: App, fx: AutoEffects): Pro
   } finally { if (child) unlock(child); }
 }
 
-async function restore(j: Journal, app: App, fx: AutoEffects, now: () => number, step: string, problem: string): Promise<AutoResult> {
+async function restore(j: Journal, app: App, fx: AutoEffects, now: () => number, step: string, problem: string, cwd = j.dir): Promise<AutoResult> {
   let rollbackError = '';
-  let archive: string | undefined;
   try {
-    archive = previousFile(j);
+    const archive = previousFile(j);
     await runSwap(j, archive, app, fx);
   }
   catch (e) { rollbackError = (e as Error).message; }
   try {
-    await smoke(j.from, j.dir, fx);
-    return failed(j.dir, j.from, j.to, now(), step, Error(`Restored and tested ${j.from}. ${problem}`), j.id);
+    await smoke(j.from, cwd, fx);
+    return failed(cwd, j.from, j.to, now(), step, Error(`Restored and tested ${j.from}. ${problem}`), j.id);
   } catch (e) {
-    const result = failed(j.dir, j.from, j.to, now(), 'rollback', Error(`Rollback failed: ${rollbackError || (e as Error).message}`), j.id);
-    result.repair = archive ? repairCommand(j) : 'npm install -g orcacompass@latest';
-    if (!archive) result.error += '. The staged archive could not be verified: ' + join(stageFolder(j), 'previous.tgz');
-    result.error += '. Repair with ' + result.repair;
-    return result;
+    return failed(cwd, j.from, j.to, now(), 'rollback', Error(`Rollback failed: ${rollbackError || (e as Error).message}`), j.id);
   }
 }
 
@@ -123,7 +121,8 @@ function installedResult(j: Journal, fx: AutoEffects, now: () => number): AutoRe
 // repeat this step without queuing the same result twice.
 async function recover(j: Journal, dir: string, fx: AutoEffects, now: () => number): Promise<void> {
   if (j.npmPid && j.startedAt && Date.now() - j.startedAt < installLockOptions.staleMs && processAlive(j.npmPid)) return;
-  const saved = readUpdateState(j.dir).automatic?.lastResult;
+  const cwd = statSync(j.dir, { throwIfNoEntry: false })?.isDirectory() ? j.dir : dir;
+  const saved = readUpdateState(cwd).automatic?.lastResult;
   if (j.phase === 'staging' || saved?.operation === j.id) {
     closeJournal(fx, j, saved?.operation === j.id && saved.stage === 'rollback');
     return;
@@ -131,38 +130,38 @@ async function recover(j: Journal, dir: string, fx: AutoEffects, now: () => numb
   // Another installer may have repaired or deliberately changed the package after the crash.
   // In that case its version is authoritative and the interrupted worker must not roll it back.
   let reported: string | undefined;
-  try { reported = await fx.node([join(fx.root, 'dist', 'cli.js'), '--version'], j.dir, 10_000); }
+  try { reported = await fx.node([join(fx.root, 'dist', 'cli.js'), '--version'], cwd, 10_000); }
   catch { /* missing or broken entry: continue with the verified rollback */ }
   if (reported && isStableVersion(reported) && reported !== j.to && reported !== j.from) {
-    changeAuto(j.dir, a => ({ ...a, phase: 'idle', reason: `A manual installation of ${reported} superseded the interrupted update.` }));
+    changeAuto(cwd, a => ({ ...a, phase: 'idle', reason: `A manual installation of ${reported} superseded the interrupted update.` }));
     closeJournal(fx, j, false);
     return;
   }
   let result: AutoResult | undefined;
   try {
-    await smoke(j.to, j.dir, fx);
+    await smoke(j.to, cwd, fx);
   } catch (e) {
     // A crash before the rename can leave a perfectly good previous CLI.
     try {
-      await smoke(j.from, j.dir, fx);
-      result = failed(j.dir, j.from, j.to, now(), 'install', Error(`Interrupted update. Tested previous CLI ${j.from}.`), j.id);
+      await smoke(j.from, cwd, fx);
+      result = failed(cwd, j.from, j.to, now(), 'install', Error(`Interrupted update. Tested previous CLI ${j.from}.`), j.id);
     } catch {
-      const busy = idleReason(dir, now(), fx.quietMs) ?? (dir === j.dir ? undefined : idleReason(j.dir, now(), fx.quietMs));
+      const busy = idleReason(dir, now(), fx.quietMs) ?? (dir === cwd ? undefined : idleReason(cwd, now(), fx.quietMs));
       if (busy) {
         changeAuto(dir, a => ({ ...a, phase: 'deferred', reason: 'Interrupted update recovery: ' + busy }));
         return;
       }
-      result = await restore(j, { eligible: true, prefix: j.prefix, npm: fx.npmCli() }, fx, now, 'smoke', (e as Error).message);
+      result = await restore(j, { eligible: true, prefix: j.prefix, npm: fx.npmCli() }, fx, now, 'smoke', (e as Error).message, cwd);
     }
   }
   result ??= installedResult(j, fx, now);
-  recordResult(j.dir, result);
+  recordResult(cwd, result);
   closeJournal(fx, j, result.stage === 'rollback');
 }
 
 export async function automaticUpdate(dir: string, current: string, check: () => Promise<BackgroundResult>, fx: AutoEffects,
-  now: () => number, allowedAge: () => number | undefined): Promise<void> {
-  if (allowedAge() === undefined || profileInstallerActive(dir) || profileInstallerActive(fx.consentHome(), '.orcacompass-install')) return;
+  now: () => number, allowedAge: () => number | undefined, callerConfigs: string[] = []): Promise<void> {
+  if (allowedAge() === undefined || profileInstallerActive(dir) || profileInstallerActive(accountLockDir(fx.consentHome()))) return;
   const waiter = tryLock(join(dir, 'update-waiter.lock'), installLockOptions);
   if (!waiter) return;
   let locks: Held[] | undefined;
@@ -172,11 +171,29 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
   const set = (patch: Partial<AutoState>) => changeAuto(dir, a => ({ ...a, ...patch }));
   const defer = (reason: string) => set({ phase: 'deferred', reason });
   try {
-    if (readJournal(fx)) {
+    if (existsSync(journalPath(fx))) {
       locks = installGroup(dir, fx.root, fx.consentHome, 'automatic');
       if (!locks || permit() === undefined) return;
-      const prior = readJournal(fx);
-      if (prior) await recover(prior, dir, fx, now);
+      const path = journalPath(fx);
+      let recoveryPath = path;
+      try {
+        let prior: Journal | undefined;
+        try { prior = readJournal(fx); }
+        catch (e) {
+          const aside = path + '.unreadable-' + randomUUID();
+          renameSync(path, aside);
+          recoveryPath = aside;
+          throw Error(`Moved unreadable update journal aside: ${(e as Error).message}`);
+        }
+        if (prior) await recover(prior, dir, fx, now);
+        return;
+      } catch (e) {
+        set({ recoveryError: { at: now(), path: recoveryPath, message: clipMessage((e as Error).message) } });
+      }
+      releaseInstall(locks);
+      locks = undefined;
+      // A recovery error must not silence release checks. Leave any further swap to a later worker.
+      await check();
       return;
     }
     const retry = readUpdateState(dir).automatic?.failures?.lookup;
@@ -191,7 +208,8 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
       const { lookup: _lookup, ...failures } = a.failures ?? {};
       return { ...a, failures, reason: undefined };
     });
-    if (paused(dir, current)) return;
+    const installed = diskVersion(fx);
+    if (installed && paused(dir, installed)) return;
     const candidate = lookup.latest;
     if (!candidate || !isNewerStable(candidate, current)) {
       set({ candidate: undefined, phase: 'idle', reason: undefined });
@@ -209,7 +227,7 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
     let previous = current;
     let result: AutoResult;
     try {
-      const app = await installation(dir, fx);
+      const app = await installation(dir, fx, callerConfigs);
       set({ root: fx.root, eligible: app.eligible, eligibilityReason: app.eligible ? undefined : app.reason });
       if (!app.eligible) {
         if (app.failure) throw Error(app.reason);
@@ -243,7 +261,7 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
         const nextIntegrity = await stage(nextFile, m, candidate, fx);
         journal.integrity = await stage(join(folder, 'previous.tgz'), m, previous, fx);
         step = 'recheck';
-        const checked = await installation(dir, fx);
+        const checked = await installation(dir, fx, callerConfigs);
         if (!checked.eligible) {
           set({ eligible: false, eligibilityReason: checked.reason });
           if (checked.failure) throw Error(checked.reason);

@@ -77,17 +77,39 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('manual commands without automatic updates', () => {
+  const emptyNpm = async () => ({ code: 0, stdout: '{}', stderr: '' });
+  it('holds account locks only for the global package step', async () => {
+    fx.consentHome = () => home;
+    const locked: string[] = [];
+    const r = await invoke(['install', '--yes'], { install: { run: emptyNpm, interactive: async cmd => {
+      if (existsSync(join(home, '.orcacompass', 'locks', 'install.lock'))) locked.push(cmd);
+      expect(readdirSync(home).filter(p => p.endsWith('.lock'))).toEqual([]);
+      return 0;
+    } } });
+    expect(r.code).toBe(0);
+    expect(locked).toEqual(['npm']);
+  });
+  it.each(['install', 'update', 'uninstall'])('%s continues silently if the OS account home is unavailable', async command => {
+    fx.consentHome = () => { throw Error('no account folder'); };
+    const r = await invoke([command, '--global', '--yes'], { install: {
+      run: async (_cmd, args) => ({ code: 0, stdout: args[0] === 'view' ? JSON.stringify(old) : args.includes('list') ? '[]' : '{}', stderr: '' }),
+      interactive: async () => 0,
+    } });
+    expect(r).toMatchObject({ code: 0, err: '' });
+  });
   it.each(['install', 'update', 'uninstall'])('%s leaves a missing cache absent', async command => {
     rmSync(dir, { recursive: true });
-    const deps = { install: { interactive: async () => 0, run: async () => ({ code: 0, stdout: JSON.stringify(old), stderr: '' }) } };
-    const args = [command, '--yes', '--skill-only'];
+    const deps = { install: { interactive: async () => 0, run: async (_cmd: string, args: string[]) =>
+      ({ code: 0, stdout: args[0] === 'view' ? JSON.stringify(old) : args.includes('list') ? '[]' : '{}', stderr: '' }) } };
+    const args = [command, '--global', '--yes'];
     expect((await invoke(args, deps)).code).toBe(0);
     expect(existsSync(dir)).toBe(false);
   });
   it.each(['install', 'update', 'uninstall'])('%s continues with one diagnostic for an unusable lock', async command => {
     rmSync(dir, { recursive: true });
-    const deps = { install: { interactive: async () => 0, run: async () => ({ code: 0, stdout: JSON.stringify(old), stderr: '' }) } };
-    const args = [command, '--yes', '--skill-only'];
+    const deps = { install: { interactive: async () => 0, run: async (_cmd: string, args: string[]) =>
+      ({ code: 0, stdout: args[0] === 'view' ? JSON.stringify(old) : args.includes('list') ? '[]' : '{}', stderr: '' }) } };
+    const args = [command, '--global', '--yes'];
     writeFileSync(dir, 'keep');
     const result = await invoke(args, deps);
     expect(result.code).toBe(0);
@@ -100,8 +122,16 @@ describe('manual commands without automatic updates', () => {
     const path = join(dir, 'install.lock');
     writeFileSync(path, variant === 'empty' ? '' : JSON.stringify({ pid: process.pid, host: hostname(), purpose: 'manual' }));
     utimesSync(path, new Date(now - 301_000), new Date(now - 301_000));
-    expect((await invoke(['install', '--skill-only', '--yes'], { install: { interactive: async () => 0 } })).code).toBe(0);
+    expect((await invoke(['install', '--yes'], { install: { run: emptyNpm, interactive: async () => 0 } })).code).toBe(0);
     expect(existsSync(path)).toBe(false);
+  });
+  it('finishes full removal quietly with a non-directory account settings path', async () => {
+    fx.consentHome = () => home;
+    writeFileSync(join(home, '.orcacompass'), 'preserve');
+    const r = await invoke(['uninstall', '--global', '--yes'], { install: {
+      run: async () => ({ code: 0, stdout: '[]', stderr: '' }), interactive: async () => 0,
+    } });
+    expect(r).toMatchObject({ code: 0, err: '' });
   });
   it('revokes consent even when a damaged config prevents reading the saved mode', async () => {
     await invoke(['auto-update','enable','--accept-risk']);
@@ -121,6 +151,95 @@ describe('manual commands without automatic updates', () => {
 describe('automatic update safeguards', () => {
   const seed = (automatic: object, latest = next) => writeFileSync(join(dir, 'update.json'), JSON.stringify({ latest, automatic }));
   const fail = () => ({ kind: 'failed', from: old, version: next, at: now, stage: 'install', error: 'old error', count: 1 });
+  it('preserves an installed notice for a later matching reader', () => {
+    seed({ pending: [{ ...fail(), kind: 'installed', stage: 'complete' }] });
+    claimNotice(dir, old, () => now);
+    expect(claimNotice(dir, next, () => now)?.kind).toBe('installed');
+  });
+  it.each([old, next])('displays complete rollback repair to %s without trusting cached prose', async reader => {
+    seed({ pending: [{ ...fail(), stage: 'rollback', error: 'untrusted diagnostic', repair: 'untrusted repair' }] });
+    const notice = claimNotice(dir, reader, () => now);
+    expect(notice?.kind).toBe('failed');
+    expect(notice?.message).toContain('npm install -g orcacompass@latest');
+    expect(notice?.message).not.toContain('untrusted');
+  });
+  it('shows the verified backup without truncation and identifies its shell', async () => {
+    const node = fx.node;
+    fx.node = async (...args) => { if (args[0][1] === '--help') throw Error('e'.repeat(700)); return node(...args); };
+    await run();
+    const notice = JSON.parse((await invoke(['route', '--tier', 'daily', '--dry-run', '--json'], { ...fakeDeps, update: { env: {} } })).out).update;
+    expect(notice.message).toContain(process.platform === 'win32' ? 'PowerShell' : 'POSIX shell');
+    expect(notice.message).toContain("previous.tgz'");
+    expect(readFileSync(join(dir, 'update.json'), 'utf8')).not.toContain('npm install -g');
+    claimNotice(dir, old, () => now);
+    const inspect = async () => JSON.parse((await invoke(['status', '--json'], { ...fakeDeps, update: { env: {} } })).out).update;
+    expect((await inspect()).automatic.lastResult.repair).toContain("previous.tgz'");
+    const backup = readdirSync(dir).find(name => name.startsWith('install-'))!;
+    writeFileSync(join(dir, backup, 'previous.tgz'), 'changed');
+    expect((await inspect()).automatic.lastResult.repair).toBe('npm install -g orcacompass@latest');
+  });
+  it('observes the package on disk when an older route finishes after the swap', async () => {
+    await invoke(['auto-update', 'enable', '--accept-risk']);
+    await run();
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ version: next }));
+    const out = JSON.parse((await invoke(['route', '--tier', 'daily', '--json'], { ...fakeDeps, update: { env: {} } })).out);
+    expect(out.update?.message ?? '').not.toMatch(/paused/);
+    expect(state()?.highest).toBe(next);
+    expect(state()?.pausedAt).toBeUndefined();
+  });
+  it('restores the version baseline after observing a candidate that fails its test', async () => {
+    const node = fx.node;
+    fx.node = async (...args) => {
+      if (args[0][1] === '--help' && installed === next) {
+        seed({ highest: next });
+        throw Error('bad candidate');
+      }
+      return node(...args);
+    };
+    await run();
+    expect(state()?.highest).toBe(old);
+  });
+  it('gives a deliberate downgrade its own notice without an upgrade command', () => {
+    seed({ highest: next, pausedAt: old, pauseNotice: true, reason: 'Paused' });
+    const notice = claimNotice(dir, old, () => now);
+    expect(notice).toMatchObject({ kind: 'paused', latest: null });
+    expect(notice?.command).toBeUndefined();
+    expect(updates.noticeLine(notice!)).not.toContain('To update');
+  });
+  it('quarantines an empty journal and continues the registry check', async () => {
+    fx.consentHome = () => home;
+    journals.startJournal(fx, dir, prefix, old, next);
+    const folder = join(home, '.orcacompass', 'recovery');
+    const file = join(folder, readdirSync(folder)[0]!);
+    writeFileSync(file, '');
+    const lookup = vi.fn(async () => ({ ...answer, latest: old }));
+    await automaticUpdate(dir, old, lookup, fx, () => now, () => 72);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(existsSync(file)).toBe(false);
+    expect(dirname(state()!.recoveryError!.path)).toBe(folder);
+    expect(existsSync(state()!.recoveryError!.path)).toBe(true);
+  });
+  it('tests an interrupted install in the surviving profile when the previous cache was removed', async () => {
+    fx.consentHome = () => home;
+    const previous = join(home, 'deleted-cache');
+    mkdirSync(previous);
+    const j = journals.startJournal(fx, previous, prefix, old, next);
+    journals.saveJournal(fx, { ...j, phase: 'swap' });
+    rmSync(previous, { recursive: true });
+    installed = next;
+    await run();
+    expect(state()?.lastResult?.kind).toBe('installed');
+    expect(existsSync(previous)).toBe(false);
+  });
+  it.each(['userconfig', 'globalconfig'])('checks caller-selected npm %s before enabling', async key => {
+    const selected = join(home, 'company.npmrc');
+    const node = fx.node;
+    fx.node = async (...args) => args[0].includes('registry') && args[0].includes('--' + key + '=' + selected)
+      ? 'https://mirror.invalid/' : node(...args);
+    const deps = { update: { env: { ['NpM_CoNfIg_' + key]: selected } } };
+    expect(JSON.parse((await invoke(['auto-update', '--json'], deps)).out).eligible).toBe(false);
+    expect((await invoke(['auto-update', 'enable', '--accept-risk'], deps)).code).toBe(1);
+  });
   it('clears lookup failures on a current release and skips all npm eligibility calls', async () => {
     seed({ failures: { lookup: { count: 2, next: now - 1 } } });
     await automaticUpdate(dir, old, async () => ({ ...answer, latest: old }), fx, () => now, () => 72);
@@ -152,8 +271,9 @@ describe('automatic update safeguards', () => {
     expect(folder).toBeTruthy();
     const file = join(dir, folder!, 'previous.tgz');
     expect(readFileSync(file)).toEqual(bytes);
-    expect(state()?.lastResult?.error).toContain('npm install -g --offline --ignore-scripts');
-    expect(state()?.lastResult?.error).toContain(file);
+    const advice = journals.repairAdvice(fx, state()!.lastResult!);
+    expect(advice).toContain('npm install -g --offline --ignore-scripts');
+    expect(advice).toContain(file);
   });
   it('gives a second consenting profile no opportunity to stage the same package', async () => {
     const other = join(home, 'other');
@@ -177,7 +297,7 @@ describe('automatic update safeguards', () => {
     const node = fx.node;
     let result;
     fx.node = async (...args) => {
-      if (args[0][1] === 'install') result = await invoke(['install', '--skill-only', '--yes'], { cacheDir: other, install: { interactive: async () => 0 } });
+      if (args[0][1] === 'install') result = await invoke(['install', '--yes'], { cacheDir: other, install: { interactive: async () => 0 } });
       return node(...args);
     };
     await run();
@@ -192,7 +312,8 @@ describe('automatic update safeguards', () => {
     const recover = () => automaticUpdate(dir, next, async () => 'answered', fx, () => now, () => 72);
     try {
       await expect(run()).rejects.toThrow('disk full');
-      await expect(recover()).rejects.toThrow('disk full');
+      await recover();
+      expect(state()?.recoveryError?.message).toContain('disk full');
       expect(swaps).toEqual(['next.tgz']);
     } finally { save.mockRestore(); }
     await recover();
@@ -278,7 +399,7 @@ describe('automatic update safeguards', () => {
     expect(consented(dir, fx)).toBe(false);
     expect(loadConfig().update.mode).toBe('notify');
   });
-  it('invalidates other receipts for the removed global package', async () => {
+  it.each(['ordinary', 'linked root', 'damaged config'])('invalidates other receipts after uninstall with %s', async variant => {
     const other = join(home, 'profile-b');
     mkdirSync(other);
     await invoke(['auto-update', 'enable', '--accept-risk']);
@@ -290,8 +411,11 @@ describe('automatic update safeguards', () => {
     await invoke(['auto-update', 'enable', '--accept-risk']);
     expect(consented(otherDir, fx)).toBe(true);
     vi.stubEnv('ORCACOMPASS_HOME', home);
+    const npmRoot = variant === 'linked root' ? join(home, 'linked-modules') : dirname(root);
+    if (variant === 'linked root') symlinkSync(dirname(root), npmRoot, 'junction');
+    if (variant === 'damaged config') writeFileSync(config, '{');
     await invoke(['uninstall', '--global', '--yes'], {
-      install: { run: async (_cmd, args) => ({ code: 0, stdout:args[0] === 'root' ? dirname(root) : '[]', stderr: '' }), interactive:async () => 0 },
+      install: { run: async (_cmd, args) => ({ code: 0, stdout:args[0] === 'root' ? npmRoot : '[]', stderr: '' }), interactive:async () => 0 },
     });
     vi.stubEnv('ORCACOMPASS_HOME', other);
     expect(consented(otherDir, fx)).toBe(false);
@@ -299,8 +423,10 @@ describe('automatic update safeguards', () => {
   it('remembers a manually installed CLI seen between scheduled checks and reports a downgrade immediately', async () => {
     await invoke(['auto-update', 'enable', '--accept-risk']);
     const deps = { ...fakeDeps, update: { env: {}, version: next } };
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ version: next }));
     await invoke(['prefer', '--json'], deps);
     expect(state()?.highest).toBe(next);
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ version: old }));
     const lower = { ...deps, update: { env: {}, version: old } };
     const status = JSON.parse((await invoke(['status','--json'], lower)).out).update;
     expect(status.automatic.reason).toMatch(/older/);
@@ -656,15 +782,21 @@ describe('waiting, exclusion and recovery', () => {
     expect(acquireInstall(dir, legacyChild.content)).toBeUndefined();
     unlock(legacyChild);
   });
-  it('update forwards the lock through npx; the new install and pre-lock parents both work', async () => {
+  it('the delegated npx installer takes the lock only when it changes the package', async () => {
     let handed = false;
     const deps = { run: async () => ({ code: 0, stderr: '', stdout: JSON.stringify(next) }),
       interactive: async (_cmd: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
         expect(args).toContain('install');
         const token = opts?.env?.ORCACOMPASS_INSTALL_HANDOVER;
-        expect(token).toBeTruthy();
-        vi.stubEnv('ORCACOMPASS_INSTALL_HANDOVER', token);
-        const result = await invoke(['install', '--skill-only', '--yes'], { install: { interactive: async () => 0 } });
+        expect(token).toBeUndefined();
+        expect(existsSync(join(dir, 'install.lock'))).toBe(false);
+        const result = await invoke(['install', '--yes'], { install: {
+          run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+          interactive: async cmd => {
+            expect(existsSync(join(dir, 'install.lock'))).toBe(cmd === 'npm');
+            return 0;
+          },
+        } });
         expect(result.code).toBe(0);
         handed = true;
         return 0;
@@ -736,7 +868,8 @@ describe('waiting, exclusion and recovery', () => {
     if (fault === 'offline') await automaticUpdate(dir, old, async () => ({ ok: false, error: fault, recorded: true, at: now }), fx, () => now, () => 72);
     else await run();
     expect(state()?.lastResult).toMatchObject({ kind: 'failed', stage, count: 1, at: now, nextAttemptAt: now + day, error: expect.any(String) });
-    if (stage !== 'lookup') expect(claimNotice(dir, old, () => now)).toMatchObject({ kind: 'failed', command: { global: expect.stringContaining('update') } });
+    if (stage === 'rollback') expect(claimNotice(dir, old, () => now)?.message).toContain('npm install -g orcacompass@latest');
+    else if (stage !== 'lookup') expect(claimNotice(dir, old, () => now)).toMatchObject({ kind: 'failed', command: { global: expect.stringContaining('update') } });
     expect(claimNotice(dir, old, () => now)).toBeUndefined();
     expect(protectedFiles.map(file => readFileSync(file))).toEqual(before);
     const leftovers = readdirSync(dir);

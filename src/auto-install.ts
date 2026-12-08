@@ -28,6 +28,13 @@ function sameRegistry(value: string, registry: string): boolean {
   try { return new URL(value).href === new URL(registry).href; } catch { return false; }
 }
 
+export function diskVersion(fx: AutoEffects): string | undefined {
+  try {
+    const version = JSON.parse(readSmallFile(join(fx.root, 'package.json')) ?? '').version;
+    if (typeof version === 'string' && isStableVersion(version)) return version;
+  } catch { /* the entry can briefly disappear during replacement */ }
+}
+
 export function networkPolicy(env: NodeJS.ProcessEnv, registry: string): string | undefined {
   for (const [key, value] of Object.entries(env)) {
     if (!value) continue;
@@ -35,6 +42,14 @@ export function networkPolicy(env: NodeJS.ProcessEnv, registry: string): string 
     if (/^(https?_proxy|all_proxy|npm_config_(https?[-_]proxy|proxy|ca(file)?)|node_extra_ca_certs|ssl_cert_(file|dir))$/i.test(key))
       return 'The caller configured a proxy or custom certificate authority';
   }
+}
+
+/** Only read-only npm queries receive these selectors. Resolve them before the worker changes cwd. */
+export function callerConfigArgs(env: NodeJS.ProcessEnv): string[] {
+  return Object.entries(env).flatMap(([key, value]) => {
+    const name = /^npm_config_(userconfig|globalconfig)$/i.exec(key)?.[1]?.toLowerCase();
+    return name && value ? ['--' + name + '=' + resolve(value)] : [];
+  });
 }
 
 export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -120,7 +135,7 @@ export function consent(dir: string, enabled: boolean, fx: AutoEffects): void {
   try { path = receipt(dir, fx); }
   catch (e) { if (!enabled) return; throw e; }
   if (!enabled) {
-    try { unlinkSync(path); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    try { unlinkSync(path); } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e; }
     return;
   }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -136,15 +151,17 @@ export function consent(dir: string, enabled: boolean, fx: AutoEffects): void {
 /** Other profiles can point at the same prefix. Run npm only when other grants exist;
  * the executable doing the uninstall may itself have been loaded by npx. */
 export async function revokePackageReceipts(fx: AutoEffects, run: Runner): Promise<void> {
-  const directory = join(fx.consentHome(), '.orcacompass', 'consent');
+  let directory: string;
+  try { directory = join(fx.consentHome(), '.orcacompass', 'consent'); }
+  catch { return; }
   let names: string[];
   try { names = readdirSync(directory).filter(n => /^[0-9a-f]{64}$/.test(n)); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
+  catch (e) { if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return; throw e; }
   if (!names.length) return;
   const result = await run('npm', ['root', '-g']);
   const root = result.stdout.trim();
   if (result.code !== 0 || !isAbsolute(root)) throw new Error('Cannot identify the removed global package to revoke other profiles’ receipts');
-  const target = join(root, 'orcacompass');
+  const target = join(realpathSync(root), 'orcacompass');
   for (const name of names) {
     const file = join(directory, name);
     const value = readSmallFile(file);
@@ -164,7 +181,18 @@ export function layoutReason(root: string): string | undefined {
 }
 export type Installation = { eligible: true; prefix: string; npm: string } | { eligible: false; reason: string; failure?: boolean };
 
-export async function installation(dir: string, fx: AutoEffects): Promise<Installation> {
+async function npmPolicy(npm: string, dir: string, fx: AutoEffects, selectors: string[]): Promise<string | undefined> {
+  const registry = await fx.node([npm, 'config', 'get', 'registry', '--global', ...selectors], dir, 15_000);
+  if (!sameRegistry(registry, fx.registry)) return 'npm is configured for a different registry';
+  const keys = ['proxy', 'https-proxy', 'ca', 'cafile'];
+  let settings: string;
+  try { settings = await fx.node([npm, 'config', 'get', ...keys, '--global', ...selectors], dir, 15_000); }
+  catch { return 'Cannot verify npm proxy or certificate authority settings'; }
+  const lines = settings.split(/\r?\n/);
+  if (!keys.every(key => lines.includes(key + '=null'))) return 'npm uses a proxy or custom certificate authority';
+}
+
+export async function installation(dir: string, fx: AutoEffects, callerConfigs: string[] = []): Promise<Installation> {
   try {
     const reason = layoutReason(fx.root);
     if (reason) return { eligible: false, reason };
@@ -181,14 +209,18 @@ export async function installation(dir: string, fx: AutoEffects): Promise<Instal
     if (!existsSync(pkg)) return { eligible: false, reason: 'Package is outside this npm global root' };
     if (relative(resolve(root), expected) || lstatSync(pkg).isSymbolicLink() ||
         relative(realpathSync(pkg), realpathSync(fx.root))) return { eligible: false, reason: 'Not the regular package in this npm global root' };
-    const registry = await fx.node([npm, 'config', 'get', 'registry', '--global'], dir, 15_000);
-    if (!sameRegistry(registry, fx.registry)) return { eligible: false, reason: 'npm is configured for a different registry' };
-    const keys = ['proxy', 'https-proxy', 'ca', 'cafile'];
-    let settings: string;
-    try { settings = await fx.node([npm, 'config', 'get', ...keys, '--global'], dir, 15_000); }
-    catch { return { eligible: false, reason: 'Cannot verify npm proxy or certificate authority settings' }; }
-    const lines = settings.split(/\r?\n/);
-    if (!keys.every(key => lines.includes(key + '=null'))) return { eligible: false, reason: 'npm uses a proxy or custom certificate authority' };
+    const policy = await npmPolicy(npm, dir, fx, []);
+    if (policy) return { eligible: false, reason: policy };
+    const changed: string[] = [];
+    for (const selector of callerConfigs) {
+      const eq = selector.indexOf('=');
+      const defaultPath = await fx.node([npm, 'config', 'get', selector.slice(2, eq), '--global'], dir, 15_000);
+      if (!isAbsolute(defaultPath) || relative(defaultPath, selector.slice(eq + 1))) changed.push(selector);
+    }
+    if (changed.length) {
+      const callerPolicy = await npmPolicy(npm, dir, fx, callerConfigs);
+      if (callerPolicy) return { eligible: false, reason: callerPolicy };
+    }
     for (const path of [prefix, root, fx.root, ...(process.platform === 'win32' ? [] : [join(prefix, 'bin')])]) fx.writable(path);
     return { eligible: true, npm, prefix };
   } catch (e) {

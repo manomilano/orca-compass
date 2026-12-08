@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, openSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
+import type { AutoResult } from './update.js';
 import type { AutoEffects } from './auto-install.js';
 import { isStableVersion } from './semver.js';
 import { packageKey } from './system/install-lock.js';
@@ -18,11 +19,10 @@ export interface Journal {
   npmPid?: number;
   startedAt?: number;
 }
-const journalPath = (fx: AutoEffects) => join(fx.consentHome(), '.orcacompass', 'recovery', packageKey(fx.root) + '.json');
+export const journalPath = (fx: AutoEffects) => join(fx.consentHome(), '.orcacompass', 'recovery', packageKey(fx.root) + '.json');
 export const stageFolder = (j: Journal) => join(j.dir, 'install-' + j.id);
 
-export function readJournal(fx: AutoEffects): Journal | undefined {
-  const path = journalPath(fx);
+export function readJournal(fx: AutoEffects, path = journalPath(fx)): Journal | undefined {
   let text: string;
   try { text = readFileSync(path, 'utf8'); }
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
@@ -38,7 +38,9 @@ export function saveJournal(fx: AutoEffects, j: Journal): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temp = path + '.' + randomUUID();
   try {
-    writeFileSync(temp, JSON.stringify(j), { flag: 'wx', mode: 0o600 });
+    const fd = openSync(temp, 'wx', 0o600);
+    try { writeFileSync(fd, JSON.stringify(j)); fsyncSync(fd); }
+    finally { closeSync(fd); }
     renameSync(temp, path);
   } finally { if (existsSync(temp)) unlinkSync(temp); }
 }
@@ -59,19 +61,35 @@ export function closeJournal(fx: AutoEffects, j: Journal, keepBackup: boolean): 
       for (const name of ['next.tgz', 'npm-cache', 'skill.previous']) rmSync(join(folder, name), { force: true, recursive: true });
     } else rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
   }
-  unlinkSync(journalPath(fx));
+  const path = journalPath(fx);
+  if (keepBackup) renameSync(path, path + '.' + j.id + '.repair');
+  else unlinkSync(path);
 }
 
 export function previousFile(j: Journal): string {
   const file = join(stageFolder(j), 'previous.tgz');
-  if (relative(realpathSync(file), file) || !lstatSync(file).isFile() ||
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.size > 64 * 1024 * 1024 || relative(realpathSync(file), file) ||
       'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64') !== j.integrity)
     throw new Error('Staged rollback tarball failed its integrity check');
   return file;
 }
 
 /** A command for the user in PowerShell or a POSIX shell. This process never executes it. */
-export function repairCommand(j: Journal): string {
+export function repairAdvice(fx: AutoEffects, event: AutoResult): string | undefined {
+  try {
+    if (!event.operation || !/^[0-9a-f-]{36}$/.test(event.operation)) return;
+    const j = readJournal(fx, journalPath(fx) + '.' + event.operation + '.repair') ?? readJournal(fx);
+    if (!j || j.id !== event.operation || j.from !== event.from || j.to !== event.version) return;
+    // PowerShell recognizes smart quotes as delimiters. Fall back for those or control characters.
+    const paths = j.prefix + j.dir;
+    if (/[\x00-\x1f\x7f]/u.test(paths) || (process.platform === 'win32' && /[‘’‚‛]/u.test(paths))) return;
+    previousFile(j);
+    return `To restore ${j.from} in ${process.platform === 'win32' ? 'PowerShell' : 'a POSIX shell'}, run ${repairCommand(j)}`;
+  } catch { return; }
+}
+
+function repairCommand(j: Journal): string {
   const quote = (value: string) => "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'";
   return 'npm install -g --offline --ignore-scripts --no-audit --no-fund --prefix ' + quote(j.prefix) + ' ' + quote(join(stageFolder(j), 'previous.tgz'));
 }

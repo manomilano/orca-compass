@@ -20,8 +20,9 @@ export interface InstallOptions {
 
 export interface InstallDeps {
   interactive?: Interactive;
-  /** Delegated only to the npx installer started by update. */
-  handover?: string;
+  /** Exclude other package writers while inspecting and changing the global CLI. */
+  withPackageLock?: (work: () => Promise<number>) => Promise<number>;
+  afterGlobalRemoval?: () => Promise<boolean>;
   /** Reads npm registry and global package metadata. */
   run?: Runner;
   /** The folder that holds this package's package.json and skills/. */
@@ -65,7 +66,7 @@ export async function install(opts: InstallOptions, deps: InstallDeps = {}): Pro
   const log = deps.log ?? (() => {});
   const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
 
-  if (!opts.skillOnly) {
+  const installCli = async () => {
     let existing: string | undefined;
     try {
       existing = await installedVersion(deps.run ?? runCommand);
@@ -88,6 +89,11 @@ export async function install(opts: InstallOptions, deps: InstallDeps = {}): Pro
       }
       log(existing ? `CLI updated from ${existing} to ${version}.` : `CLI ${version} installed.`);
     }
+    return 0;
+  };
+  if (!opts.skillOnly) {
+    const code = await (deps.withPackageLock ? deps.withPackageLock(installCli) : installCli());
+    if (code !== 0) return code;
   }
 
   const skillArgs = ['-y', SKILLS_CLI, 'add', root];
@@ -157,8 +163,7 @@ export async function update(opts: InstallOptions, deps: InstallDeps = {}): Prom
   for (const agent of opts.agents ?? []) args.push('--agent', agent);
   if (opts.skillOnly) args.push('--skill-only');
   log(`Running the latest installer (${latest})...`);
-  const code = await commandResult(deps.interactive ?? runInteractive, 'npx', args,
-    deps.handover ? { env: { ORCACOMPASS_INSTALL_HANDOVER: deps.handover } } : undefined);
+  const code = await commandResult(deps.interactive ?? runInteractive, 'npx', args);
   if (code !== 0) {
     log(`The update did not complete (${code ?? 'no exit code'}). Retry: npx ${args.slice(1).join(' ')}`);
     return 1;
@@ -183,6 +188,11 @@ export async function uninstall(opts: InstallOptions, deps: InstallDeps = {}): P
     log('Skill removal complete. The shared CLI was retained. User config and cache were preserved.');
     return 0;
   }
+  const remove = () => removeGlobalCli(deps, interactive, log);
+  return deps.withPackageLock ? deps.withPackageLock(remove) : remove();
+}
+
+async function removeGlobalCli(deps: InstallDeps, interactive: Interactive, log: (message: string) => void): Promise<number> {
   // skills remove can exit zero after cancellation or an individual removal error.
   // Ask its inventory (including legacy agent folders) before removing the shared CLI.
   try {
@@ -196,15 +206,17 @@ export async function uninstall(opts: InstallOptions, deps: InstallDeps = {}): P
       throw new Error('The global OrcaCompass Skill is still listed; removal may have been cancelled or failed');
     }
   } catch (e) {
-    log(`Cannot confirm Skill removal: ${e instanceof Error ? e.message : String(e)}. The CLI was retained. After resolving Skill removal, run: npm uninstall -g orcacompass. User config and cache were preserved.`);
+    log(`Cannot confirm Skill removal: ${e instanceof Error ? e.message : String(e)}. The CLI was retained. After resolving Skill removal, turn automatic updates off first, then run: npm uninstall -g orcacompass. User config and cache were preserved.`);
     return 1;
   }
   const cliCode = await commandResult(interactive, 'npm', ['uninstall', '-g', 'orcacompass']);
   if (cliCode !== 0) {
-    log(`The Skill was removed, but CLI removal failed (${cliCode ?? 'no exit code'}). Retry: npm uninstall -g orcacompass. User config and cache were preserved.`);
+    log(`The Skill was removed, but CLI removal failed (${cliCode ?? 'no exit code'}). Turn automatic updates off first, then retry: npm uninstall -g orcacompass. User config and cache were preserved.`);
     return 1;
   }
-  log('Global Skill and CLI removed. User config and cache were preserved.');
+  const resetMode = await deps.afterGlobalRemoval?.();
+  log(resetMode ? 'Global Skill and CLI removed. Automatic updates are off. Other user config and cache data were preserved.' :
+    'Global Skill and CLI removed. User config and cache were preserved.');
   return 0;
 }
 

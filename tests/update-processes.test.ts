@@ -46,6 +46,13 @@ const deadPid = (): number => {
 };
 
 describe('separate processes', () => {
+  it.skipIf(!node.typescript)('lets two projects install their Skills concurrently in the same profile', async () => {
+    const projects = ['one', 'two'].map(name => join(dir, name));
+    for (const project of projects) mkdirSync(project);
+    const results = await Promise.all(projects.map((project, i) =>
+      run('skill-only', dir, '0', project, join(projects[1 - i]!, 'entered'))));
+    expect(results).toEqual([0, 0]);
+  });
   it.skipIf(!node.typescript).each(['staging', 'broken', 'replaced', 'manual-upgrade', 'live-child'])('recovers after the worker exits during %s', fault => {
     const home = join(dir,'interrupted');
     const helper = fileURLToPath(new URL('./helpers/interrupt-update.ts', import.meta.url));
@@ -63,7 +70,7 @@ describe('separate processes', () => {
       const path = join(directory, readdirSync(directory)[0]!);
       const journal = JSON.parse(readFileSync(path, 'utf8'));
       expect(journal.npmPid).toBe(process.pid);
-      const guard = join(home, '.orcacompass-install-child.lock');
+      const guard = join(home, '.orcacompass', 'locks', 'install-child.lock');
       const record = JSON.parse(readFileSync(guard, 'utf8'));
       expect(record.pid).toBe(process.pid);
       const gone = deadPid();

@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { holds, lockActive, tryLock, unlock, type Held } from './filelock.js';
 
-// A local live installer may be answering an interactive prompt indefinitely. A dead local
-// PID is reclaimed immediately. A heartbeat distinguishes long waits from reused PIDs.
+// A dead local PID is reclaimed immediately. The heartbeat distinguishes an active install from a reused PID.
 export const installLockOptions = { liveOwnerMaxMs: 5 * 60_000, staleMs: 5 * 60_000, heartbeatMs: 30_000 };
 
 export function acquireInstall(dir: string, handover?: string, purpose: 'manual' | 'update' | 'automatic' = 'manual',
@@ -43,6 +42,24 @@ export function profileInstallerActive(dir: string, base = 'install'): boolean {
   return [base + '.lock', base + '-child.lock'].some(name => lockActive(join(dir, name), installLockOptions));
 }
 
+export function accountLockDir(home: string): string {
+  return join(home, '.orcacompass', 'locks');
+}
+
+function prepareAccountLocks(home: string): string {
+  const base = realpathSync(home);
+  const dir = accountLockDir(base);
+  for (let p = dir; ; p = dirname(p)) {
+    if (existsSync(join(p, '.git'))) throw Error('Account lock folder is in a repository');
+    if (p === dirname(p)) break;
+  }
+  for (const path of [dirname(dir), dir]) {
+    if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 });
+    if (relative(realpathSync(path), path)) throw Error('Linked account lock folder');
+  }
+  return dir;
+}
+
 export function releaseInstall(group: Held[]): void {
   for (const held of group.reverse()) unlock(held);
 }
@@ -66,17 +83,25 @@ export function installGroup(dir: string, root: string, account: () => string, p
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') unavailable(profile, e as Error);
   }
   try {
-    const base = account();
-    paths.push(join(base, '.orcacompass-install.lock'), join(base, '.orcacompass-' + packageKey(root) + '.lock'));
-  } catch (e) { unavailable('account install.lock', e as Error); }
+    const base = prepareAccountLocks(account());
+    paths.push(join(base, 'install.lock'), join(base, packageKey(root) + '.lock'));
+  } catch { if (!warn) return undefined; }
   if (warned && !warn) return undefined;
   for (const path of paths) {
     let error: Error | undefined;
-    const held = acquirePath(path, purpose, handover, e => { error = e; }, group[0]?.content);
+    let held: Held | undefined;
+    let active: string | undefined;
+    // Retry a disappearing owner before diagnosing a conflict or an unavailable path.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      error = undefined;
+      held = acquirePath(path, purpose, handover, e => { error = e; }, group[0]?.content);
+      if (held) break;
+      active = [path, path.replace(/\.lock$/, '-child.lock'), path + '.takeover'].find(file => lockActive(file, installLockOptions));
+      if (active || !warn) break;
+    }
     if (held) { group.push(held); continue; }
-    const active = [path, path.replace(/\.lock$/, '-child.lock'), path + '.takeover'].find(file => lockActive(file, installLockOptions));
-    if (warn && !active) {
-      unavailable(path, error ?? new Error('The lock changed during acquisition'));
+    if (warn && !active && error) {
+      if (path === profile) unavailable(path, error);
       continue;
     }
     releaseInstall(group);
