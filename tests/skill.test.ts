@@ -82,6 +82,18 @@ afterEach(() => {
 });
 
 describe('SKILL.md', () => {
+  it('stamps every route template with the package version and explains the legacy retry', () => {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const routes = commands.filter(command => command.startsWith('orcacompass route '));
+    expect(routes.length).toBeGreaterThan(0);
+    for (const route of routes) {
+      const args = argv(route);
+      expect(args).toContain('--skill');
+      expect(args[args.indexOf('--skill') + 1]).toBe(version);
+    }
+    expect(skill).toMatch(/exits 1\s+with `Unknown option '--skill'` and empty stdout, retry once without\s+`--skill` and its value/);
+  });
+
   it('has the front matter agents load it by', () => {
     const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
     expect(/^name: (.+)$/m.exec(front)?.[1]).toBe('orcacompass');

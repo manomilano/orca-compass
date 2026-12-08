@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { globalVersion, installation, metadata, releaseReason, smoke, stage, swap, type AutoEffects } from './auto-install.js';
 import { LEDGER_FILE, LOCK_FILE, readLedgerState } from './routing/reservations.js';
 import { isNewerStable } from './semver.js';
+import { bundledSkill, refreshUserSkills } from './skill-refresh.js';
 import { holds, unlock, type Held } from './system/filelock.js';
 import { acquireInstall } from './system/install-lock.js';
 import { clipMessage, readUpdateState, transact, type AutoResult, type AutoState, type BackgroundResult, type CheckResult } from './update.js';
@@ -135,6 +136,7 @@ async function installCandidate(dir: string, current: string, lookup: CheckResul
       if (!await waitForQuiet()) return;
     }
     if (performance.now() >= swapDeadline) return defer('Install deadline is too close for a verified swap');
+    const previousSkill = bundledSkill(fx.root);
     step = 'install';
     try {
       await swap(nextFile, app, dir, fx);
@@ -151,7 +153,8 @@ async function installCandidate(dir: string, current: string, lookup: CheckResul
       }
       throw new Error(`Restored and tested ${previous}. ${problem}`);
     }
-    finish({ kind: 'installed', from: previous, version: candidate, at: now(), stage: 'complete', count: 0 });
+    const skillRefresh = refreshUserSkills(fx.consentHome, fx.root, previousSkill);
+    finish({ kind: 'installed', from: previous, version: candidate, at: now(), stage: 'complete', count: 0, skillRefresh });
   } catch (e) {
     const at = now();
     const count = (readUpdateState(dir).automatic?.failures?.[key]?.count ?? 0) + 1;

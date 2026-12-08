@@ -16,6 +16,7 @@ export const WARNING = [
   'On the 0.x line it installs only patches of your current minor version. From 1.0 it stays within your major version.',
   'Only releases from the official npm registry qualify, after the configured public waiting period (72 hours by default).',
   'It waits until no worker is reserved and OrcaCompass has been quiet. A command starting while npm replaces the files can fail once. Repeat it after the swap.',
+  'After a successful install it refreshes existing, unmodified user-level Skill copies. Project Skills are always yours to refresh.',
   'Turn automatic updates off with orcacompass auto-update disable.',
 ].join('\n');
 

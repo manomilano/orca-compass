@@ -36,7 +36,7 @@ Also: `--help` (aliases `help`, `-h`) prints the usage text, and `--version`
 ## Synopsis
 
 ```text
-orcacompass route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]... [--exclude-agent <id>]... [--demand <d>] [--effort <e>] [--use <agent>/<model>] [--dry-run] [--tier-reason <text>] [--json]
+orcacompass route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]... [--exclude-agent <id>]... [--demand <d>] [--effort <e>] [--use <agent>/<model>] [--dry-run] [--tier-reason <text>] [--skill <version>] [--json]
 orcacompass verify --dispatch <id> [--reservation <id>] [--wait <seconds>] [--json]
 orcacompass release --reservation <id> | --dispatch <id> | --all [--outcome completed|cancelled|failed-before-launch] [--json]
 orcacompass rejected [--clear] [--json]
@@ -217,6 +217,7 @@ orcacompass route --need coding=high,agentic=mid,reasoning=low --demand high --a
 | `--need <axes>` | All three axes: `coding`, `agentic`, `reasoning`, each `min`, `low`, `mid`, `high` or `top`; no spaces |
 | `--tier <t>` | Shorthand for equal needs: `light`, `daily`, `advanced`, `frontier`; mutually exclusive with `--need` |
 | `--tier-reason <text>` | Optional nonempty explanation from the coordinator, returned in JSON and text. The Skill keeps routine classification in the tool exchange and explains it in chat on request |
+| `--skill <version>` | Optional SemVer stamp (up to 256 characters) from the Skill the agent loaded. A mismatch can add an update notice. Missing or invalid stamps and equal versions produce no Skill notice. Routing and reservations work the same way. |
 | `--demand <d>` | `low`, `moderate`, `high`, `exceptional`; mapped to an effort through `effortPolicy`. Only models that can apply that effort, or the next higher one they offer, are eligible |
 | `--effort <e>` | Exact effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (`extra-high` is accepted for `xhigh`). Never snapped; routes that cannot apply it are left out |
 | `--agent <id>` | Repeatable. Only these agents. Lifts a last-resort agent's status |
@@ -752,6 +753,15 @@ is not shown again in the other within 7 days. `status` always reports the
 full state instead (see [`status`](#status)), with no advice when updates are
 off.
 
+On a stamped route, `update.skill` can accompany any release notice. It has
+`kind` (`skill-older` or `cli-older`), `version` (the loaded Skill), a
+`message`, and `command.global` and `command.project`. If it is the only
+notice, the enclosing `update.kind` is `skill`, `latest` is `null`, and
+the top-level message and commands refer to the mismatch. The claim tracks
+the last eight CLI/Skill pairs independently of releases, with the same seven-day
+repeat, dry-run preview and off switches. Only the agent knows which file it
+loaded, so `setup` and `status` do not infer or report a Skill mismatch.
+
 ## `update-mode`
 
 Shows or sets whether OrcaCompass looks for new releases and tells you about
@@ -776,7 +786,7 @@ Run `orcacompass auto-update --json` to see the consent state, installation elig
 
 Only regular global npm installations qualify. Linked packages, checkouts, project dependencies, npx caches, other package managers, unwritable prefixes and alternate registries receive notices only. The automatic installer checks the new CLI's version and help, and tests the previous release after rollback. Manual install, update and uninstall share its lock.
 
-A notice's `kind` is `available`, `installed`, or `failed`. Available notices can include a reason the release was skipped. Installed and failed events are delivered once per event. A failed notice includes manual update commands. Its `latest` is `null` if the registry lookup failed before a candidate was known. `status --json` includes `update.automatic` with consent in effect, last checked eligibility and reason, candidate, phase, last result and next retry time. An unknown eligibility is `null`. The first retry is at least one day later, doubling up to seven days. Three failures stop installation attempts for that release. See [configuration](configuration.md#updates) for the timing and accepted swap risk.
+A release notice's `kind` is `available`, `installed`, or `failed`. Available notices can include a reason the release was skipped. Installed and failed events are delivered once per event. An installed notice includes the outcome for existing user-level Skills. A failed notice includes manual update commands. Its `latest` is `null` if the registry lookup failed before a candidate was known. `status --json` includes `update.automatic` with consent in effect, last checked eligibility and reason, candidate, phase, last result (including `skillRefresh` after installation) and next retry time. An unknown eligibility is `null`. The first retry is at least one day later, doubling up to seven days. Three failures stop installation attempts for that release. See [configuration](configuration.md#updates) for the timing and accepted swap risk.
 
 ## `uninstall`
 

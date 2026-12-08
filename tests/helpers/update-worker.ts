@@ -10,7 +10,7 @@ import { backgroundCheck, BACKGROUND_COMMAND, claimNotice, scheduleCheck } from 
 //
 //   hook <dir> <startAt> <lookups> <answer> <delayMs>      the check after a command; runs the lookup it started
 //   background <dir> <startAt> <lookups> <answer> <delayMs> <id> <seq> [liveOwnerMaxMs]
-//   notice <dir> <startAt>                                  claims the notice for 0.2.7
+//   notice <dir> <startAt> [stamp]                          claims the notice for 0.2.7
 const [mode, dir, startAt, lookups, answer, delayMs, id, seq, liveOwnerMaxMs] = process.argv.slice(2) as string[];
 
 const fakeNpm: Runner = async () => {
@@ -40,8 +40,9 @@ if (mode === 'hook') {
   process.stdout.write(JSON.stringify({ acquired: Boolean(held) }));
   if (held) unlock(held);
 } else if (mode === 'notice') {
-  const notice = claimNotice(dir!, '0.2.7', Date.now);
-  process.stdout.write(JSON.stringify({ notice: notice?.latest ?? null }));
+  const stamp = process.argv[5];
+  const notice = claimNotice(dir!, '0.2.7', Date.now, undefined, stamp);
+  process.stdout.write(JSON.stringify({ notice: notice?.latest ?? null, skill: notice?.skill?.version }));
 } else {
   process.stderr.write(`unknown mode ${mode}`);
   process.exitCode = 2;

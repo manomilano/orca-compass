@@ -214,6 +214,14 @@ fails, the updated CLI remains installed and you can retry the command.
 For a release that predates the `update` command, use
 `npx orcacompass@latest update` to download a current updater first.
 
+Agents pass the version of the Skill they loaded when they route. If that Skill
+is older than your CLI, refresh it with `orcacompass install --global --yes --skill-only`
+for a user installation, or `orcacompass install --yes --skill-only` from the
+project root. If the Skill is newer, use the CLI update command in the notice.
+With automatic updates enabled, a verified CLI upgrade also refreshes existing
+user-level copies that still match the previous release. Edited copies and
+project copies stay under your control.
+
 ### Uninstall
 
 Local uninstall keeps the shared CLI because other projects may use it.

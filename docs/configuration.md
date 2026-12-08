@@ -236,6 +236,17 @@ For a regular, writable global npm installation, the background worker reads npm
 
 The stable latest release must be newer than both installed and running versions, satisfy the Node engine range, be old enough, and have no deprecation notice. Unknown engine syntax leaves the release available for a manual update. The major must match, and before 1.0 the minor must match too. A reservation or recent ledger activity delays installation. The worker checks every 30 seconds for at most 30 minutes. It waits ten minutes after the triggering command and the ledger's last modification. Read-only commands that leave the ledger unchanged are invisible to that signal. A command starting during npm's in-place replacement can fail once and works when repeated after the swap.
 
+After the upgraded CLI passes its smoke test, the worker compares existing
+`orcacompass/SKILL.md` files in known account-level agent skills folders
+(including `~/.agents/skills` and `~/.claude/skills`) against the previous
+bundled file byte for byte. It replaces matching files locally. Shared links
+are resolved once per target, and targets outside those locations are refused.
+Custom agent homes and project folders require a manual refresh. The installed
+notice reports changed copies and refresh failures. The installer-owned
+`~/.agents/.skill-lock.json` retains its old hash until the next manual
+`orcacompass install --global --yes`, which refreshes the Skill and records
+the current hash. The version stamp used by `route` stays local.
+
 ## Example
 
 A hand-written config (illustrative):

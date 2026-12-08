@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { latestRelease } from './install.js';
-import { isNewerStable, isStableVersion } from './semver.js';
+import { compareVersions, isNewerStable, isStableVersion } from './semver.js';
 import { holds, sleepSync, tryLock, unlock, type Held, type LockOptions } from './system/filelock.js';
 import { runCommand, spawnDetached, type Detach, type Runner } from './system/run.js';
 import type { UpdateConfig, UpdateMode } from './types.js';
@@ -55,6 +55,7 @@ export const BACKGROUND_COMMAND = '__update-check';
 
 /** The commands to tell the user: one for a Skill installed for the user, one for a Skill installed in a project. */
 export const UPDATE_COMMANDS = { global: 'orcacompass update --global --yes', project: 'orcacompass update --yes' } as const;
+export const SKILL_COMMANDS = { global: 'orcacompass install --global --yes --skill-only', project: 'orcacompass install --yes --skill-only' } as const;
 
 export const statePath = (dir: string): string => join(dir, 'update.json');
 export const stateLockPath = (dir: string): string => join(dir, 'update.json.lock');
@@ -104,6 +105,7 @@ export interface AutoResult {
   count: number;
   nextAttemptAt?: number;
   stopped?: boolean;
+  skillRefresh?: string;
 }
 export interface AutoState {
   eligible?: boolean;
@@ -131,6 +133,7 @@ export interface UpdateState {
   lastError?: { at: number; message: string; seq: number };
   /** The releases the user was told about and when, newest first. */
   notified?: { version: string; at: number }[];
+  skillNotified?: { current: string; stamp: string; at: number }[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -192,6 +195,12 @@ export function readUpdateState(dir: string): UpdateState {
       isObj(n) && typeof n.version === 'string' && isStableVersion(n.version) && isTime(n.at) && !seen.has(n.version) && Boolean(seen.add(n.version)));
     if (list.length > 0) s.notified = list.slice(0, NOTIFIED_KEEP).map(({ version, at }) => ({ version, at }));
   }
+  if (Array.isArray(raw.skillNotified)) {
+    s.skillNotified = raw.skillNotified.filter((n): n is NonNullable<UpdateState['skillNotified']>[number] =>
+      isObj(n) && typeof n.current === 'string' && n.current.length <= 256 &&
+      typeof n.stamp === 'string' && n.stamp.length <= 256 && isTime(n.at))
+      .slice(0, NOTIFIED_KEEP).map(({ current, stamp, at }) => ({ current, stamp, at }));
+  }
   if (isObj(raw.automatic)) s.automatic = parseAuto(raw.automatic);
   return s;
 }
@@ -211,6 +220,7 @@ function parseAuto(raw: Record<string, unknown>): AutoState {
         !isTime(v.at) || !isTime(v.count) || typeof v.stage !== 'string') return undefined;
     return { kind: v.kind, from: v.from, version: v.version, at: v.at, count: v.count, stage: clipMessage(v.stage),
       ...(typeof v.error === 'string' && { error: clipMessage(v.error) }),
+      ...(v.kind === 'installed' && typeof v.skillRefresh === 'string' && { skillRefresh: clipMessage(v.skillRefresh) }),
       ...(v.stopped === true && { stopped: true }), ...(isTime(v.nextAttemptAt) && { nextAttemptAt: v.nextAttemptAt }) };
   };
   const last = result(raw.lastResult);
@@ -410,13 +420,20 @@ export async function checkNow(dir: string, run: Runner, now: () => number, lock
 
 // --- telling the user -----------------------------------------------------------------------
 
+interface SkillNotice {
+  kind: 'skill-older' | 'cli-older';
+  version: string;
+  message: string;
+  command: typeof UPDATE_COMMANDS | typeof SKILL_COMMANDS;
+}
 export interface UpdateNotice {
-  kind: 'available' | 'installed' | 'failed';
+  kind: 'available' | 'installed' | 'failed' | 'skill';
   reason?: string;
   current: string;
   latest: string | null;
   message: string;
-  command: typeof UPDATE_COMMANDS;
+  command: SkillNotice['command'];
+  skill?: SkillNotice;
 }
 
 export const noticeMessage = (current: string, latest: string): string =>
@@ -431,11 +448,12 @@ export const availableUpdate = (state: UpdateState, current: string): string | u
  * release shown before (kept in a short history) is not shown again within that time, even when `latest`
  * moved away and back. A notice time in the future (the clock was set back) does not hold the notice back.
  */
-export function pendingNotice(state: UpdateState, current: string, now: number, installationReason?: string): UpdateNotice | undefined {
+function releaseNotice(state: UpdateState, current: string, now: number, installationReason?: string): UpdateNotice | undefined {
   const event = state.automatic?.pending?.[0];
   if (event) return {
     kind: event.kind, current, latest: event.version, command: UPDATE_COMMANDS,
-    message: event.kind === 'installed' ? `OrcaCompass updated itself from ${event.from} to ${event.version}.` :
+    message: event.kind === 'installed' ? `OrcaCompass updated itself from ${event.from} to ${event.version}.` +
+      (event.skillRefresh ? ` ${event.skillRefresh} Project Skills are refreshed manually with ${SKILL_COMMANDS.project} from the project root.` : '') :
       `Automatic update failed at ${event.stage}: ${clipMessage(event.error ?? 'unknown error')}.${event.stopped ? ' Automatic attempts for this release have stopped.' : ''}`,
   };
   const latest = availableUpdate(state, current);
@@ -446,23 +464,44 @@ export function pendingNotice(state: UpdateState, current: string, now: number, 
   return { kind: 'available', current, latest, message: noticeMessage(current, latest) + (reason ? ' ' + reason : ''), ...(reason && { reason }), command: UPDATE_COMMANDS };
 }
 
+export function pendingNotice(state: UpdateState, current: string, now: number, installationReason?: string, stamp?: string): UpdateNotice | undefined {
+  const release = releaseNotice(state, current, now, installationReason);
+  if (!stamp || stamp.length > 256 || stamp.trim() !== stamp) return release;
+  let order: number;
+  try { order = compareVersions(stamp, current); } catch { return release; }
+  if (!order) return release;
+  const shown = state.skillNotified?.find(n => n.current === current && n.stamp === stamp);
+  if (shown && shown.at <= now + CLOCK_SLACK_MS && now - shown.at < NOTICE_REPEAT_MS) return release;
+  const skill: SkillNotice = order < 0
+    ? { kind: 'skill-older', version: stamp, message: `The Skill this agent loaded (${stamp}) is older than the CLI (${current}).`, command: SKILL_COMMANDS }
+    : { kind: 'cli-older', version: stamp, message: `The CLI (${current}) is older than the Skill this agent loaded (${stamp}).`, command: UPDATE_COMMANDS };
+  return { ...(release ?? { kind: 'skill', current, latest: null, message: skill.message, command: skill.command }), skill };
+}
+
 /**
  * Claims the pending notice in one transaction: records it as shown and returns it. Of several commands that
  * find the same notice pending, one gets it. Nothing when the claim cannot be recorded: the notice is then
  * not shown, and stays pending for a later command.
  */
-export function claimNotice(dir: string, current: string, now: () => number, installationReason?: string): UpdateNotice | undefined {
+export function claimNotice(dir: string, current: string, now: () => number, installationReason?: string, stamp?: string): UpdateNotice | undefined {
   const t = transact(dir, (s) => {
     const at = now();
-    const notice = pendingNotice(s, current, at, installationReason);
+    const notice = pendingNotice(s, current, at, installationReason, stamp);
     if (!notice) return { result: undefined };
     const notified = notice.latest === null ? s.notified : [{ version: notice.latest, at }, ...(s.notified ?? []).filter((n) => n.version !== notice.latest)].slice(0, NOTIFIED_KEEP);
-    const automatic = notice.kind === 'available' ? s.automatic : { ...s.automatic, pending: s.automatic?.pending?.slice(1) };
-    return { next: { ...s, notified, automatic }, result: notice };
+    const automatic = notice.kind === 'installed' || notice.kind === 'failed' ? { ...s.automatic, pending: s.automatic?.pending?.slice(1) } : s.automatic;
+    const skill = notice.skill;
+    const skillNotified = skill ? [{ current, stamp: skill.version, at },
+      ...(s.skillNotified ?? []).filter(n => n.current !== current || n.stamp !== skill.version)].slice(0, NOTIFIED_KEEP) : s.skillNotified;
+    return { next: { ...s, notified, automatic, skillNotified }, result: notice };
   });
   return t.ok ? t.result : undefined;
 }
 
 /** The notice as one line of text output. */
-export const noticeLine = (n: UpdateNotice): string =>
-  n.kind === 'installed' ? `update: ${n.message}` : `update: ${n.message} To update, run \`${n.command.global}\` (Skill installed for your user) or \`${n.command.project}\` from the project root (Skill installed in a project).`;
+export function noticeLine(n: UpdateNotice): string {
+  const advice = (command: SkillNotice['command']) =>
+    `To update, run \`${command.global}\` (Skill installed for your user) or \`${command.project}\` from the project root (Skill installed in a project).`;
+  const line = `update: ${n.message}` + (n.kind === 'installed' ? '' : ' ' + advice(n.command));
+  return n.skill && n.kind !== 'skill' ? `${line} ${n.skill.message} ${advice(n.skill.command)}` : line;
+}

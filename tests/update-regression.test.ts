@@ -137,6 +137,43 @@ async function workflow(m: Machine): Promise<Record<string, Result>> {
 }
 
 describe('the update check does not change routing, verifying, releasing or status', () => {
+  it.each([
+    ['0.2.6', 'skill-older'], ['0.2.8', 'cli-older'], ['0.2.7-rc.1', 'skill-older'],
+    [CURRENT, undefined], ['0.2.7+build.1', undefined], [undefined, undefined],
+    ['invalid', undefined], ['0.02.7', undefined], ['0.2.8\n', undefined],
+  ])('route with stamp %j changes only the optional Skill notice', async (stamp, kind) => {
+    const args = ['route', '--tier', 'daily', '--json'];
+    const baseline = await run(args, prepare('notify, nothing new').deps);
+    const m = prepare('notify, nothing new');
+    const result = await run(stamp === undefined ? args : [...args, '--skill', stamp], m.deps);
+    expect(result.code).toBe(0);
+    expect(comparable(result)).toEqual(comparable(baseline));
+    const notice = JSON.parse(result.stdout).update;
+    if (kind) {
+      expect(notice).toMatchObject({ kind: 'skill', current: CURRENT, latest: null, skill: { kind, version: stamp } });
+      expect(notice.skill.command).toEqual(kind === 'skill-older'
+        ? { global: 'orcacompass install --global --yes --skill-only', project: 'orcacompass install --yes --skill-only' }
+        : { global: 'orcacompass update --global --yes', project: 'orcacompass update --yes' });
+    } else expect(notice).toBeUndefined();
+    expect(m.lookups).toBe(0);
+  });
+
+  it('claims release and Skill notices together and throttles the pair across text and JSON', async () => {
+    const m = prepare('notify, newer known');
+    const args = ['route', '--tier', 'daily', '--skill', '0.2.6'];
+    const preview = JSON.parse((await run([...args, '--json', '--dry-run'], m.deps)).stdout).update;
+    expect(preview).toMatchObject({ kind: 'available', latest: '9.9.9', skill: { kind: 'skill-older' } });
+    const text = (await run(args, m.deps)).stderr.filter(line => line.startsWith('update:'));
+    expect(text).toHaveLength(1);
+    expect(text[0]).toContain(preview.message);
+    expect(text[0]).toContain(preview.skill.command.project);
+    expect(JSON.parse((await run([...args, '--json'], m.deps)).stdout).update).toBeUndefined();
+    const other = [...args.slice(0, -1), '0.2.5', '--json'];
+    expect(JSON.parse((await run(other, m.deps)).stdout).update.skill.version).toBe('0.2.5');
+    m.deps.update!.clock = () => NOW + 7 * 24 * HOUR;
+    expect(JSON.parse((await run([...args, '--json'], m.deps)).stdout).update).toEqual(preview);
+    expect(JSON.parse((await run([...args, '--json'], prepare('off').deps)).stdout).update).toBeUndefined();
+  });
   it('gives the same answers with the check off, on with nothing new, and on with a newer release known', async () => {
     const results: Record<Scenario, Record<string, Result>> = {} as never;
     for (const s of SCENARIOS) {

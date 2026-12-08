@@ -226,6 +226,39 @@ function reserve(state: string) {
 }
 
 describe('waiting, exclusion and recovery', () => {
+  it('refreshes with the pre-swap bytes only after the new CLI passed its smoke test', async () => {
+    const source = join(root, 'skills/orcacompass/SKILL.md');
+    const copy = join(home, '.agents/skills/orcacompass/SKILL.md');
+    for (const path of [source, copy]) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'previous');
+    }
+    fx.consentHome = () => home;
+    const node = fx.node;
+    fx.node = async (...args) => {
+      if (args[0][1] === 'install') writeFileSync(source, 'replacement');
+      if (args[0][1] === '--help') expect(readFileSync(copy, 'utf8')).toBe('previous');
+      return node(...args);
+    };
+    await run();
+    expect(readFileSync(copy, 'utf8')).toBe('replacement');
+    expect(state()?.lastResult).toMatchObject({ kind: 'installed', skillRefresh: expect.stringContaining('1 refreshed') });
+    expect(claimNotice(dir, next, () => now)?.message).toContain('orcacompass install --yes --skill-only from the project root');
+  });
+
+  it('records a Skill read failure without rolling back the CLI or failing the installed notice', async () => {
+    const copy = join(home, '.agents/skills/orcacompass/SKILL.md');
+    mkdirSync(dirname(copy), { recursive: true });
+    writeFileSync(copy, 'saved user copy');
+    fx.consentHome = () => home;
+    await run();
+    expect(installed).toBe(next);
+    expect(swaps).toEqual(['next.tgz']);
+    expect(readFileSync(copy, 'utf8')).toBe('saved user copy');
+    expect(state()?.lastResult).toMatchObject({ kind: 'installed', skillRefresh: expect.stringContaining('bundled Skill could not be read') });
+    expect(claimNotice(dir, next, () => now)?.message).toContain('1 could not be refreshed');
+  });
+
   it('reads ledger activity and reservations without modifying or repairing it', () => {
     expect(idleReason(dir, now, 600_000)).toBeUndefined();
     for (const s of ['pending', 'running']) {

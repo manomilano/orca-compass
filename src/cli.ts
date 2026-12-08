@@ -5,7 +5,6 @@ import { LedgerError, type ReleaseOutcome } from './routing/reservations.js';
 import { cacheDir } from './paths.js';
 import { createInterface } from 'node:readline';
 import { autoEffects, childEnvironment, consent, consented, installation, layoutReason, WARNING, type AutoEffects } from './auto-install.js';
-import { automaticUpdate } from './automatic-update.js';
 import { acquireInstall, installBusyReason } from './system/install-lock.js';
 import { unlock } from './system/filelock.js';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -90,7 +89,7 @@ commands:
   uninstall [same options as install]  remove the selected Skill; --global also removes the shared CLI
   route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]...
         [--exclude-agent <id>]... [--demand <low|moderate|high|exceptional>]
-        [--effort <effort>] [--use <agent>/<model>] [--dry-run] [--tier-reason <reason>] [--json]
+        [--effort <effort>] [--use <agent>/<model>] [--dry-run] [--tier-reason <reason>] [--skill <version>] [--json]
                                        pick a route and reserve its quota; --use takes one route as it is,
                                        --dry-run reserves nothing
   verify --dispatch <id> [--reservation <id>] [--wait <seconds>] [--json]
@@ -203,6 +202,7 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
     tier: { type: 'string' },
     need: { type: 'string' },
     'tier-reason': { type: 'string' },
+    skill: { type: 'string' },
     'no-downgrade': { type: 'boolean' },
     agent: { type: 'string', multiple: true },
     'exclude-agent': { type: 'string', multiple: true },
@@ -286,7 +286,7 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   const behind = evidenceBehindWarning(env.evidenceGeneratedAt, deps);
   if (behind) d.warnings.push(behind);
   // Claimed before the output that carries it; a dry run only looks and uses nothing up.
-  const notice = updateNotice(config, deps, !dryRun);
+  const notice = updateNotice(config, deps, !dryRun, v.skill);
   if (v.json) {
     const sources = {
       evidenceSource: env.evidenceSource, catalogSource: env.evidenceSource, scoreSource: env.evidenceSource,
@@ -1333,14 +1333,14 @@ function afterCommand(io: IO, deps: MainDeps): void {
  * The notice for this command's output. With `claim`, it is recorded as shown in the same step, and a notice
  * that cannot be recorded is not returned; without, nothing is written (a dry run). Never throws.
  */
-function updateNotice(config: Config, deps: MainDeps, claim: boolean): UpdateNotice | undefined {
+function updateNotice(config: Config, deps: MainDeps, claim: boolean, stamp?: string): UpdateNotice | undefined {
   try {
     const { mode } = effectiveMode(config.update, updateEnv(deps));
     if (mode === 'off') return undefined;
     const dir = updateDir(deps);
     const clock = updateClock(deps);
     const reason = mode === 'auto' ? layoutReason((deps.update?.automatic ?? autoEffects).root) : undefined;
-    return claim ? claimNotice(dir, currentVersion(deps), clock, reason) : pendingNotice(readUpdateState(dir), currentVersion(deps), clock(), reason);
+    return claim ? claimNotice(dir, currentVersion(deps), clock, reason, stamp) : pendingNotice(readUpdateState(dir), currentVersion(deps), clock(), reason, stamp);
   } catch {
     return undefined;
   }
@@ -1388,7 +1388,7 @@ function updateStatus(config: Config, deps: MainDeps) {
     available: latest !== undefined,
     // Advice only when updates are on: with them off, the facts stay and the orchestrator says nothing.
     ...(availableReason && latest && mode.mode !== 'off' ? { reason: availableReason } : {}),
-    ...(event ? { kind: event.kind, message: event.message, command: event.command } :
+    ...(event ? { kind: event.kind, message: event.message, command: UPDATE_COMMANDS } :
       latest && mode.mode !== 'off' ? { kind: 'available', message: noticeMessage(current, latest) + (availableReason ? ' ' + availableReason : ''), command: UPDATE_COMMANDS } : {}),
     lastCheckAt: state.lastCheckAt ?? null,
     lastAttemptAt: state.lastAttemptAt ?? null,
@@ -1542,8 +1542,10 @@ async function backgroundCommand(args: string[], deps: MainDeps): Promise<number
     code: 0, stderr: '', stdout: await fx.node([fx.npmCli(), ...args], dir, 20_000),
   }) : deps.update?.run ?? updateEffects.run;
   const check = () => backgroundCheck(dir, { id: v.attempt!, seq }, run, updateClock(deps), updateLock(deps));
-  if (v.automatic) await automaticUpdate(dir, currentVersion(deps), check, fx, updateClock(deps), age);
-  else await check();
+  if (v.automatic) {
+    const { automaticUpdate } = await import('./automatic-update.js');
+    await automaticUpdate(dir, currentVersion(deps), check, fx, updateClock(deps), age);
+  } else await check();
   return 0;
 }
 

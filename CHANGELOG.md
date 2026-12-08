@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Report when the Skill an agent loaded is older or newer than the CLI. Verified
+  automatic updates refresh existing, unmodified user-level Skills offline and
+  report the outcome. Project Skills can be refreshed from the project root
+  with `orcacompass install --yes --skill-only`.
+
 - Add `auto-update enable` for explicitly authorized unattended CLI updates. Eligible global npm installations stage verified tarballs, wait for idle workers, test each swap and roll back a failed upgrade. `auto-update disable` restores notices.
 
 - **OrcaCompass tells you when a newer release is out.** At most once a day,

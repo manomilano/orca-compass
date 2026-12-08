@@ -49,7 +49,7 @@ terminal; it asks the same questions.
    when every answer kept the defaults. This creates the config if absent,
    marking setup complete so it is not offered again. Tell the user, in
    plain words, which agents are used, the favorites and limit, and the bans,
-   then one example route per tier (`orcacompass route --tier <tier>`; mention
+   then one example route per tier (`orcacompass route --tier <tier> --skill 0.2.7`; mention
    any warning), and the config file path (`configPath`).
 
 Use the commands above to write the config; never edit the file yourself.
@@ -191,8 +191,12 @@ Ask the user before relaxing or removing their explicit effort requirement.
 2. Make one route call per worker:
 
    ```sh
-   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --tier-reason "Multi-file change with tests and routine judgement." --json
+   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --tier-reason "Multi-file change with tests and routine judgement." --skill 0.2.7 --json
    ```
+
+   Pass this Skill's version from the template on every route. If it exits 1
+   with `Unknown option '--skill'` and empty stdout, retry once without
+   `--skill` and its value. Tell the user their CLI predates this stamped Skill.
 
    `--demand` takes `low`, `moderate`, `high` or `exceptional`. Restrict agents
    with repeated `--agent <id>` or `--exclude-agent <id>`. Use `--effort <e>` only
@@ -431,6 +435,9 @@ After launching the current worker, check the `update` object in `route`,
 - For `failed`, relay the message once and give the manual update command.
 - For `available`, tell the user the running and available versions
   (`update.current` and `update.latest`) and give the update command.
+- When `update.skill` is present, relay its message once and give its
+  `command.global` or `command.project` for the loaded copy. Refresh the
+  Skill only when the user asks.
 
 Use `update.command.global` for a user-level Skill or `update.command.project`
 from the project root for a project Skill. Run a manual update only at the

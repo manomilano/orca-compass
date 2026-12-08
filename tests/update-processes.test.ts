@@ -129,9 +129,10 @@ describe('separate processes', () => {
   it.skipIf(!node.typescript)('of several commands that find the same notice, exactly one carries it', async () => {
     writeState({ lastAttemptAt: NOW, lastCheckAt: NOW, latest: '0.2.9' });
     const start = startAt();
-    const results = await Promise.all(Array.from({ length: 8 }, () => run<{ notice: string | null }>('notice', dir, start)));
+    const results = await Promise.all(Array.from({ length: 8 }, () => run<{ notice: string | null; skill?: string }>('notice', dir, start, '0.2.6')));
     expect(results.filter((r) => r.notice === '0.2.9')).toHaveLength(1);
     expect(results.filter((r) => r.notice === null)).toHaveLength(7);
+    expect(results.filter(r => r.skill)).toEqual([{ notice: '0.2.9', skill: '0.2.6' }]);
     expect(readUpdateState(dir).notified).toEqual([{ version: '0.2.9', at: expect.any(Number) }]);
     expect(existsSync(join(dir, 'update.json.lock'))).toBe(false);
     expect(leftovers()).toEqual([]);
