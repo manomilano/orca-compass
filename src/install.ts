@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compareVersions, versionParts } from './semver.js';
 import { runCommand, runInteractive, type Interactive, type Runner } from './system/run.js';
 
 /** The `skills` installer (vercel-labs/skills) knows each agent's skills folder; the major version is pinned. */
@@ -33,31 +34,6 @@ const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/
 // Limit the workaround to that child; npm and the user's environment stay unchanged.
 const skillProcessOptions = (): Parameters<Interactive>[2] =>
   process.platform === 'win32' ? { env: { DISABLE_TELEMETRY: '1' } } : undefined;
-
-function versionParts(version: string): { core: bigint[]; pre?: string[] } {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(version);
-  if (!match || match[4]?.split('.').some((part) => /^0\d+$/.test(part))) throw new Error(`Invalid package version: ${version}`);
-  return { core: match.slice(1, 4).map(BigInt), pre: match[4]?.split('.') };
-}
-
-/** SemVer precedence, including numeric prerelease identifiers; build metadata does not affect order. */
-function compareVersions(left: string, right: string): number {
-  const a = versionParts(left), b = versionParts(right);
-  for (let i = 0; i < 3; i++) {
-    if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
-  }
-  if (!a.pre || !b.pre) return a.pre ? -1 : b.pre ? 1 : 0;
-  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
-    const x = a.pre[i], y = b.pre[i];
-    if (x === y) continue;
-    if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
-    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
-    if (nx && ny) return BigInt(x) > BigInt(y) ? 1 : -1;
-    if (nx !== ny) return nx ? -1 : 1;
-    return x > y ? 1 : -1;
-  }
-  return 0;
-}
 
 // npm's global metadata excludes the temporary npx copy and project-local installations.
 async function installedVersion(run: Runner): Promise<string | undefined> {
@@ -131,17 +107,36 @@ export async function install(opts: InstallOptions, deps: InstallDeps = {}): Pro
   return 0;
 }
 
+export interface LookupOptions {
+  /** Fail at once instead of letting npm retry, for checks nobody waits on. */
+  noRetries?: boolean;
+  timeoutMs?: number;
+  /** The folder npm runs in; a project's .npmrc there could point it at another registry. */
+  cwd?: string;
+}
+
+/**
+ * The version npm's `latest` tag of OrcaCompass points at, as npm resolves it (registry, proxy and
+ * certificates from the user's npm configuration). Throws when npm fails or the answer is not a version.
+ */
+export async function latestRelease(run: Runner, opts: LookupOptions = {}): Promise<string> {
+  const args = ['view', 'orcacompass', 'dist-tags.latest', '--json', ...(opts.noRetries ? ['--fetch-retries=0'] : [])];
+  const runOpts = { ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}) };
+  const result = await (Object.keys(runOpts).length > 0 ? run('npm', args, runOpts) : run('npm', args));
+  if (result.error || result.code !== 0) throw new Error(result.error || result.stderr.trim() || `npm view exited with ${result.code}`);
+  const latest: unknown = JSON.parse(result.stdout);
+  if (typeof latest !== 'string') throw new Error('The npm latest tag is not a version string');
+  versionParts(latest);
+  return latest;
+}
+
 /** Fetches the latest installer explicitly, even when invoked through an older global CLI. */
 export async function update(opts: InstallOptions, deps: InstallDeps = {}): Promise<number> {
   const log = deps.log ?? (() => {});
   let latest: string;
   let current: string;
   try {
-    const result = await (deps.run ?? runCommand)('npm', ['view', 'orcacompass', 'dist-tags.latest', '--json']);
-    if (result.error || result.code !== 0) throw new Error(result.error || result.stderr.trim() || `npm view exited with ${result.code}`);
-    latest = JSON.parse(result.stdout);
-    if (typeof latest !== 'string') throw new Error('The npm latest tag is not a version string');
-    versionParts(latest);
+    latest = await latestRelease(deps.run ?? runCommand);
     current = JSON.parse(readFileSync(join(deps.packageRoot ?? PACKAGE_ROOT, 'package.json'), 'utf8')).version;
     versionParts(current);
   } catch (e) {

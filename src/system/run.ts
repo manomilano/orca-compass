@@ -11,7 +11,7 @@ export interface RunResult {
 }
 
 /** Runs a command and resolves with its output. Never rejects. */
-export type Runner = (cmd: string, args: string[], opts?: { timeoutMs?: number; env?: NodeJS.ProcessEnv }) => Promise<RunResult>;
+export type Runner = (cmd: string, args: string[], opts?: { timeoutMs?: number; env?: NodeJS.ProcessEnv; cwd?: string }) => Promise<RunResult>;
 
 // cmd.exe has no escape for `"` inside a quoted argument, and it expands `%NAME%` even inside
 // quotes (which could leak an environment variable's value), so refuse both rather than mangle them.
@@ -75,7 +75,7 @@ export const runCommand: Runner = (cmd, args, opts = {}) =>
     // Node looks a bare command up on this PATH. Windows keeps its own "Path" spelling, so it is left alone.
     if (process.platform !== 'win32') env.PATH = searchPath(env.PATH, env);
     const child =
-      line !== undefined ? spawn(line, { shell: true, windowsHide: true, stdio, env }) : spawn(cmd, args, { stdio, env });
+      line !== undefined ? spawn(line, { shell: true, windowsHide: true, stdio, env, cwd: opts.cwd }) : spawn(cmd, args, { stdio, env, cwd: opts.cwd });
     const kill = () => {
       if (line === undefined || child.pid === undefined) {
         child.kill();
@@ -102,6 +102,28 @@ export const runCommand: Runner = (cmd, args, opts = {}) =>
     });
     child.on('close', (code) => finish(code));
   });
+
+/**
+ * Starts a process that outlives this one: detached, without a window, its output discarded, and not
+ * waited for. Returns whether it was started. Never throws.
+ */
+export type Detach = (cmd: string, args: string[], opts: { cwd: string; env?: NodeJS.ProcessEnv }) => boolean;
+
+export const spawnDetached: Detach = (cmd, args, opts) => {
+  try {
+    // No shell: the command is a real executable (Node itself), so its arguments need no quoting.
+    const child = spawn(cmd, args, {
+      cwd: opts.cwd, env: opts.env ? { ...process.env, ...opts.env } : process.env, detached: true, stdio: 'ignore', windowsHide: true,
+    });
+    // A start failure arrives as an event; nobody is waiting for it.
+    child.on('error', () => {});
+    // Neither the child nor its handle may keep this process (which exits through process.exitCode) alive.
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** Runs a command attached to this terminal (its prompts and output reach the user) and resolves with its exit code. */
 export type Interactive = (cmd: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => Promise<number | null>;

@@ -1,0 +1,654 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { main, type MainDeps } from '../src/cli.js';
+import { compareVersions, isNewerStable, versionParts } from '../src/semver.js';
+import type { Detach, Runner } from '../src/system/run.js';
+import {
+  acquireLock, backgroundCheck, BACKGROUND_COMMAND, checkDue, effectiveMode, NOTICE_REPEAT_MS, pendingNotice, readUpdateState, releaseLock, scheduleCheck,
+  statePath, UPDATE_COMMANDS, type UpdateState,
+} from '../src/update.js';
+import { configPath } from '../src/paths.js';
+import { fakeDeps, NOW } from './helpers/fakes.js';
+
+const HOUR = 3_600_000;
+const CURRENT = '0.2.7';
+
+let stdout: string[];
+let stderr: string[];
+const io = { out: (s: string) => stdout.push(s), err: (s: string) => stderr.push(s) };
+const out = () => stdout.join('\n');
+const savedHome = process.env.ORCACOMPASS_HOME;
+let cache: string;
+
+beforeEach(() => {
+  process.env.ORCACOMPASS_HOME = mkdtempSync(join(tmpdir(), 'oc-update-'));
+  cache = join(process.env.ORCACOMPASS_HOME, 'cache');
+  const home = mkdtempSync(join(tmpdir(), 'oc-update-home-'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  stdout = [];
+  stderr = [];
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  if (savedHome === undefined) delete process.env.ORCACOMPASS_HOME;
+  else process.env.ORCACOMPASS_HOME = savedHome;
+});
+
+const writeState = (s: object | string) => {
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(statePath(cache), typeof s === 'string' ? s : JSON.stringify(s));
+};
+const state = (): UpdateState => readUpdateState(cache);
+const rawState = () => JSON.parse(readFileSync(statePath(cache), 'utf8'));
+
+interface Spawned { cmd: string; args: string[]; cwd: string }
+
+/** The fake machine with update checks on: spawns are recorded, npm answers `latest`. */
+function updateDeps(opts: { env?: NodeJS.ProcessEnv; latest?: string; npm?: Runner; now?: number; version?: string } = {}) {
+  const spawned: Spawned[] = [];
+  const npmCalls: { args: string[]; cwd?: string; timeoutMs?: number }[] = [];
+  const spawn: Detach = (cmd, args, o) => {
+    spawned.push({ cmd, args, cwd: o.cwd });
+    return true;
+  };
+  const npm: Runner = opts.npm ?? (async (_cmd, args, o) => {
+    npmCalls.push({ args, cwd: o?.cwd, timeoutMs: o?.timeoutMs });
+    return { code: 0, stdout: JSON.stringify(opts.latest ?? '0.2.8'), stderr: '' };
+  });
+  const deps: MainDeps = {
+    ...fakeDeps,
+    now: opts.now ?? NOW,
+    update: { env: opts.env ?? {}, spawn, run: npm, version: opts.version ?? CURRENT, pid: 4242, alive: () => false },
+  };
+  return { deps, spawned, npmCalls };
+}
+
+async function run(args: string[], deps: MainDeps): Promise<number> {
+  stdout = [];
+  stderr = [];
+  return main(args, io, deps);
+}
+
+// --- versions -------------------------------------------------------------------------------
+
+describe('versions', () => {
+  it('keeps the strict SemVer parser and order the installer used', () => {
+    expect(() => versionParts('1.2')).toThrow();
+    expect(() => versionParts('v1.2.3')).toThrow();
+    expect(() => versionParts('1.2.3-01')).toThrow();
+    expect(compareVersions('1.0.0-rc.1', '1.0.0')).toBe(-1);
+    expect(compareVersions('1.0.0-rc.10', '1.0.0-rc.9')).toBe(1);
+    expect(compareVersions('1.2.3+build', '1.2.3')).toBe(0);
+  });
+
+  it.each([
+    ['0.2.8', '0.2.7', true], ['0.10.0', '0.9.9', true], ['1.0.0', '0.2.7', true],
+    ['0.2.7', '0.2.7', false], ['0.2.6', '0.2.7', false],
+    ['0.3.0-rc.1', '0.2.7', false], ['0.2.8+build', '0.2.7', false], ['latest', '0.2.7', false], ['0.2', '0.2.7', false], ['', '0.2.7', false],
+    // A prerelease build is behind the release of the same numbers.
+    ['0.2.8', '0.2.8-rc.1', true],
+  ])('%s is a stable release newer than %s: %s', (candidate, current, newer) => {
+    expect(isNewerStable(candidate, current)).toBe(newer);
+  });
+});
+
+// --- mode -----------------------------------------------------------------------------------
+
+describe('effectiveMode', () => {
+  const notify = { mode: 'notify', modeSource: 'config' } as const;
+
+  it.each([
+    [{ ORCACOMPASS_UPDATE: 'off' }, 'ORCACOMPASS_UPDATE'], [{ ORCACOMPASS_UPDATE: 'OFF' }, 'ORCACOMPASS_UPDATE'],
+    [{ NO_UPDATE_NOTIFIER: '1' }, 'NO_UPDATE_NOTIFIER'], [{ NO_UPDATE_NOTIFIER: 'false' }, 'NO_UPDATE_NOTIFIER'],
+    [{ CI: 'true' }, 'CI'], [{ CI: '1' }, 'CI'], [{ CI: 'github' }, 'CI'],
+  ])('%j turns checks off', (env, variable) => {
+    expect(effectiveMode(notify, env)).toEqual({ mode: 'off', source: 'environment', variable });
+  });
+
+  it.each([{}, { CI: '' }, { CI: '0' }, { CI: 'false' }, { NO_UPDATE_NOTIFIER: '' }, { ORCACOMPASS_UPDATE: 'notify' }])('%j leaves the mode alone', (env) => {
+    expect(effectiveMode(notify, env)).toEqual({ mode: 'notify', source: 'config' });
+  });
+
+  it.each(['auto', 'notify', 'on', 'AUTO'])('ORCACOMPASS_UPDATE=%s cannot turn on what the config turned off', (value) => {
+    expect(effectiveMode({ mode: 'off', modeSource: 'config' }, { ORCACOMPASS_UPDATE: value })).toEqual({ mode: 'off', source: 'config' });
+    expect(effectiveMode({ mode: 'notify', modeSource: 'default' }, { ORCACOMPASS_UPDATE: value }).mode).toBe('notify');
+  });
+});
+
+// --- state and interval ---------------------------------------------------------------------
+
+describe('the state file', () => {
+  it.each(['', '{"lastAttemptAt": 17', 'null', '[]', '"x"', '{"lastAttemptAt": "yesterday", "latest": "0.3.0-rc.1"}'])('reads %j as no state', (text) => {
+    writeState(text);
+    expect(state()).toEqual({});
+  });
+
+  it('keeps the valid fields of a partly damaged file', () => {
+    writeState({ lastAttemptAt: NOW, lastCheckAt: -1, latest: 'bogus', lastError: { at: NOW, message: 'offline' }, notified: { version: '0.2.8' } });
+    expect(state()).toEqual({ lastAttemptAt: NOW, lastError: { at: NOW, message: 'offline' } });
+  });
+
+  it('replaces a damaged file on the next write and never creates config.json', async () => {
+    writeState('{"lastAtt');
+    const { deps, spawned } = updateDeps();
+    expect(await run(['rejected', '--json'], deps)).toBe(0);
+    expect(spawned).toHaveLength(1);
+    expect(rawState()).toEqual({ lastAttemptAt: NOW });
+    expect(existsSync(configPath())).toBe(false);
+  });
+});
+
+describe('checkDue', () => {
+  it.each([
+    [{}, NOW, true],
+    [{ lastAttemptAt: NOW - 23 * HOUR }, NOW, false],
+    [{ lastAttemptAt: NOW - 24 * HOUR }, NOW, true],
+    [{ lastAttemptAt: NOW - 47 * HOUR }, NOW, false],
+    // The clock was set back: the stored attempt is in the future.
+    [{ lastAttemptAt: NOW + HOUR }, NOW, true],
+  ])('%j at the given time with 24h → due %s (48h interval in one case)', (s, now, due) => {
+    const interval = s.lastAttemptAt === NOW - 47 * HOUR ? 48 : 24;
+    expect(checkDue(s, now, interval)).toBe(due);
+  });
+});
+
+describe('scheduleCheck', () => {
+  const spawnInto = (calls: unknown[]): Detach => (cmd, args, o) => (calls.push({ cmd, args, o }), true);
+
+  it('records the attempt before starting the process in the cache folder', () => {
+    const calls: { args: string[]; o: { cwd: string } }[] = [];
+    const spawn: Detach = (cmd, args, o) => {
+      // The attempt is on disk before the process exists.
+      expect(readUpdateState(cache).lastAttemptAt).toBe(NOW);
+      calls.push({ args, o });
+      return true;
+    };
+    expect(scheduleCheck('notify', 24, { dir: cache, now: NOW, spawn, command: ['node', 'cli.js', BACKGROUND_COMMAND] })).toBe('started');
+    expect(calls).toEqual([{ args: ['cli.js', BACKGROUND_COMMAND, '--attempt', String(NOW)], o: { cwd: cache } }]);
+  });
+
+  it('does nothing when off, reading nothing', () => {
+    const calls: unknown[] = [];
+    expect(scheduleCheck('off', 24, { dir: cache, now: NOW, spawn: spawnInto(calls), command: ['node'] })).toBe('off');
+    expect(calls).toEqual([]);
+    expect(existsSync(statePath(cache))).toBe(false);
+  });
+
+  it('starts no process when the attempt cannot be recorded', () => {
+    const calls: unknown[] = [];
+    // The cache folder is a file: nothing can be written in it.
+    writeFileSync(join(process.env.ORCACOMPASS_HOME!, 'blocked'), '');
+    expect(scheduleCheck('notify', 24, { dir: join(process.env.ORCACOMPASS_HOME!, 'blocked'), now: NOW, spawn: spawnInto(calls), command: ['node'] })).toBe('unrecorded');
+    expect(calls).toEqual([]);
+  });
+});
+
+// --- the hook in main ----------------------------------------------------------------------
+
+describe('the check after a command', () => {
+  it('starts one detached check when due, then none until the interval has passed', async () => {
+    const { deps, spawned, npmCalls } = updateDeps();
+    expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
+    expect(spawned).toEqual([{ cmd: process.execPath, args: [expect.stringMatching(/cli\.(ts|js)$/), BACKGROUND_COMMAND, '--attempt', String(NOW)], cwd: cache }]);
+    // The foreground never asks npm.
+    expect(npmCalls).toEqual([]);
+    expect(state()).toEqual({ lastAttemptAt: NOW });
+
+    for (const now of [NOW + HOUR, NOW + 23 * HOUR]) {
+      expect(await run(['status', '--json'], { ...deps, now })).toBe(0);
+    }
+    expect(spawned).toHaveLength(1);
+    expect(await run(['status', '--json'], { ...deps, now: NOW + 24 * HOUR })).toBe(0);
+    expect(spawned).toHaveLength(2);
+  });
+
+  it('waits a full interval after a failed check, not until the next command', async () => {
+    const { deps, spawned } = updateDeps({ npm: async () => ({ code: null, stdout: '', stderr: '', error: 'timed out after 20000 ms' }) });
+    expect(await run(['rejected'], deps)).toBe(0);
+    // The detached process runs and fails.
+    expect(await run([BACKGROUND_COMMAND, '--attempt', String(NOW)], { ...deps, now: NOW + 1000 })).toBe(0);
+    expect(state()).toEqual({ lastAttemptAt: NOW, lastError: { at: NOW + 1000, message: 'timed out after 20000 ms' } });
+    expect(await run(['rejected'], { ...deps, now: NOW + 2000 })).toBe(0);
+    expect(await run(['rejected'], { ...deps, now: NOW + 23 * HOUR })).toBe(0);
+    expect(spawned).toHaveLength(1);
+    expect(await run(['rejected'], { ...deps, now: NOW + 24 * HOUR })).toBe(0);
+    expect(spawned).toHaveLength(2);
+  });
+
+  it('checks again when the last attempt is in the future, and resets it', async () => {
+    writeState({ lastAttemptAt: NOW + 100 * HOUR });
+    const { deps, spawned } = updateDeps();
+    expect(await run(['rejected'], deps)).toBe(0);
+    expect(spawned).toHaveLength(1);
+    expect(state().lastAttemptAt).toBe(NOW);
+    expect(await run(['rejected'], { ...deps, now: NOW + HOUR })).toBe(0);
+    expect(spawned).toHaveLength(1);
+  });
+
+  it('follows the configured interval', async () => {
+    writeFileSync(configPath(), JSON.stringify({ update: { checkIntervalHours: 72 } }));
+    writeState({ lastAttemptAt: NOW - 48 * HOUR });
+    const { deps, spawned } = updateDeps();
+    expect(await run(['rejected'], deps)).toBe(0);
+    expect(spawned).toHaveLength(0);
+    expect(await run(['rejected'], { ...deps, now: NOW + 24 * HOUR })).toBe(0);
+    expect(spawned).toHaveLength(1);
+  });
+
+  it.each([
+    ['install', '--yes'], ['update', '--yes'], ['uninstall', '--yes'], ['update', '--check'], ['help'], ['--help'], ['--version'], ['version'], ['nonsense'],
+  ])('starts no check after %s', async (...args) => {
+    const { deps, spawned } = updateDeps();
+    const quiet: MainDeps = { ...deps, install: { run: async () => ({ code: 1, stdout: '', stderr: 'offline' }), interactive: async () => 1 } };
+    await run(args, quiet);
+    expect(spawned).toEqual([]);
+  });
+
+  it('starts no check from the background process itself', async () => {
+    const { deps, spawned } = updateDeps();
+    expect(await run([BACKGROUND_COMMAND, '--attempt', String(NOW)], deps)).toBe(0);
+    expect(spawned).toEqual([]);
+    expect(stdout).toEqual([]);
+  });
+
+  it.each([
+    [{ ORCACOMPASS_UPDATE: 'off' }], [{ NO_UPDATE_NOTIFIER: '1' }], [{ CI: 'true' }],
+  ])('starts no check, writes no state and shows no notice with %j', async (env) => {
+    writeState({ lastAttemptAt: NOW - 48 * HOUR, lastCheckAt: NOW - 48 * HOUR, latest: '9.0.0' });
+    const before = readFileSync(statePath(cache), 'utf8');
+    const { deps, spawned } = updateDeps({ env });
+    expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out())).not.toHaveProperty('update');
+    expect(await run(['route', '--tier', 'daily'], deps)).toBe(0);
+    expect(stderr.join('\n')).not.toMatch(/^update:/m);
+    expect(spawned).toEqual([]);
+    expect(readFileSync(statePath(cache), 'utf8')).toBe(before);
+    expect(await run(['status', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out()).update).toMatchObject({ mode: 'off', source: 'environment', variable: Object.keys(env)[0], latest: '9.0.0', available: true });
+  });
+
+  it('starts no check, writes no state and shows no notice with mode off in the config', async () => {
+    writeFileSync(configPath(), JSON.stringify({ update: { mode: 'off' } }));
+    writeState({ lastCheckAt: NOW - 48 * HOUR, latest: '9.0.0' });
+    const { deps, spawned } = updateDeps();
+    expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out())).not.toHaveProperty('update');
+    expect(await run(['setup', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out())).not.toHaveProperty('update');
+    expect(spawned).toEqual([]);
+    expect(rawState()).toEqual({ lastCheckAt: NOW - 48 * HOUR, latest: '9.0.0' });
+  });
+
+  it('never fails a command over the update section, even with an invalid one', async () => {
+    writeFileSync(configPath(), JSON.stringify({ update: { mode: 'sometimes', checkIntervalHours: 1 } }));
+    const { deps, spawned } = updateDeps();
+    expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
+    expect(stderr).toEqual([
+      expect.stringMatching(/^warning: update\.mode must be one of/),
+      expect.stringMatching(/^warning: update\.checkIntervalHours must be a number of at least 24/),
+    ]);
+    JSON.parse(out());
+    // An invalid mode is off.
+    expect(spawned).toEqual([]);
+    expect(await run(['status', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out()).update).toMatchObject({ mode: 'off', source: 'config', checkIntervalHours: 24 });
+  });
+
+  it('starts no check when the config cannot be read, and still exits 2', async () => {
+    writeFileSync(configPath(), '{ not json');
+    const { deps, spawned } = updateDeps();
+    expect(await run(['status', '--json'], deps)).toBe(2);
+    expect(spawned).toEqual([]);
+  });
+
+  it('fails loudly in tests that turn checks on without their own spawner', async () => {
+    const deps: MainDeps = { ...fakeDeps, update: { ...fakeDeps.update, env: {} } };
+    await expect(run(['rejected'], deps)).rejects.toThrow(/started a background update check/);
+  });
+});
+
+// --- the lock and the background lookup -----------------------------------------------------
+
+describe('the background lookup', () => {
+  const lockDeps = (pid: number, alive: (pid: number) => boolean = () => true, now = () => NOW) => ({ pid, alive, now });
+  const npm = (calls: string[][], answer = '"0.2.8"'): Runner => async (_cmd, args) => {
+    calls.push(args);
+    return { code: 0, stdout: answer, stderr: '' };
+  };
+
+  it('asks npm without retries, with a hard timeout, in the cache folder, and records the answer', async () => {
+    const { deps, npmCalls } = updateDeps({ latest: '0.2.9' });
+    expect(await run([BACKGROUND_COMMAND, '--attempt', String(NOW)], { ...deps, now: NOW + 500 })).toBe(0);
+    expect(npmCalls).toEqual([{ args: ['view', 'orcacompass', 'dist-tags.latest', '--json', '--fetch-retries=0'], cwd: cache, timeoutMs: 20_000 }]);
+    expect(state()).toEqual({ lastCheckAt: NOW + 500, latest: '0.2.9' });
+    expect(existsSync(join(cache, 'update.lock'))).toBe(false);
+  });
+
+  it('runs one lookup while another process holds the lock', async () => {
+    mkdirSync(cache, { recursive: true });
+    expect(acquireLock(cache, lockDeps(1))).toBe(true);
+    const calls: string[][] = [];
+    await backgroundCheck(NOW, cache, npm(calls), lockDeps(2));
+    expect(calls).toEqual([]);
+    // The owner is untouched.
+    expect(JSON.parse(readFileSync(join(cache, 'update.lock'), 'utf8')).pid).toBe(1);
+    releaseLock(cache, 2);
+    expect(existsSync(join(cache, 'update.lock'))).toBe(true);
+    releaseLock(cache, 1);
+    expect(existsSync(join(cache, 'update.lock'))).toBe(false);
+  });
+
+  it('does not look up again for an attempt another process already answered', async () => {
+    const calls: string[][] = [];
+    await backgroundCheck(NOW, cache, npm(calls), lockDeps(1, () => true, () => NOW + 1000));
+    // A second process started for the same (or an earlier) attempt finds the answer and leaves.
+    await backgroundCheck(NOW, cache, npm(calls), lockDeps(2, () => true, () => NOW + 2000));
+    expect(calls).toHaveLength(1);
+  });
+
+  it('ignores an answer in the future, from before the clock was set back', async () => {
+    writeState({ lastCheckAt: NOW + 100 * HOUR, latest: '0.2.8' });
+    const calls: string[][] = [];
+    await backgroundCheck(NOW, cache, npm(calls, '"0.2.9"'), lockDeps(1, () => true, () => NOW + 1000));
+    expect(calls).toHaveLength(1);
+    expect(state()).toEqual({ lastCheckAt: NOW + 1000, latest: '0.2.9' });
+  });
+
+  it('takes over a lock whose process is gone, or that is clearly stale', async () => {
+    mkdirSync(cache, { recursive: true });
+    const lock = join(cache, 'update.lock');
+    const calls: string[][] = [];
+    writeFileSync(lock, JSON.stringify({ pid: 1, at: NOW }));
+    await backgroundCheck(NOW, cache, npm(calls), lockDeps(2, (pid) => pid !== 1));
+    expect(calls).toHaveLength(1);
+
+    writeFileSync(lock, JSON.stringify({ pid: 1, at: NOW - 10 * 60_000 }));
+    await backgroundCheck(NOW + 1, cache, npm(calls), lockDeps(2, () => true, () => NOW + 5000));
+    expect(calls).toHaveLength(2);
+
+    // A lock that cannot be read may be being written: it is judged by the age of the file.
+    writeFileSync(lock, 'garbage');
+    expect(acquireLock(cache, lockDeps(3, () => true, () => Date.now()))).toBe(false);
+    expect(acquireLock(cache, lockDeps(3, () => true, () => Date.now() + 10 * 60_000))).toBe(true);
+    expect(JSON.parse(readFileSync(lock, 'utf8')).pid).toBe(3);
+  });
+
+  it.each([
+    ['a prerelease', '"0.3.0-rc.1"', { latest: undefined }],
+    ['an older release', '"0.2.6"', { latest: '0.2.6' }],
+  ])('records %s on latest without offering it', async (_what, answer, expected) => {
+    writeState({ latest: '0.2.8', lastError: { at: NOW - HOUR, message: 'offline' } });
+    await backgroundCheck(NOW, cache, npm([], answer), lockDeps(1));
+    const s = state();
+    expect(s.latest).toBe(expected.latest);
+    expect(s.lastError).toBeUndefined();
+    expect(pendingNotice(s, CURRENT, NOW)).toBeUndefined();
+  });
+
+  it.each([
+    ['no version', '{"latest": 1}'], ['not JSON', 'npm ERR!'], ['an invalid version', '"0.2"'],
+  ])('records %s as a failed check and keeps the last answer', async (_what, answer) => {
+    writeState({ latest: '0.2.8', lastCheckAt: NOW - HOUR });
+    await backgroundCheck(NOW, cache, npm([], answer), lockDeps(1));
+    expect(state()).toMatchObject({ latest: '0.2.8', lastCheckAt: NOW - HOUR, lastError: { at: NOW, message: expect.any(String) } });
+  });
+});
+
+// --- notices --------------------------------------------------------------------------------
+
+describe('the notice', () => {
+  const routeJson = ['route', '--tier', 'daily', '--json'];
+
+  it('appears once per release on route --json, again after 7 days, and not after updating', async () => {
+    writeState({ lastCheckAt: NOW, latest: '0.2.8' });
+    const { deps } = updateDeps();
+    expect(await run(routeJson, deps)).toBe(0);
+    expect(stdout).toHaveLength(1);
+    const d = JSON.parse(out());
+    expect(d.update).toEqual({ current: CURRENT, latest: '0.2.8', message: 'OrcaCompass 0.2.8 is available (this is 0.2.7).', command: UPDATE_COMMANDS });
+    expect(d.update.command).toEqual({ global: 'orcacompass update --global --yes', project: 'orcacompass update --yes' });
+    expect(d.status).toBe('ok');
+    expect(state().notified).toEqual({ version: '0.2.8', at: NOW });
+
+    expect(await run(routeJson, { ...deps, now: NOW + HOUR })).toBe(0);
+    expect(JSON.parse(out())).not.toHaveProperty('update');
+    expect(await run(routeJson, { ...deps, now: NOW + NOTICE_REPEAT_MS - 1 })).toBe(0);
+    expect(JSON.parse(out())).not.toHaveProperty('update');
+    expect(await run(routeJson, { ...deps, now: NOW + NOTICE_REPEAT_MS })).toBe(0);
+    expect(JSON.parse(out()).update.latest).toBe('0.2.8');
+
+    // A newer release is new: it is shown at once.
+    writeState({ ...rawState(), latest: '0.2.9' });
+    expect(await run(routeJson, { ...deps, now: NOW + NOTICE_REPEAT_MS + HOUR })).toBe(0);
+    expect(JSON.parse(out()).update.latest).toBe('0.2.9');
+
+    // The user updated.
+    writeState({ lastCheckAt: NOW, latest: '0.2.9' });
+    const updated = updateDeps({ version: '0.2.9' }).deps;
+    expect(await run(routeJson, updated)).toBe(0);
+    expect(JSON.parse(out())).not.toHaveProperty('update');
+  });
+
+  it('keeps the route document as it was without a notice', async () => {
+    const { deps } = updateDeps();
+    expect(await run(routeJson, deps)).toBe(0);
+    const without = JSON.parse(out());
+    writeState({ lastCheckAt: NOW, latest: '0.2.8' });
+    // The reservation id changes; everything else is the same document plus `update`.
+    expect(await run(routeJson, deps)).toBe(0);
+    expect(stdout).toHaveLength(1);
+    const { update, ...rest } = JSON.parse(out());
+    expect(update).toBeDefined();
+    expect(Object.keys(rest)).toEqual(Object.keys(without));
+    expect(Object.keys(JSON.parse(out())).at(-1)).toBe('update');
+  });
+
+  it('is not used up by a dry run', async () => {
+    writeState({ lastCheckAt: NOW, latest: '0.2.8' });
+    const { deps } = updateDeps();
+    expect(await run([...routeJson, '--dry-run'], deps)).toBe(0);
+    expect(JSON.parse(out()).update.latest).toBe('0.2.8');
+    expect(state().notified).toBeUndefined();
+    expect(await run(routeJson, deps)).toBe(0);
+    expect(JSON.parse(out()).update.latest).toBe('0.2.8');
+    expect(state().notified).toEqual({ version: '0.2.8', at: NOW });
+  });
+
+  it('is not shown or used up by a route that fails', async () => {
+    writeState({ lastCheckAt: NOW, latest: '0.2.8' });
+    const { deps } = updateDeps();
+    // The ledger cannot be written: the route fails closed and prints nothing.
+    mkdirSync(join(cache, 'reservations.json'), { recursive: true });
+    expect(await run(routeJson, deps)).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(state().notified).toBeUndefined();
+  });
+
+  it('goes to stderr as one line in text output, under the same throttle', async () => {
+    writeState({ lastCheckAt: NOW, latest: '0.2.8' });
+    const { deps } = updateDeps();
+    expect(await run(['route', '--tier', 'daily'], deps)).toBe(0);
+    expect(out()).not.toContain('0.2.8');
+    const lines = stderr.filter((l) => l.startsWith('update:'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('\n');
+    expect(lines[0]).toContain('OrcaCompass 0.2.8 is available (this is 0.2.7).');
+    expect(lines[0]).toContain('orcacompass update --global --yes');
+    expect(lines[0]).toContain('orcacompass update --yes');
+    expect(await run(['route', '--tier', 'daily'], deps)).toBe(0);
+    expect(stderr.filter((l) => l.startsWith('update:'))).toEqual([]);
+  });
+
+  it.each([
+    [['setup', '--json']], [['setup', '--complete', '--json']], [['setup', '--skip', '--json']],
+  ])('appears on %j', async (args) => {
+    writeState({ lastCheckAt: NOW, latest: '0.2.8' });
+    const { deps } = updateDeps();
+    expect(await run(args, deps)).toBe(0);
+    expect(stdout).toHaveLength(1);
+    expect(JSON.parse(out()).update).toMatchObject({ current: CURRENT, latest: '0.2.8' });
+    expect(await run(args, deps)).toBe(0);
+    expect(JSON.parse(out())).not.toHaveProperty('update');
+  });
+
+  it('goes to stderr after setup --complete in text', async () => {
+    writeState({ lastCheckAt: NOW, latest: '0.2.8' });
+    const { deps } = updateDeps();
+    expect(await run(['setup', '--complete'], deps)).toBe(0);
+    expect(out()).toMatch(/^Setup complete/);
+    expect(stderr.filter((l) => l.startsWith('update: OrcaCompass 0.2.8'))).toHaveLength(1);
+  });
+
+  it('is not shown for an equal, older or prerelease latest', async () => {
+    const { deps } = updateDeps();
+    for (const latest of ['0.2.7', '0.2.6']) {
+      writeState({ lastCheckAt: NOW, latest });
+      expect(await run(routeJson, deps)).toBe(0);
+      expect(JSON.parse(out())).not.toHaveProperty('update');
+    }
+    writeState({ lastCheckAt: NOW, latest: '0.3.0-rc.1' });
+    expect(await run(routeJson, deps)).toBe(0);
+    expect(JSON.parse(out())).not.toHaveProperty('update');
+  });
+});
+
+describe('status', () => {
+  it('always carries the full update state, never throttled and never used up', async () => {
+    const { deps } = updateDeps();
+    expect(await run(['status', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out()).update).toEqual({
+      mode: 'notify', source: 'default', checkIntervalHours: 24, current: CURRENT, latest: null, available: false,
+      lastCheckAt: null, lastAttemptAt: null, lastError: null,
+    });
+
+    writeFileSync(configPath(), JSON.stringify({ update: { mode: 'auto' } }));
+    writeState({ lastAttemptAt: NOW - HOUR, lastCheckAt: NOW - 2 * HOUR, latest: '0.2.8', lastError: { at: NOW - HOUR, message: 'offline' }, notified: { version: '0.2.8', at: NOW } });
+    for (let i = 0; i < 2; i++) {
+      expect(await run(['status', '--json'], deps)).toBe(0);
+      expect(stdout).toHaveLength(1);
+      expect(JSON.parse(out()).update).toEqual({
+        mode: 'auto', source: 'config', checkIntervalHours: 24, current: CURRENT, latest: '0.2.8', available: true,
+        message: 'OrcaCompass 0.2.8 is available (this is 0.2.7).', command: UPDATE_COMMANDS,
+        lastCheckAt: NOW - 2 * HOUR, lastAttemptAt: NOW - HOUR, lastError: { at: NOW - HOUR, message: 'offline' },
+      });
+    }
+    expect(state().notified).toEqual({ version: '0.2.8', at: NOW });
+  });
+
+  it('has a matching line in text', async () => {
+    const { deps } = updateDeps();
+    expect(await run(['status'], deps)).toBe(0);
+    expect(out()).toMatch(/^update: notify \(default\); 0\.2\.7 installed, no release known; not checked yet$/m);
+    writeState({ lastCheckAt: NOW - 3 * HOUR, latest: '0.2.8', lastError: { at: NOW - HOUR, message: 'offline' } });
+    expect(await run(['status'], deps)).toBe(0);
+    expect(out()).toMatch(/^update: notify \(default\); 0\.2\.7 installed, 0\.2\.8 is available, run orcacompass update --global --yes \(or orcacompass update --yes in a project\); checked 3h ago; last check failed: offline$/m);
+    expect(await run(['status'], updateDeps({ env: { CI: '1' } }).deps)).toBe(0);
+    expect(out()).toMatch(/^update: off \(CI is set\);/m);
+  });
+});
+
+// --- commands -------------------------------------------------------------------------------
+
+describe('update --check', () => {
+  it('asks npm now, whatever the interval, records the answer and installs nothing', async () => {
+    writeState({ lastAttemptAt: NOW - HOUR, lastCheckAt: NOW - HOUR, latest: '0.2.7' });
+    const { deps, spawned, npmCalls } = updateDeps({ latest: '0.2.8' });
+    const interactive = vi.fn(async () => 0);
+    expect(await run(['update', '--check', '--json'], { ...deps, install: { interactive } })).toBe(0);
+    expect(JSON.parse(out())).toEqual({
+      current: CURRENT, latest: '0.2.8', available: true, checkedAt: NOW,
+      message: 'OrcaCompass 0.2.8 is available (this is 0.2.7).', command: UPDATE_COMMANDS,
+    });
+    expect(npmCalls).toEqual([{ args: ['view', 'orcacompass', 'dist-tags.latest', '--json', '--fetch-retries=0'], cwd: cache, timeoutMs: 20_000 }]);
+    expect(interactive).not.toHaveBeenCalled();
+    expect(spawned).toEqual([]);
+    expect(state()).toEqual({ lastAttemptAt: NOW, lastCheckAt: NOW, latest: '0.2.8' });
+    // It needs no terminal and no --yes.
+    expect(await run(['update', '--check'], deps)).toBe(0);
+    expect(out()).toContain('OrcaCompass 0.2.8 is available (this is 0.2.7).');
+    expect(out()).toContain('orcacompass update --global --yes');
+  });
+
+  it('says when this is up to date', async () => {
+    const { deps } = updateDeps({ latest: '0.2.7' });
+    expect(await run(['update', '--check', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out())).toEqual({ current: CURRENT, latest: '0.2.7', available: false, checkedAt: NOW });
+    expect(await run(['update', '--check'], deps)).toBe(0);
+    expect(out()).toBe('OrcaCompass 0.2.7 is up to date (latest release: 0.2.7).');
+  });
+
+  it('runs with update checks off, since the user asked', async () => {
+    const { deps, npmCalls } = updateDeps({ env: { CI: 'true' } });
+    expect(await run(['update', '--check', '--json'], deps)).toBe(0);
+    expect(npmCalls).toHaveLength(1);
+  });
+
+  it('exits 1 with nothing on stdout when the lookup fails, and records the failure', async () => {
+    writeState({ latest: '0.2.8', lastCheckAt: NOW - HOUR });
+    const { deps } = updateDeps({ npm: async () => ({ code: 1, stdout: '', stderr: 'npm ERR! network ECONNREFUSED' }) });
+    expect(await run(['update', '--check', '--json'], deps)).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(stderr.join('\n')).toBe('error: cannot look up the latest release: npm ERR! network ECONNREFUSED');
+    expect(state()).toEqual({ lastAttemptAt: NOW, lastCheckAt: NOW - HOUR, latest: '0.2.8', lastError: { at: NOW, message: 'npm ERR! network ECONNREFUSED' } });
+  });
+
+  it.each([
+    [['update', '--check', '--global']], [['update', '--check', '--yes']], [['update', '--json']], [['install', '--check']],
+  ])('refuses %j', async (args) => {
+    const { deps } = updateDeps();
+    expect(await run(args, deps)).toBe(1);
+    expect(stderr.join('\n')).toContain('usage: orcacompass');
+  });
+});
+
+describe('update-mode', () => {
+  it('shows the mode and what each mode does', async () => {
+    const { deps } = updateDeps();
+    expect(await run(['update-mode'], deps)).toBe(0);
+    expect(out()).toMatch(/^update mode: notify \(default\)\n {2}notify {2}.*\n {2}auto {4}.*not available in this version\n {2}off {5}never/);
+    expect(await run(['update-mode', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out())).toEqual({
+      configPath: configPath(), mode: 'notify', source: 'default', configured: 'notify',
+      modes: { notify: expect.any(String), auto: expect.any(String), off: expect.any(String) },
+    });
+    // Showing writes nothing.
+    expect(existsSync(configPath())).toBe(false);
+  });
+
+  it('creates the config file when there is none, as prefer and ban do', async () => {
+    const { deps, spawned } = updateDeps();
+    expect(await run(['update-mode', 'off'], deps)).toBe(0);
+    expect(out()).toMatch(/^wrote .*config\.json\nupdate mode: off \(config\)/);
+    expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ update: { mode: 'off' } });
+    // Off from now on, starting with this command.
+    expect(spawned).toEqual([]);
+  });
+
+  it('keeps unknown keys, their order and the file format', async () => {
+    const text = '{\r\n\t"banModels": [\r\n\t\t"x"\r\n\t],\r\n\t"update": {\r\n\t\t"mode": "off",\r\n\t\t"channel": "next"\r\n\t},\r\n\t"futureKey": true\r\n}\r\n';
+    writeFileSync(configPath(), text);
+    const { deps } = updateDeps();
+    expect(await run(['update-mode', 'notify', '--json'], deps)).toBe(0);
+    expect(JSON.parse(out())).toMatchObject({ mode: 'notify', source: 'config' });
+    expect(readFileSync(configPath(), 'utf8')).toBe(text.replace('"mode": "off"', '"mode": "notify"'));
+  });
+
+  it('refuses auto in this version and unknown modes', async () => {
+    const { deps } = updateDeps();
+    expect(await run(['update-mode', 'auto'], deps)).toBe(1);
+    expect(stderr.join('\n')).toBe('error: automatic updates are not available in this version; choose notify or off');
+    expect(await run(['update-mode', 'weekly'], deps)).toBe(1);
+    expect(stderr.join('\n')).toContain('unknown update mode "weekly"');
+    expect(existsSync(configPath())).toBe(false);
+  });
+
+  it('says when the environment overrides the saved mode', async () => {
+    const { deps } = updateDeps({ env: { NO_UPDATE_NOTIFIER: '1' } });
+    expect(await run(['update-mode', 'notify'], deps)).toBe(0);
+    expect(out()).toContain('update mode: off (NO_UPDATE_NOTIFIER is set)');
+    expect(out()).toContain('the environment overrides the configured mode (notify)');
+  });
+});

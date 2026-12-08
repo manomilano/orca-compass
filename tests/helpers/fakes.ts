@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { readTextFile } from '../../src/placements/agents/deps.js';
 import type { Runner } from '../../src/system/run.js';
-import type { GatherDeps } from '../../src/routing/environment.js';
+import type { MainDeps } from '../../src/cli.js';
 
 // A fake machine for CLI, build and gather tests: Claude from a fixture catalog, Codex from its fixture
 // cache, Cursor from a fixture listing, Grok and Antigravity absent, Orca usage from a fixture.
@@ -24,7 +24,7 @@ export const fakeRunner =
 export const runner = fakeRunner(() => ({ code: 0, stdout: orcaFixture, stderr: '' }));
 export const orcaDownRunner = fakeRunner(() => ({ code: null, stdout: '', stderr: '', error: 'spawn orca ENOENT' }));
 
-export const fakeDeps: GatherDeps = {
+export const fakeDeps: MainDeps = {
   run: runner,
   find: (name) => (['grok', 'agy'].includes(name) ? undefined : `/fake/bin/${name}`),
   readFile: (p) => {
@@ -42,4 +42,15 @@ export const fakeDeps: GatherDeps = {
   // production snapshot, so the daily data refresh never moves the scores these tests assert.
   bundled: new URL('../fixtures/evidence-bundled.json', import.meta.url),
   now: NOW,
+  // Update checks are off here, as the environment switch turns them off. A test that turns them on and
+  // forgets its own spawner or npm fails at once instead of starting a real process or asking the registry.
+  update: {
+    env: { ORCACOMPASS_UPDATE: 'off' },
+    spawn: () => {
+      throw new Error('a test started a background update check; give it deps.update.spawn');
+    },
+    run: async () => {
+      throw new Error('a test ran npm for an update check; give it deps.update.run');
+    },
+  },
 };
