@@ -59,6 +59,11 @@ try {
   assert.equal(invalid.status, 1);
   assert.equal(invalid.stdout, '');
   assert.match(invalid.stderr, /unknown command: not-a-command/);
+  // Run as the entry point, main() starts while the module loads: the update commands must work there too.
+  const updateMode = run([entry, 'update-mode', '--json']);
+  assert.equal(updateMode.status, 0, updateMode.stderr);
+  assert.equal(JSON.parse(updateMode.stdout).mode, 'off');
+  assert.equal(JSON.parse(updateMode.stdout).source, 'environment');
   const evidence = JSON.parse(readFileSync(join(packageRoot, 'data', 'evidence-snapshot.json'), 'utf8'));
   assert.ok(evidence.models.length > 0, 'Evidence snapshot must contain bundled models');
   const evidenceManifest = JSON.parse(readFileSync(join(packageRoot, 'data', 'evidence-manifest.json'), 'utf8'));

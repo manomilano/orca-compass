@@ -1272,27 +1272,6 @@ function duration(ms: number): string {
   return `${Math.floor(ms / 60_000)}m`;
 }
 
-// --- entry ----------------------------------------------------------------------------------
-
-// Only run when executed directly (also through npm's bin symlinks/shims), never on import.
-function isEntry(): boolean {
-  const script = process.argv[1];
-  if (!script) return false;
-  try {
-    return realpathSync(script) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-}
-
-if (isEntry()) {
-  const io: IO = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) };
-  const terminal = process.stdin.isTTY && process.stdout.isTTY ? { input: process.stdin, output: process.stdout } : undefined;
-  void main(process.argv.slice(2), io, terminal ? { terminal } : {}).then((code) => {
-    process.exitCode = code;
-  });
-}
-
 // --- update check ---------------------------------------------------------------------------
 
 /** This file, compiled: what the background check runs with Node. */
@@ -1438,4 +1417,26 @@ async function backgroundCommand(args: string[], deps: MainDeps): Promise<number
     alive: deps.update?.alive ?? processAlive,
   });
   return 0;
+}
+
+// --- entry ----------------------------------------------------------------------------------
+
+// Only run when executed directly (also through npm's bin symlinks/shims), never on import. This stays at the
+// end of the file: main() starts at once, and every module-level constant it reads must be initialized by then.
+function isEntry(): boolean {
+  const script = process.argv[1];
+  if (!script) return false;
+  try {
+    return realpathSync(script) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntry()) {
+  const io: IO = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) };
+  const terminal = process.stdin.isTTY && process.stdout.isTTY ? { input: process.stdin, output: process.stdout } : undefined;
+  void main(process.argv.slice(2), io, terminal ? { terminal } : {}).then((code) => {
+    process.exitCode = code;
+  });
 }
