@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { claimAttempt, readUpdateState, statePath } from '../src/update.js';
-import { processAlive } from '../src/system/filelock.js';
+import { acquireInstall } from '../src/system/install-lock.js';
+import { processAlive, unlock } from '../src/system/filelock.js';
 
 // The update state, its lock and the lookup lock across real, separate Node processes, offline: each worker
 // is an independent process with a temporary cache folder and a fake lookup that records every call.
@@ -45,6 +46,19 @@ const deadPid = (): number => {
 };
 
 describe('separate processes', () => {
+  it.skipIf(!node.typescript)('a live installer outlasts the lookup stale threshold and only a delegated child enters', async () => {
+    const owner = acquireInstall(dir, undefined, true)!;
+    const earlier = new Date(Date.now() - 31 * 60_000);
+    utimesSync(owner.path, earlier, earlier);
+    try {
+      const attempt = (...token: string[]) => run<{ acquired: boolean }>('install-lock', dir, '0', ...token);
+      expect(await attempt()).toEqual({ acquired: false });
+      expect(await attempt('wrong')).toEqual({ acquired: false });
+      expect(await attempt(owner.content)).toEqual({ acquired: true });
+    } finally { unlock(owner); }
+    expect(await run('install-lock', dir, '0')).toEqual({ acquired: true });
+    expect(leftovers()).toEqual([]);
+  });
   it.skipIf(!node.typescript)('of many commands that find a check due, exactly one looks up, and no field is lost', async () => {
     const notified = [{ version: '0.2.8', at: NOW - 1000 }];
     writeState({ lastAttemptAt: NOW - 48 * 3_600_000, lastCheckAt: NOW - 48 * 3_600_000, latest: '0.2.8', answerSeq: 3, attempt: { id: 'aa', seq: 3 }, notified });

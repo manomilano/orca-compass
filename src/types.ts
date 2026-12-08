@@ -402,7 +402,7 @@ export interface Config {
   update: UpdateConfig;
 }
 
-/** `notify` checks and tells; `auto` behaves as `notify` until automatic updates exist; `off` neither checks nor tells. */
+/** `notify` checks and tells; `auto` allows an eligible, explicitly authorized install; `off` neither checks nor tells. */
 export const UPDATE_MODES = ['notify', 'auto', 'off'] as const;
 export type UpdateMode = (typeof UPDATE_MODES)[number];
 
@@ -412,6 +412,7 @@ export interface UpdateConfig {
   modeSource: 'config' | 'default';
   /** At least 24. */
   checkIntervalHours: number;
+  minReleaseAgeHours: number;
 }
 
 export interface ReservationConfig {

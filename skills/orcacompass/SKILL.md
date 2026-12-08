@@ -424,13 +424,19 @@ if choosing one explicitly.
 
 ## New releases
 
-A `route` or `setup` document with an `update` object, or a `status` document
-whose `update` has a `message`, means a newer OrcaCompass is out. Without a
-`message` (updates are off, or nothing is new), say nothing about updates. Finish
-launching the current worker first, then tell the user once that a newer
-release exists (`update.current` and `update.latest`) and how to update: give
-`update.command.global` if this Skill was loaded from the user-level skills
-folder, otherwise `update.command.project`, run from the project root. Never
-run the update on your own: run it only when the user asks, and not while
-workers of the current run are still live. `orcacompass update-mode off` stops
-the notices.
+After launching the current worker, check the `update` object in `route`,
+`setup` or `status` output. Without a `message`, say nothing about updates.
+
+- For `update.kind` of `installed`, relay the message once.
+- For `failed`, relay the message once and give the manual update command.
+- For `available`, tell the user the running and available versions
+  (`update.current` and `update.latest`) and give the update command.
+
+Use `update.command.global` for a user-level Skill or `update.command.project`
+from the project root for a project Skill. Run a manual update only at the
+user's request after the current run's workers have finished.
+`orcacompass update-mode off` stops the notices.
+
+Never enable automatic updates on your own. When the user asks, show them the
+warning from `orcacompass auto-update --json`. Only after they agree, run
+`orcacompass auto-update enable --accept-risk`.

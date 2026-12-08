@@ -472,7 +472,7 @@ describe('the notice', () => {
     expect(await run(routeJson, deps)).toBe(0);
     expect(stdout).toHaveLength(1);
     const d = JSON.parse(out());
-    expect(d.update).toEqual({ current: CURRENT, latest: '0.2.8', message: 'OrcaCompass 0.2.8 is available (this is 0.2.7).', command: UPDATE_COMMANDS });
+    expect(d.update).toEqual({ kind: 'available', current: CURRENT, latest: '0.2.8', message: 'OrcaCompass 0.2.8 is available (this is 0.2.7).', command: UPDATE_COMMANDS });
     expect(d.update.command).toEqual({ global: 'orcacompass update --global --yes', project: 'orcacompass update --yes' });
     expect(d.status).toBe('ok');
     expect(state().notified).toEqual([{ version: '0.2.8', at: NOW }]);
@@ -584,7 +584,7 @@ describe('status', () => {
     const { deps } = updateDeps();
     expect(await run(['status', '--json'], deps)).toBe(0);
     expect(JSON.parse(out()).update).toEqual({
-      mode: 'notify', source: 'default', checkIntervalHours: 24, current: CURRENT, latest: null, available: false,
+      automatic: expect.objectContaining({ on: false }), mode: 'notify', source: 'default', checkIntervalHours: 24, current: CURRENT, latest: null, available: false,
       lastCheckAt: null, lastAttemptAt: null, lastError: null, notified: [],
     });
 
@@ -594,8 +594,8 @@ describe('status', () => {
       expect(await run(['status', '--json'], deps)).toBe(0);
       expect(stdout).toHaveLength(1);
       expect(JSON.parse(out()).update).toEqual({
-        mode: 'auto', source: 'config', checkIntervalHours: 24, current: CURRENT, latest: '0.2.8', available: true,
-        message: 'OrcaCompass 0.2.8 is available (this is 0.2.7).', command: UPDATE_COMMANDS,
+        automatic: expect.objectContaining({ on: false }), kind: 'available', mode: 'auto', source: 'config', checkIntervalHours: 24, current: CURRENT, latest: '0.2.8', available: true,
+        reason: expect.any(String), message: expect.stringContaining('OrcaCompass 0.2.8 is available (this is 0.2.7).'), command: UPDATE_COMMANDS,
         lastCheckAt: NOW - 2 * HOUR, lastAttemptAt: NOW - HOUR, lastError: { at: NOW - HOUR, message: 'offline' }, notified: [{ version: '0.2.8', at: NOW }],
       });
     }
@@ -674,7 +674,7 @@ describe('update-mode', () => {
   it('shows the mode and what each mode does', async () => {
     const { deps } = updateDeps();
     expect(await run(['update-mode'], deps)).toBe(0);
-    expect(out()).toMatch(/^update mode: notify \(default\)\n {2}notify {2}.*\n {2}auto {4}.*not available in this version\n {2}off {5}never/);
+    expect(out()).toMatch(/^update mode: notify \(default\)\n {2}notify {2}.*\n {2}auto {4}.*auto-update enable\n {2}off {5}never/);
     expect(await run(['update-mode', '--json'], deps)).toBe(0);
     expect(JSON.parse(out())).toEqual({
       configPath: configPath(), mode: 'notify', source: 'default', configured: 'notify',
@@ -705,7 +705,7 @@ describe('update-mode', () => {
   it('refuses auto in this version and unknown modes', async () => {
     const { deps } = updateDeps();
     expect(await run(['update-mode', 'auto'], deps)).toBe(1);
-    expect(stderr.join('\n')).toBe('error: automatic updates are not available in this version; choose notify or off');
+    expect(stderr.join('\n')).toBe('error: use orcacompass auto-update enable to review the warning and confirm');
     expect(await run(['update-mode', 'weekly'], deps)).toBe(1);
     expect(stderr.join('\n')).toContain('unknown update mode "weekly"');
     expect(existsSync(configPath())).toBe(false);

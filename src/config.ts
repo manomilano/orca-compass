@@ -33,7 +33,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   banModels: [],
   lastResortAgents: ['opencode'],
-  update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24 },
+  update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24, minReleaseAgeHours: 72 },
 };
 
 /** The shortest interval between two update checks: the npm registry is asked at most once a day. */
@@ -226,6 +226,11 @@ function updateSection(v: unknown, warn?: (message: string) => void): UpdateConf
       warn?.(`update.mode must be one of ${UPDATE_MODES.join(', ')} (got ${preview(v.mode)}); update checks are off until it is fixed`);
       c.mode = 'off';
     }
+  }
+  if (v.minReleaseAgeHours !== undefined) {
+    const hours = v.minReleaseAgeHours;
+    if (typeof hours === 'number' && Number.isFinite(hours) && hours >= 0) c.minReleaseAgeHours = hours;
+    else warn?.(`update.minReleaseAgeHours must be a nonnegative number (got ${preview(hours)}); using 72`);
   }
   if (v.checkIntervalHours !== undefined) {
     const h = v.checkIntervalHours;

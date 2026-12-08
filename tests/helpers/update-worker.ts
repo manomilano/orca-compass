@@ -1,4 +1,6 @@
 import { appendFileSync } from 'node:fs';
+import { acquireInstall } from '../../src/system/install-lock.js';
+import { unlock } from '../../src/system/filelock.js';
 import type { Runner } from '../../src/system/run.js';
 import { backgroundCheck, BACKGROUND_COMMAND, claimNotice, scheduleCheck } from '../../src/update.js';
 
@@ -33,6 +35,10 @@ if (mode === 'hook') {
 } else if (mode === 'background') {
   const checked = await backgroundCheck(dir!, { id: id!, seq: Number(seq) }, fakeNpm, Date.now, lock);
   process.stdout.write(JSON.stringify({ checked }));
+} else if (mode === 'install-lock') {
+  const held = acquireInstall(dir!, lookups);
+  process.stdout.write(JSON.stringify({ acquired: Boolean(held) }));
+  if (held) unlock(held);
 } else if (mode === 'notice') {
   const notice = claimNotice(dir!, '0.2.7', Date.now);
   process.stdout.write(JSON.stringify({ notice: notice?.latest ?? null }));

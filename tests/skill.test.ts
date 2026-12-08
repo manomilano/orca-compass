@@ -27,6 +27,8 @@ const PLACEHOLDERS: Record<string, string[]> = {
 };
 // Named in prose without being a complete call from an agent: these exit 1 with this explanation.
 const NOT_RUN_AS_WRITTEN: Record<string, RegExp> = {
+  // This suite runs from a checkout. The command must refuse it before any install.
+  'orcacompass auto-update enable --accept-risk': /Git checkout|Outside a global npm package folder/,
   'orcacompass unban': /^use "unban /,
   'orcacompass setup': /asks its questions in a terminal/,
 };

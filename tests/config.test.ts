@@ -65,7 +65,7 @@ describe('DEFAULT_CONFIG', () => {
       },
       banModels: [],
       lastResortAgents: ['opencode'],
-      update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24 },
+      update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24, minReleaseAgeHours: 72 },
     });
   });
 });
@@ -79,24 +79,24 @@ describe('the update section', () => {
 
   it('defaults to notify once a day without a section or a mode', () => {
     write('{}');
-    expect(loadConfig().update).toEqual({ mode: 'notify', modeSource: 'default', checkIntervalHours: 24 });
-    expect(load({ checkIntervalHours: 48 })).toEqual({ update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 48 }, warnings: [] });
+    expect(loadConfig().update).toEqual({ mode: 'notify', modeSource: 'default', checkIntervalHours: 24, minReleaseAgeHours: 72 });
+    expect(load({ checkIntervalHours: 48 })).toEqual({ update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 48, minReleaseAgeHours: 72 }, warnings: [] });
   });
 
   it.each(['notify', 'auto', 'off'])('reads mode %s from the file', (mode) => {
-    expect(load({ mode })).toEqual({ update: { mode, modeSource: 'config', checkIntervalHours: 24 }, warnings: [] });
+    expect(load({ mode })).toEqual({ update: { mode, modeSource: 'config', checkIntervalHours: 24, minReleaseAgeHours: 72 }, warnings: [] });
   });
 
   it.each([['Notify'], ['sometimes'], [true], [null], [3]])('turns checks off for the invalid mode %j and warns, never failing', (mode) => {
     const { update, warnings } = load({ mode });
-    expect(update).toEqual({ mode: 'off', modeSource: 'config', checkIntervalHours: 24 });
+    expect(update).toEqual({ mode: 'off', modeSource: 'config', checkIntervalHours: 24, minReleaseAgeHours: 72 });
     expect(warnings).toEqual([expect.stringMatching(/^update\.mode must be one of notify, auto, off .*update checks are off/)]);
   });
 
   it.each([[1], [23.9], [0], [-5], ['48'], [null], [Number.MAX_VALUE * 10]])('uses 24 hours for the interval %j and warns', (checkIntervalHours) => {
     // JSON turns an infinite number into null.
     const { update, warnings } = load({ mode: 'notify', checkIntervalHours });
-    expect(update).toEqual({ mode: 'notify', modeSource: 'config', checkIntervalHours: 24 });
+    expect(update).toEqual({ mode: 'notify', modeSource: 'config', checkIntervalHours: 24, minReleaseAgeHours: 72 });
     expect(warnings).toEqual([expect.stringMatching(/^update\.checkIntervalHours must be a number of at least 24/)]);
   });
 
@@ -124,7 +124,7 @@ describe('loadConfig', () => {
       pins: { daily: { agent: 'claude', model: 'claude-sonnet-5-5' } },
       tierOverrides: { 'grok-4.7': 'advanced' },
       // The example names the default mode, so it comes from the file.
-      update: { mode: 'notify', modeSource: 'config', checkIntervalHours: 24 },
+      update: { mode: 'notify', modeSource: 'config', checkIntervalHours: 24, minReleaseAgeHours: 72 },
     });
   });
 

@@ -26,6 +26,7 @@ Code: `src/cli.ts`.
 | `ban` / `unban` | Lists, adds or removes model and family bans | [`ban` / `unban`](#ban-unban) |
 | `refresh` | Downloads fresh model metadata, rebuilds the placement table | [`refresh`](#refresh) |
 | `update` | Fetches the latest release and runs its installer; `--check` only looks | [`update`](#update) |
+| `auto-update` | Inspect eligibility or enable unattended CLI installation after confirmation | [`auto-update`](#auto-update) |
 | `update-mode` | Shows or sets whether OrcaCompass looks for new releases | [`update-mode`](#update-mode) |
 | `uninstall` | Removes the Skill; a full `--global` run also removes the CLI | [`uninstall`](#uninstall) |
 
@@ -60,6 +61,7 @@ orcacompass install [-g|--global | -l|--local] [-y|--yes] [-a|--agent <name>]...
 orcacompass update [same options as install]
 orcacompass update --check [--json]
 orcacompass update-mode [notify|off] [--json]
+orcacompass auto-update [enable|disable] [--accept-risk] [--json]
 orcacompass uninstall [same options as install]
 orcacompass --help
 orcacompass --version
@@ -699,10 +701,10 @@ Concurrent commands and processes share the state safely:
   goes back to an older answer.
 - The npm lookup runs under `update.lock`, one at a time. A lock whose process
   is gone is taken over at once. A lock of a live process is respected for 30
-  minutes, far above the 20-second lookup and the 2 minutes after which the
-  background process ends itself; a lock that old belongs to a process id
+  minutes, far above the 20-second lookup and the 2 minutes allowed for a
+  notification-only process; a lock that old belongs to a process id
   that was reused by another program, or to a frozen process, and is taken
-  over. Only the exact lock that was examined is removed.
+  over. Only the exact lock that was examined is removed. Automatic workers release the lookup lock before waiting for idleness and hold a separate install lock with a heartbeat.
 - `update.json` larger than 64 KB, or not a regular file, counts as no state.
   A stored error is cut to 500 characters.
 
@@ -723,6 +725,7 @@ top-level field, `update`:
 
 ```json
 "update": {
+  "kind": "available",
   "current": "0.2.7",
   "latest": "0.2.8",
   "message": "OrcaCompass 0.2.8 is available (this is 0.2.7).",
@@ -760,13 +763,20 @@ them.
 | `update-mode notify` | Looks for a new release about once a day and passes a notice on (the default) |
 | `update-mode off` | Never looks and never tells |
 
-`update-mode auto` is refused (exit 1): automatic updates are not available in
-this version. The mode is saved as `update.mode` in the config, keeping every
+`update-mode auto` exits 1 and points to `auto-update enable`. Both `notify` and `off` revoke automatic-update consent. The mode is saved as `update.mode` in the config, keeping every
 other key; like `prefer` and `ban`, this creates the config file when there is
 none. `--json` returns `{ configPath, mode, source, variable?, configured,
 modes }`, where `mode` is the mode in effect after the
 [environment switches](configuration.md#updates) and `configured` the one in
 the config.
+
+## `auto-update`
+
+Run `orcacompass auto-update --json` to see the consent state, installation eligibility, reason and warning. Run `orcacompass auto-update enable` to read the warning and answer the terminal prompt (default no). Without a terminal, explicit consent requires `--accept-risk`. The command refuses an ineligible installation. `orcacompass auto-update disable` restores `notify`.
+
+Only regular global npm installations qualify. Linked packages, checkouts, project dependencies, npx caches, other package managers, unwritable prefixes and alternate registries receive notices only. The automatic installer checks the new CLI's version and help, and tests the previous release after rollback. Manual install, update and uninstall share its lock.
+
+A notice's `kind` is `available`, `installed`, or `failed`. Available notices can include a reason the release was skipped. Installed and failed events are delivered once per event. A failed notice includes manual update commands. Its `latest` is `null` if the registry lookup failed before a candidate was known. `status --json` includes `update.automatic` with consent in effect, last checked eligibility and reason, candidate, phase, last result and next retry time. An unknown eligibility is `null`. The first retry is at least one day later, doubling up to seven days. Three failures stop installation attempts for that release. See [configuration](configuration.md#updates) for the timing and accepted swap risk.
 
 ## `uninstall`
 

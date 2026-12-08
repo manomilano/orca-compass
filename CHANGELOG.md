@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `auto-update enable` for explicitly authorized unattended CLI updates. Eligible global npm installations stage verified tarballs, wait for idle workers, test each swap and roll back a failed upgrade. `auto-update disable` restores notices.
+
 - **OrcaCompass tells you when a newer release is out.** At most once a day,
   after a command has printed its output, a background process asks npm for
   the latest release (`npm view orcacompass dist-tags.latest`, without
@@ -15,13 +17,11 @@
   output gets one `update:` line on stderr instead. `route --dry-run` does not
   use the notice up. `status` always reports the update state in `update`
   and in one text line. The Skill tells the user once, after launching the
-  worker, and never runs the update by itself. Nothing is installed
-  automatically.
+  worker, and never runs the update by itself. Automatic installation requires separate consent.
 - **`update --check` and `update-mode`.** `orcacompass update --check
   [--json]` looks now, whatever the interval, and installs nothing.
   `orcacompass update-mode [notify|off]` shows or saves the new `update.mode`
-  setting (`notify` by default; `auto` is accepted in the config, behaves as
-  `notify`, and is refused by the command until automatic updates exist).
+  setting (`notify` by default).
   `update.checkIntervalHours` (default and minimum 24) sets the interval. An
   invalid `update` section is a warning, never a config error: an invalid
   mode means off, an invalid interval 24. `ORCACOMPASS_UPDATE=off`, a

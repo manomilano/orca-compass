@@ -88,6 +88,12 @@ describe('spawnDetached', () => {
     expect(() => c.emit('error', new Error('spawn ENOENT'))).not.toThrow();
   });
 
+  it('can start the automatic installer with exactly the sanitized environment', () => {
+    spawn.mockReturnValue(Object.assign(new EventEmitter(), { unref: vi.fn() }));
+    expect(spawnDetached('node', [], { cwd: '/cache', env: { HOME: '/profile' }, inheritEnv: false })).toBe(true);
+    expect(spawn.mock.calls[0][2].env).toEqual({ HOME: '/profile' });
+  });
+
   it('reports a process that could not be started instead of throwing', () => {
     spawn.mockReturnValue({
       on: () => {

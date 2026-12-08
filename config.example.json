@@ -33,5 +33,5 @@
     "maxRunningHours": 24
   },
   "banModels": [],
-  "update": { "mode": "notify", "checkIntervalHours": 24 }
+  "update": { "mode": "notify", "checkIntervalHours": 24, "minReleaseAgeHours": 72 }
 }

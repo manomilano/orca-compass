@@ -24,6 +24,11 @@ const oldVersion = '0.0.1';
 const newVersion = `${major}.${minor}.${patch + 1}`;
 const tarballs = new Map();
 let registry;
+const patchVersion = `${major}.${minor}.${patch + 2}`;
+const minorVersion = major === 0 ? `0.${minor + 1}.0` : `${major + 1}.0.0`;
+const brokenVersion = `${major}.${minor}.${patch + 3}`;
+let latest = newVersion;
+const dates = {};
 
 function environment(name) {
   const folder = join(root, name);
@@ -68,28 +73,16 @@ async function run(test, label, args, expectedCode = 0, cwd = test.project) {
   return result;
 }
 
-const packEnv = environment('pack');
-for (const version of [oldVersion, newVersion]) {
-  const staging = join(root, `package-${version}`);
-  for (const name of [...source.files, 'LICENSE', 'README.md']) cpSync(join(sourceRoot, name), join(staging, name), { recursive: true });
-  writeFileSync(join(staging, 'package.json'), JSON.stringify({ ...source, version, scripts: {} }));
-  writeFileSync(join(staging, 'skills/orcacompass/SKILL.md'), `${skill}\nInstallation test fixture ${version}.\n`);
-  const packed = await run(packEnv, `pack-${version}`, [npmCli, 'pack', '--json', '--ignore-scripts', '--pack-destination', root], 0, staging);
-  const [{ filename }] = JSON.parse(packed.stdout);
-  tarballs.set(version, readFileSync(join(root, filename)));
-}
-tarballs.set(published.version, Buffer.from(await (await fetch(published.dist.tarball, { signal: AbortSignal.timeout(30_000) })).arrayBuffer()));
-
 const server = createServer(async (req, res) => {
   try {
     assert.equal(req.method, 'GET', 'This test never publishes or writes to a registry');
     if (req.url === '/orcacompass') {
       const versions = Object.fromEntries([...tarballs].map(([version, tarball]) => [version, {
-        name: 'orcacompass', version, bin: source.bin,
-        dist: { tarball: `${registry}/orcacompass/-/${version}.tgz`, shasum: createHash('sha1').update(tarball).digest('hex') },
+        name: 'orcacompass', version, bin: source.bin, engines: source.engines,
+        dist: { integrity: 'sha512-' + createHash('sha512').update(tarball).digest('base64'), tarball: `${registry}/orcacompass/-/${version}.tgz`, shasum: createHash('sha1').update(tarball).digest('hex') },
       }]));
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ name: 'orcacompass', 'dist-tags': { latest: newVersion }, versions }));
+      res.end(JSON.stringify({ name: 'orcacompass', 'dist-tags': { latest }, time: Object.fromEntries([...tarballs.keys()].map(v => [v, dates[v] ?? '2020-01-01T00:00:00Z'])), versions }));
     } else if (req.url.startsWith('/orcacompass/-/')) {
       const version = req.url.split('/').at(-1).replace(/\.tgz$/, '');
       assert.ok(tarballs.has(version));
@@ -109,17 +102,153 @@ const server = createServer(async (req, res) => {
 await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
 registry = `http://127.0.0.1:${server.address().port}`;
 
+const packEnv = environment('pack');
+for (const version of [oldVersion, newVersion, patchVersion, minorVersion, brokenVersion]) {
+  const staging = join(root, `package-${version}`);
+  for (const name of [...source.files, 'LICENSE', 'README.md']) cpSync(join(sourceRoot, name), join(staging, name), { recursive: true });
+  writeFileSync(join(staging, 'package.json'), JSON.stringify({ ...source, version, scripts: {} }));
+  writeFileSync(join(staging, 'skills/orcacompass/SKILL.md'), `${skill}\nInstallation test fixture ${version}.\n`);
+  // Only these temporary tarballs contain a loopback trust anchor, shortened clock and isolated consent home.
+  const effectsFile = join(staging, 'dist/auto-install.js');
+  const instrument = `
+autoEffects.registry = ${JSON.stringify(registry + '/')};
+autoEffects.consentHome = () => process.env.USERPROFILE || process.env.HOME;
+autoEffects.quietMs = 0;
+autoEffects.waitMs = 400;
+autoEffects.pollMs = 50;
+const realNode = autoEffects.node;
+autoEffects.node = async (args, cwd, timeout) => {
+  if (args[1] !== 'install') return realNode(args, cwd, timeout);
+  const start = Date.now();
+  try { return await realNode(args, cwd, timeout); }
+  finally { writeFileSync(join(cwd, 'swap-timing.json'), JSON.stringify({start, end: Date.now()})); }
+};\n`;
+  writeFileSync(effectsFile, readFileSync(effectsFile, 'utf8') + instrument);
+  if (version === brokenVersion) {
+    const entry = join(staging, 'dist/cli.js');
+    writeFileSync(entry, readFileSync(entry, 'utf8').replace('if (isEntry()) {', "if (process.argv[2] === '--help') process.exit(1);\nif (isEntry()) {"));
+  }
+  const packed = await run(packEnv, `pack-${version}`, [npmCli, 'pack', '--json', '--ignore-scripts', '--pack-destination', root], 0, staging);
+  const [{ filename }] = JSON.parse(packed.stdout);
+  tarballs.set(version, readFileSync(join(root, filename)));
+}
+tarballs.set(published.version, Buffer.from(await (await fetch(published.dist.tarball, { signal: AbortSignal.timeout(30_000) })).arrayBuffer()));
+
 const installedRoot = test => join(test.prefix, ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules/orcacompass');
 const skillPath = test => join(test.profile, '.agents/skills/orcacompass/SKILL.md');
 const command = version => [npxCli, '--yes', `orcacompass@${version}`, 'install', '--global', '--yes', '--agent', 'codex', '--agent', 'claude-code'];
 // Resolve the user's bare command through the isolated PATH, including Windows npm shims.
-const globalCommand = (...args) => ['-e', `const { spawnSync } = require('node:child_process'); const r = spawnSync('orcacompass', process.argv.slice(1), { shell: process.platform === 'win32', stdio: 'inherit' }); if (r.error) console.error(r.error); process.exit(r.status ?? 1);`, ...args];
+const globalCommand = (...args) => ['-e', `const { spawnSync } = require('node:child_process'); const r = spawnSync('orcacompass', process.argv.slice(1), { shell: process.platform === 'win32', stdio: 'inherit' }); if (r.error) console.error(r.error); process.exit(r.status ?? 1);`, '--', ...args];
 function verify(test, version) {
   assert.equal(JSON.parse(readFileSync(join(installedRoot(test), 'package.json'), 'utf8')).version, version);
   for (const agent of ['.agents', '.claude']) assert.equal(readFileSync(join(test.profile, agent, 'skills/orcacompass/SKILL.md'), 'utf8'), `${skill}\nInstallation test fixture ${version}.\n`);
 }
 
+async function automaticScenarios() {
+  const test = environment('automatic');
+  // The production subprocess strips npm_config_*; the actual user file supplies this isolated prefix.
+  writeFileSync(join(test.profile, '.npmrc'), [
+    'prefix=' + test.prefix, 'registry=' + registry + '/', 'cache=' + join(test.folder, 'npm-cache'),
+    'prefer-online=true', 'audit=false', 'fund=false',
+  ].join('\n'));
+  await run(test, 'install-base', [npmCli, 'install', '-g', '--ignore-scripts', 'orcacompass@' + newVersion]);
+  delete test.env.ORCACOMPASS_UPDATE;
+  delete test.env.CI;
+  const cli = join(installedRoot(test), 'dist/cli.js');
+  const cacheDir = join(test.env.ORCACOMPASS_HOME, 'cache');
+  const stateFile = join(cacheDir, 'update.json');
+  const ledger = join(cacheDir, 'reservations.json');
+  const config = join(test.env.ORCACOMPASS_HOME, 'config.json');
+  await run(test, 'consent', [cli, 'auto-update', 'enable', '--accept-risk']);
+  const preferences = readFileSync(config, 'utf8');
+  async function trigger(label, tag, done, observe = false) {
+    latest = tag;
+    if (existsSync(stateFile)) {
+      const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+      delete state.lastAttemptAt;
+      writeFileSync(stateFile, JSON.stringify(state));
+    }
+    await run(test, label, [cli, 'prefer', '--json']);
+    const deadline = Date.now() + 90_000;
+    const probes = [], missing = [];
+    let previousSample = Date.now(), lastPresentBeforeGap, firstPresentAfterGap;
+    const sample = observe && setInterval(() => {
+      const at = Date.now();
+      if (!existsSync(cli)) {
+        lastPresentBeforeGap ??= previousSample;
+        firstPresentAfterGap = undefined;
+        missing.push(at);
+      } else if (missing.length && firstPresentAfterGap === undefined) firstPresentAfterGap = at;
+      previousSample = at;
+    }, 5);
+    let state;
+    try {
+      while (Date.now() < deadline) {
+        try { state = JSON.parse(readFileSync(stateFile, 'utf8')); } catch { /* pending rename */ }
+        if (done(state?.automatic) && !existsSync(join(cacheDir, 'install.lock'))) break;
+        if (observe) {
+          const start = Date.now();
+          const code = await new Promise((finish, reject) => {
+            const child = spawn(process.execPath, globalCommand('--version'), { env: test.env, cwd: test.project, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+            let output = '';
+            child.stdout.on('data', bytes => output += bytes);
+            child.on('error', reject);
+            child.on('close', code => {
+              if (code === 0 && ![newVersion, patchVersion].includes(output.trim())) reject(Error('Wrong shim output: ' + output));
+              else finish(code);
+            });
+          });
+          probes.push({ start, end: Date.now(), code });
+        } else await new Promise(done => setTimeout(done, 25));
+      }
+    } finally { if (sample) clearInterval(sample); }
+    assert.ok(done(state?.automatic), label + ': ' + JSON.stringify(state));
+    assert.equal(readFileSync(config, 'utf8'), preferences);
+    if (observe) {
+      const { start, end } = JSON.parse(readFileSync(join(cacheDir, 'swap-timing.json'), 'utf8'));
+      const overlap = probes.filter(p => p.start <= end && p.end >= start);
+      assert.ok(overlap.length);
+      const gap = missing.length ? `entry absence bracketed between ${missing.at(-1) - missing[0]} and ${firstPresentAfterGap - lastPresentBeforeGap} ms (${missing.length} missing samples)` : 'no missing entry sampled at 5 ms intervals';
+      console.log(`PASS: swap probe on ${process.platform}: ${overlap.filter(p => p.code !== 0).length}/${overlap.length} overlapping calls failed, ${probes.filter(p => p.code !== 0).length}/${probes.length} total; npm install took ${end - start} ms; ${gap}`);
+    }
+  }
+  const versionIs = async version => assert.equal((await run(test, 'version-' + version, [cli, '--version'])).stdout.trim(), version);
+  const notice = async label => {
+    // Keep unrelated evidence refresh offline while exercising the installed foreground entry.
+    const offline = 'data:text/javascript,' + encodeURIComponent("globalThis.fetch = async () => { throw Error('offline fixture'); };");
+    return JSON.parse((await run(test, label, ['--import', offline, cli, 'setup', '--skip', '--json'])).stdout).update;
+  };
+  await trigger('minor-announced', minorVersion, a => a?.candidate === minorVersion && /version line/.test(a.reason));
+  await versionIs(newVersion);
+  assert.equal((await notice('minor-notice')).kind, 'available');
+  assert.equal(await notice('minor-already-announced'), undefined);
+  dates[patchVersion] = new Date().toISOString();
+  await trigger('too-young', patchVersion, a => a?.candidate === patchVersion && /waiting period/.test(a.reason));
+  await versionIs(newVersion);
+  delete dates[patchVersion];
+  const pending = JSON.stringify({ version: 2, reservations: [{ id: 'test', state: 'pending', agent: 'codex',
+    model: 'example', scope: 'account', tier: 'daily', effort: 'high', pools: [], createdAt: Date.now() }] });
+  writeFileSync(ledger, pending);
+  await trigger('reserved', patchVersion, a => a?.phase === 'deferred' && /reserved/.test(a.reason));
+  assert.equal(readFileSync(ledger, 'utf8'), pending);
+  await versionIs(newVersion);
+  writeFileSync(ledger, '{"version":2,"reservations":[]}');
+  await trigger('patch-installed', patchVersion, a => a?.lastResult?.version === patchVersion && a.lastResult.kind === 'installed', true);
+  await versionIs(patchVersion);
+  assert.equal((await notice('installed-notice')).kind, 'installed');
+  // setup gathers usage and may rewrite the ledger in its normal format.
+  const beforeRollback = readFileSync(ledger, 'utf8');
+  await trigger('failed-smoke', brokenVersion, a => a?.lastResult?.version === brokenVersion && /Restored and tested/.test(a.lastResult.error));
+  await versionIs(patchVersion);
+  assert.equal(readFileSync(ledger, 'utf8'), beforeRollback);
+  assert.equal((await notice('failed-notice')).kind, 'failed');
+  assert.equal(await notice('failure-already-announced'), undefined);
+  console.log('PASS: ordinary command installs a mature patch, defers a young patch and a reservation, announces an out-of-line release, and rolls back a broken CLI');
+}
+
 try {
+  await automaticScenarios();
+  latest = newVersion;
   const fresh = environment('fresh');
   const home = await run(fresh, 'isolation', ['-e', 'console.log(require("node:os").homedir())']);
   assert.equal(home.stdout.trim(), fresh.profile);

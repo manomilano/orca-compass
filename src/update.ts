@@ -9,7 +9,7 @@ import type { UpdateConfig, UpdateMode } from './types.js';
 
 // The update check: at most once per interval a detached process asks npm for the latest release and
 // records the answer in update.json in the cache folder; commands read that file and pass a notice on.
-// Nothing here installs anything.
+// The separately authorized installer uses these same state transactions.
 //
 // Every change of update.json is one short transaction under update.json.lock: the file is read again inside
 // it, only the transaction's own fields change, and it is replaced through a temp file and a rename. A
@@ -94,7 +94,30 @@ export interface Attempt {
   seq: number;
 }
 
+export interface AutoResult {
+  kind: 'installed' | 'failed';
+  from: string;
+  version: string | null;
+  at: number;
+  stage: string;
+  error?: string;
+  count: number;
+  nextAttemptAt?: number;
+  stopped?: boolean;
+}
+export interface AutoState {
+  eligible?: boolean;
+  root?: string;
+  eligibilityReason?: string;
+  candidate?: string;
+  reason?: string;
+  phase?: 'waiting' | 'deferred' | 'installing' | 'idle';
+  lastResult?: AutoResult;
+  pending?: AutoResult[];
+  failures?: Record<string, { count: number; next: number }>;
+}
 export interface UpdateState {
+  automatic?: AutoState;
   /** When the last attempt was claimed, successful or not. */
   lastAttemptAt?: number;
   /** The last attempt claimed. */
@@ -121,7 +144,7 @@ export const clipMessage = (message: string): string => {
 };
 
 /** The file's text when it is a regular file of at most STATE_MAX_BYTES; never blocks on a pipe or a device. */
-function readSmallFile(path: string): string | undefined {
+export function readSmallFile(path: string): string | undefined {
   try {
     const st = statSync(path);
     if (!st.isFile() || st.size > STATE_MAX_BYTES) return undefined;
@@ -169,7 +192,34 @@ export function readUpdateState(dir: string): UpdateState {
       isObj(n) && typeof n.version === 'string' && isStableVersion(n.version) && isTime(n.at) && !seen.has(n.version) && Boolean(seen.add(n.version)));
     if (list.length > 0) s.notified = list.slice(0, NOTIFIED_KEEP).map(({ version, at }) => ({ version, at }));
   }
+  if (isObj(raw.automatic)) s.automatic = parseAuto(raw.automatic);
   return s;
+}
+
+function parseAuto(raw: Record<string, unknown>): AutoState {
+  const a: AutoState = {};
+  if (typeof raw.eligible === 'boolean') a.eligible = raw.eligible;
+  if (typeof raw.root === 'string') a.root = raw.root;
+  if (typeof raw.eligibilityReason === 'string') a.eligibilityReason = clipMessage(raw.eligibilityReason);
+  if (typeof raw.candidate === 'string' && isStableVersion(raw.candidate)) a.candidate = raw.candidate;
+  if (typeof raw.reason === 'string') a.reason = clipMessage(raw.reason);
+  if (raw.phase === 'waiting' || raw.phase === 'deferred' || raw.phase === 'installing' || raw.phase === 'idle') a.phase = raw.phase;
+  const result = (v: unknown): AutoResult | undefined => {
+    if (!isObj(v) || (v.kind !== 'installed' && v.kind !== 'failed') ||
+        typeof v.from !== 'string' || !isStableVersion(v.from) ||
+        !(typeof v.version === 'string' && isStableVersion(v.version) || v.kind === 'failed' && v.version === null) ||
+        !isTime(v.at) || !isTime(v.count) || typeof v.stage !== 'string') return undefined;
+    return { kind: v.kind, from: v.from, version: v.version, at: v.at, count: v.count, stage: clipMessage(v.stage),
+      ...(typeof v.error === 'string' && { error: clipMessage(v.error) }),
+      ...(v.stopped === true && { stopped: true }), ...(isTime(v.nextAttemptAt) && { nextAttemptAt: v.nextAttemptAt }) };
+  };
+  const last = result(raw.lastResult);
+  if (last) a.lastResult = last;
+  if (Array.isArray(raw.pending)) a.pending = raw.pending.map(result).filter((v): v is AutoResult => v !== undefined).slice(-16);
+  if (isObj(raw.failures)) a.failures = Object.fromEntries(Object.entries(raw.failures).filter(
+    (e): e is [string, { count: number; next: number }] => (isStableVersion(e[0]) || e[0] === 'lookup') &&
+      isObj(e[1]) && isSeq(e[1].count) && isTime(e[1].next)).map(([key, { count, next }]) => [key, { count, next }]));
+  return a;
 }
 
 function replaceState(dir: string, next: UpdateState): void {
@@ -361,8 +411,10 @@ export async function checkNow(dir: string, run: Runner, now: () => number, lock
 // --- telling the user -----------------------------------------------------------------------
 
 export interface UpdateNotice {
+  kind: 'available' | 'installed' | 'failed';
+  reason?: string;
   current: string;
-  latest: string;
+  latest: string | null;
   message: string;
   command: typeof UPDATE_COMMANDS;
 }
@@ -379,12 +431,19 @@ export const availableUpdate = (state: UpdateState, current: string): string | u
  * release shown before (kept in a short history) is not shown again within that time, even when `latest`
  * moved away and back. A notice time in the future (the clock was set back) does not hold the notice back.
  */
-export function pendingNotice(state: UpdateState, current: string, now: number): UpdateNotice | undefined {
+export function pendingNotice(state: UpdateState, current: string, now: number, installationReason?: string): UpdateNotice | undefined {
+  const event = state.automatic?.pending?.[0];
+  if (event) return {
+    kind: event.kind, current, latest: event.version, command: UPDATE_COMMANDS,
+    message: event.kind === 'installed' ? `OrcaCompass updated itself from ${event.from} to ${event.version}.` :
+      `Automatic update failed at ${event.stage}: ${clipMessage(event.error ?? 'unknown error')}.${event.stopped ? ' Automatic attempts for this release have stopped.' : ''}`,
+  };
   const latest = availableUpdate(state, current);
   if (!latest) return undefined;
   const shown = state.notified?.find((n) => n.version === latest);
   if (shown && shown.at <= now + CLOCK_SLACK_MS && now - shown.at < NOTICE_REPEAT_MS) return undefined;
-  return { current, latest, message: noticeMessage(current, latest), command: UPDATE_COMMANDS };
+  const reason = installationReason ?? (state.automatic?.candidate === latest ? state.automatic.reason : undefined);
+  return { kind: 'available', current, latest, message: noticeMessage(current, latest) + (reason ? ' ' + reason : ''), ...(reason && { reason }), command: UPDATE_COMMANDS };
 }
 
 /**
@@ -392,17 +451,18 @@ export function pendingNotice(state: UpdateState, current: string, now: number):
  * find the same notice pending, one gets it. Nothing when the claim cannot be recorded: the notice is then
  * not shown, and stays pending for a later command.
  */
-export function claimNotice(dir: string, current: string, now: () => number): UpdateNotice | undefined {
+export function claimNotice(dir: string, current: string, now: () => number, installationReason?: string): UpdateNotice | undefined {
   const t = transact(dir, (s) => {
     const at = now();
-    const notice = pendingNotice(s, current, at);
+    const notice = pendingNotice(s, current, at, installationReason);
     if (!notice) return { result: undefined };
-    const notified = [{ version: notice.latest, at }, ...(s.notified ?? []).filter((n) => n.version !== notice.latest)].slice(0, NOTIFIED_KEEP);
-    return { next: { ...s, notified }, result: notice };
+    const notified = notice.latest === null ? s.notified : [{ version: notice.latest, at }, ...(s.notified ?? []).filter((n) => n.version !== notice.latest)].slice(0, NOTIFIED_KEEP);
+    const automatic = notice.kind === 'available' ? s.automatic : { ...s.automatic, pending: s.automatic?.pending?.slice(1) };
+    return { next: { ...s, notified, automatic }, result: notice };
   });
   return t.ok ? t.result : undefined;
 }
 
 /** The notice as one line of text output. */
 export const noticeLine = (n: UpdateNotice): string =>
-  `update: ${n.message} To update, run \`${n.command.global}\` (Skill installed for your user) or \`${n.command.project}\` from the project root (Skill installed in a project).`;
+  n.kind === 'installed' ? `update: ${n.message}` : `update: ${n.message} To update, run \`${n.command.global}\` (Skill installed for your user) or \`${n.command.project}\` from the project root (Skill installed in a project).`;

@@ -107,13 +107,13 @@ export const runCommand: Runner = (cmd, args, opts = {}) =>
  * Starts a process that outlives this one: detached, without a window, its output discarded, and not
  * waited for. Returns whether it was started. Never throws.
  */
-export type Detach = (cmd: string, args: string[], opts: { cwd: string; env?: NodeJS.ProcessEnv }) => boolean;
+export type Detach = (cmd: string, args: string[], opts: { cwd: string; env?: NodeJS.ProcessEnv; inheritEnv?: boolean }) => boolean;
 
 export const spawnDetached: Detach = (cmd, args, opts) => {
   try {
     // No shell: the command is a real executable (Node itself), so its arguments need no quoting.
     const child = spawn(cmd, args, {
-      cwd: opts.cwd, env: opts.env ? { ...process.env, ...opts.env } : process.env, detached: true, stdio: 'ignore', windowsHide: true,
+      cwd: opts.cwd, env: opts.inheritEnv === false ? opts.env : { ...process.env, ...opts.env }, detached: true, stdio: 'ignore', windowsHide: true,
     });
     // A start failure arrives as an event; nobody is waiting for it.
     child.on('error', () => {});

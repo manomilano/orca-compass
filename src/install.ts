@@ -20,6 +20,8 @@ export interface InstallOptions {
 
 export interface InstallDeps {
   interactive?: Interactive;
+  /** Delegated only to the npx installer started by update. */
+  handover?: string;
   /** Reads npm registry and global package metadata. */
   run?: Runner;
   /** The folder that holds this package's package.json and skills/. */
@@ -28,7 +30,7 @@ export interface InstallDeps {
 }
 
 // A folder URL converts to a path ending in a separator; drop it so the path is a plain argument.
-const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]+$/, '');
+export const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]+$/, '');
 
 // skills can abort during forced exit after its telemetry fetch on Windows.
 // Limit the workaround to that child; npm and the user's environment stay unchanged.
@@ -36,7 +38,7 @@ const skillProcessOptions = (): Parameters<Interactive>[2] =>
   process.platform === 'win32' ? { env: { DISABLE_TELEMETRY: '1' } } : undefined;
 
 // npm's global metadata excludes the temporary npx copy and project-local installations.
-async function installedVersion(run: Runner): Promise<string | undefined> {
+export async function installedVersion(run: Runner): Promise<string | undefined> {
   const result = await run('npm', ['ls', '--global', '--depth=0', '--json', 'orcacompass']);
   if (result.error) throw new Error(result.error);
   const data = JSON.parse(result.stdout);
@@ -155,7 +157,8 @@ export async function update(opts: InstallOptions, deps: InstallDeps = {}): Prom
   for (const agent of opts.agents ?? []) args.push('--agent', agent);
   if (opts.skillOnly) args.push('--skill-only');
   log(`Running the latest installer (${latest})...`);
-  const code = await commandResult(deps.interactive ?? runInteractive, 'npx', args);
+  const code = await commandResult(deps.interactive ?? runInteractive, 'npx', args,
+    deps.handover ? { env: { ORCACOMPASS_INSTALL_HANDOVER: deps.handover } } : undefined);
   if (code !== 0) {
     log(`The update did not complete (${code ?? 'no exit code'}). Retry: npx ${args.slice(1).join(' ')}`);
     return 1;

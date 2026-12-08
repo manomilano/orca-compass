@@ -209,8 +209,9 @@ the spelling `xhigh` (the `--effort` flag also accepts `extra-high`).
 
 | Key | Default | Purpose | Written by |
 | --- | --- | --- | --- |
-| `update.mode` | `"notify"` | `notify`: look for a new release about once per interval and tell you through your orchestrator. `off`: never look and never tell. `auto` is accepted and behaves as `notify` until automatic updates exist | `update-mode` |
+| `update.mode` | `"notify"` | `notify`: look for a new release about once per interval and tell you through your orchestrator. `off`: never look and never tell. `auto` permits unattended CLI installation after explicit consent | `update-mode`, `auto-update` |
 | `update.checkIntervalHours` | `24` | Hours between two looks at the npm registry; at least 24 | |
+| `update.minReleaseAgeHours` | `72` | Minimum hours since publication on npm. Accepts finite nonnegative numbers, including zero. Invalid values warn and use 72. | |
 
 An invalid value here never fails a command: OrcaCompass warns and carries on
 with checks off for an invalid `mode` (or section), and with 24 for an
@@ -228,6 +229,12 @@ whatever the config says. None of them can turn checks on or choose a mode:
 
 `orcacompass status` says which one is in effect, and
 [`update --check`](commands.md#update) looks whatever they say, since you asked.
+
+Automatic installation requires confirmation with `orcacompass auto-update enable`. The account home holds a consent receipt under `.orcacompass/consent`, bound to the CLI, config and cache paths. A project file or environment variable alone cannot grant consent. Disabling deletes the receipt.
+
+For a regular, writable global npm installation, the background worker reads npm's public release metadata and downloads the candidate and rollback tarballs directly from the official HTTPS registry. It rejects redirects, checks both SHA-512 digests, and uses npm offline with scripts disabled. The install subprocess runs in the cache directory with a private npm cache in staging. It retains user npmrc settings and removes case-insensitive `npm_config_*` overrides, `NODE_OPTIONS`, `NODE_PATH` and `NODE_TLS_REJECT_UNAUTHORIZED`. These requests disclose package, version, request time and IP address. No ledger or configuration data is uploaded.
+
+The stable latest release must be newer than both installed and running versions, satisfy the Node engine range, be old enough, and have no deprecation notice. Unknown engine syntax leaves the release available for a manual update. The major must match, and before 1.0 the minor must match too. A reservation or recent ledger activity delays installation. The worker checks every 30 seconds for at most 30 minutes. It waits ten minutes after the triggering command and the ledger's last modification. Read-only commands that leave the ledger unchanged are invisible to that signal. A command starting during npm's in-place replacement can fail once and works when repeated after the swap.
 
 ## Example
 

@@ -23,11 +23,12 @@ const deps = (codes: number[] = [0, 0], version?: string): InstallDeps => ({
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'oc-install-'));
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'orcacompass', version: '9.8.7' }));
+  vi.stubEnv('ORCACOMPASS_HOME', root);
   calls = [];
   logs = [];
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe('Skill subprocess environment', () => {
   it.each(['win32', 'linux', 'darwin'])('isolates the Windows telemetry workaround from npm and the parent on %s', async (platform) => {

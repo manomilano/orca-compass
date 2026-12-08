@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main, type MainDeps } from '../src/cli.js';
 import type { Detach, Runner } from '../src/system/run.js';
 import { BACKGROUND_COMMAND, backgroundCheck, claimAttempt, statePath } from '../src/update.js';
+import { autoEffects, consent } from '../src/auto-install.js';
 import { configPath } from '../src/paths.js';
 import { fakeDeps, NOW, runner } from './helpers/fakes.js';
 
@@ -84,15 +85,16 @@ function backgroundArgs(): string[] {
   return [BACKGROUND_COMMAND, '--cache-dir', cache, '--attempt', a.id, '--seq', String(a.seq)];
 }
 
-type Scenario = 'off' | 'notify, nothing new' | 'notify, newer known';
-const SCENARIOS: Scenario[] = ['off', 'notify, nothing new', 'notify, newer known'];
+type Scenario = 'auto' | 'off' | 'notify, nothing new' | 'notify, newer known';
+const SCENARIOS: Scenario[] = ['off', 'auto', 'notify, nothing new', 'notify, newer known'];
 
 /** Prepares the profile for a scenario; the config file exists in every one so `configExists` is the same. */
 function prepare(s: Scenario): Machine {
   freshHome();
-  writeFileSync(configPath(), JSON.stringify({ update: { mode: s === 'off' ? 'off' : 'notify' } }));
+  writeFileSync(configPath(), JSON.stringify({ update: { mode: s === 'auto' ? 'auto' : s === 'off' ? 'off' : 'notify' } }));
   mkdirSync(cache, { recursive: true });
-  const latest = s === 'notify, newer known' ? '9.9.9' : CURRENT;
+  if (s === 'auto') consent(cache, true, autoEffects);
+  const latest = s === 'auto' || s === 'notify, newer known' ? '9.9.9' : CURRENT;
   writeFileSync(statePath(cache), JSON.stringify({ lastAttemptAt: NOW - 48 * HOUR, lastCheckAt: NOW - 48 * HOUR, latest }));
   return machine();
 }
@@ -137,7 +139,17 @@ async function workflow(m: Machine): Promise<Record<string, Result>> {
 describe('the update check does not change routing, verifying, releasing or status', () => {
   it('gives the same answers with the check off, on with nothing new, and on with a newer release known', async () => {
     const results: Record<Scenario, Record<string, Result>> = {} as never;
-    for (const s of SCENARIOS) results[s] = await workflow(prepare(s));
+    for (const s of SCENARIOS) {
+      const m = prepare(s);
+      const effects = { ...autoEffects, node: vi.fn(autoEffects.node), sleep: vi.fn(autoEffects.sleep), download: vi.fn(autoEffects.download) };
+      m.deps.update!.automatic = effects;
+      results[s] = await workflow(m);
+      expect(effects.node).not.toHaveBeenCalled();
+      expect(effects.sleep).not.toHaveBeenCalled();
+      expect(effects.download).not.toHaveBeenCalled();
+      expect(m.lookups).toBe(0);
+      if (s === 'auto') expect(m.spawned[0]).toContain('--automatic');
+    }
 
     const base = results.off;
     expect(base.route.code).toBe(0);

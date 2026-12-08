@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname } from 'node:path';
 
@@ -10,6 +10,10 @@ import { dirname } from 'node:path';
 export interface LockOptions {
   /** A lock of another host, or one that names no owner, is taken over once it is this old. */
   staleMs: number;
+  /** Identifies lock owners allowed to delegate to a child installer. */
+  purpose?: string;
+  /** Refreshes the file age while a long-running install or interactive prompt owns it. */
+  heartbeatMs?: number;
   /**
    * A lock of a live process on this host is respected this long. Longer, its pid was reused by another
    * process or the owner froze: it is taken over.
@@ -25,6 +29,7 @@ export interface LockOptions {
 export interface Held {
   path: string;
   content: string;
+  heartbeat?: NodeJS.Timeout;
 }
 
 /** A takeover file is held for an instant: one this old was left by a process that crashed or froze. */
@@ -44,7 +49,7 @@ export function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-const ownRecord = (): string => JSON.stringify({ pid: process.pid, host: hostname(), token: randomBytes(8).toString('hex'), at: Date.now() });
+const ownRecord = (purpose?: string): string => JSON.stringify({ purpose, pid: process.pid, host: hostname(), token: randomBytes(8).toString('hex'), at: Date.now() });
 
 function owner(content: string): { pid: number; host: string } | undefined {
   try {
@@ -142,13 +147,16 @@ function takeOver(path: string, opts: LockOptions, alive: (pid: number) => boole
 
 /** Takes the lock, or returns undefined when another process holds it for longer than `waitMs`. Never throws. */
 export function tryLock(path: string, opts: LockOptions): Held | undefined {
-  const held: Held = { path, content: ownRecord() };
+  const held: Held = { path, content: ownRecord(opts.purpose) };
   const alive = opts.alive ?? processAlive;
   const deadline = Date.now() + (opts.waitMs ?? 0);
   try {
     mkdirSync(dirname(path), { recursive: true });
     for (let round = 0; ; round++) {
-      if (create(held)) return held;
+      if (create(held)) {
+        if (opts.heartbeatMs) held.heartbeat = setInterval(() => refresh(held), opts.heartbeatMs).unref();
+        return held;
+      }
       const found = inspect(path);
       if (found !== undefined && abandoned(found.content, found.ageMs, opts.staleMs, opts.liveOwnerMaxMs, alive) && takeOver(path, opts, alive)) continue;
       // Once around after a takeover attempt even without waiting: the lock may have been free by then.
@@ -172,8 +180,22 @@ export function holds(held: Held): boolean {
   }
 }
 
+/** Refresh the open file only after checking its record. A successor at the path cannot be touched. */
+function refresh(held: Held): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(held.path, 'r+');
+    if (readFileSync(fd, 'utf8') === held.content) {
+      const now = new Date();
+      futimesSync(fd, now, now);
+    }
+  } catch { /* a transient failure can wait for the next heartbeat */ }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
 /** Removes the lock when it is still ours; a holder that was taken over removes nothing. */
 export function unlock(held: Held): void {
+  clearInterval(held.heartbeat);
   for (let attempt = 0; attempt < 20; attempt++) {
     if (!holds(held)) return;
     if (retire(held.path, held.content) !== 'busy') return;
