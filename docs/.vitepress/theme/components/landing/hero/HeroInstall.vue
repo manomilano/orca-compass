@@ -1,13 +1,14 @@
 <script setup lang="ts">
 /**
- * One-line install command with a copy button.
+ * One-line shell command with a copy button.
  * The button is a native <button>, so Enter and Space work; the result is
  * announced through a polite live region that is always in the DOM.
  */
 import { onBeforeUnmount, ref } from 'vue'
 
-const props = withDefaults(defineProps<{ command?: string }>(), {
+const props = withDefaults(defineProps<{ command?: string; label?: string; update?: boolean }>(), {
   command: 'npx orcacompass install',
+  label: 'Install in your project',
 })
 
 const copied = ref(false)
@@ -53,7 +54,7 @@ async function copy() {
   announcement.value = ''
   setTimeout(() => {
     announcement.value = ok
-      ? 'Install command copied to the clipboard.'
+      ? (props.update ? 'Update command copied to the clipboard.' : 'Install command copied to the clipboard.')
       : 'Copy failed. Select the command and copy it by hand.'
   }, 30)
   resetTimer = setTimeout(() => {
@@ -66,8 +67,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 </script>
 
 <template>
-  <div class="install">
-    <p class="install__label">Install in your project</p>
+  <div class="install" :class="{ 'install--update': update }">
+    <p class="install__label">{{ label }}</p>
     <div class="install__frame">
       <span class="install__prompt" aria-hidden="true">$</span>
       <code class="install__command">{{ command }}</code>
@@ -89,7 +90,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
           <path v-else d="M2 8.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2" />
         </svg>
         <span class="install__copy-text">{{ copied ? 'Copied' : 'Copy' }}</span>
-        <span class="oc-sr-only"> install command</span>
+        <span class="oc-sr-only"> {{ update ? 'update' : 'install' }} command</span>
       </button>
     </div>
     <p class="oc-sr-only" role="status" aria-live="polite" aria-atomic="true">{{ announcement }}</p>
@@ -183,13 +184,40 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   flex: none;
 }
 
+/* The update command is secondary to the main install action. */
+.install--update .install__frame {
+  background: var(--oc-color-bg);
+  color: var(--oc-color-text);
+  border: 1px solid var(--oc-color-line);
+}
+
+.install--update .install__prompt {
+  color: var(--oc-color-text-muted);
+}
+
+.install--update .install__command {
+  font-size: var(--oc-text-sm);
+}
+
+.install--update .install__copy {
+  background: var(--oc-color-bg-soft);
+  color: var(--oc-color-text);
+  border-left: 1px solid var(--oc-color-line);
+}
+
+.install--update .install__copy:hover,
+.install--update .install__copy--done {
+  background: var(--oc-color-surface);
+}
+
 /* Keep the whole command visible on the narrowest phones. */
 @media (max-width: 479px) {
   .install__prompt {
     padding-inline: var(--oc-space-2) 0;
   }
 
-  .install .install__command {
+  .install .install__command,
+  .install--update .install__command {
     padding-inline: var(--oc-space-2);
     font-size: var(--oc-text-xs);
   }

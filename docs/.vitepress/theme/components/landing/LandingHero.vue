@@ -4,8 +4,11 @@
  * one request becomes routed workers. The diagram sits beside the text from 1024 px and
  * under it below that. The section follows the light or dark theme.
  */
+import { useData, withBase } from 'vitepress'
 import HeroFlow from './hero/HeroFlow.vue'
 import HeroInstall from './hero/HeroInstall.vue'
+
+const { theme } = useData()
 </script>
 
 <template>
@@ -37,6 +40,17 @@ import HeroInstall from './hero/HeroInstall.vue'
             Optional: run <code>orcacompass setup</code> to choose your agents, favorite models and
             bans, or ask your orchestrator to set it up.
           </p>
+          <section id="hero-update" class="hero__update" aria-label="Update OrcaCompass">
+            <p class="hero__hint"><strong>Current version: {{ theme.packageVersion }}</strong></p>
+            <HeroInstall
+              update
+              label="Already installed? Make sure you are up to date:"
+              command="npx orcacompass@latest update"
+            />
+            <p class="hero__hint">
+              <a :href="withBase('/getting-started.html#update')">Update the user-wide Skill (--global)</a>
+            </p>
+          </section>
         </div>
       </div>
 
@@ -90,6 +104,19 @@ import HeroInstall from './hero/HeroInstall.vue'
   margin: 0;
   font-size: var(--oc-text-sm);
   color: var(--oc-color-text-muted);
+}
+
+.hero__update {
+  display: grid;
+  gap: var(--oc-space-2);
+  min-width: 0;
+  padding-top: var(--oc-space-3);
+  border-top: 1px solid var(--oc-color-rule);
+}
+
+.hero__update a {
+  color: var(--oc-color-link);
+  text-decoration: underline;
 }
 
 /* Capped so the diagram's text stays near body size on wide screens. */

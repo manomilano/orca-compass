@@ -157,7 +157,7 @@ export async function checkSite(options) {
   catch { throw new Error(`Missing build: ${root}; run npm run docs:build first`); }
   const files = await inventory(root);
   const names = new Set(files.map(item => item.file));
-  const checks = Object.fromEntries(['legacy', 'references', 'fragments', 'metadata', 'images', 'origins', 'search', 'served']
+  const checks = Object.fromEntries(['legacy', 'references', 'fragments', 'metadata', 'version', 'images', 'origins', 'search', 'served']
     .map(name => [name, { checked: 0, errors: [], warnings: [] }]));
   const issue = (check, file, reference, message, warning = false) => {
     checks[check][warning ? 'warnings' : 'errors'].push({ file, reference, message });
@@ -172,7 +172,17 @@ export async function checkSite(options) {
   const refs = [];
   const add = (file, value, context, runtime = true, expectedType) => refs.push({ file, value, context, runtime, expectedType });
   for (const { file } of html) {
-    const tags = parseHtml(await readFile(path.join(root, file), 'utf8'));
+    const source = await readFile(path.join(root, file), 'utf8');
+    const tags = parseHtml(source);
+    if (file === 'index.html') {
+      checks.version.checked++;
+      const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+      const block = source.match(/<section\b[^>]*\bid="hero-update"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+      if (!block.includes(`Current version: ${version}</strong>`) ||
+          !/>npx orcacompass@latest update<\/code>/.test(block)) {
+        issue('version', file, '#hero-update', `Expected current version ${version} next to the update command`);
+      }
+    }
     pages.set(file, new Set(tags.flatMap(tag => 'id' in tag.attrs ? [tag.attrs.id] : [])));
     checks.metadata.checked++;
     if (!tags.some(tag => tag.name === 'title' && decodeEntities(tag.text).trim())) issue('metadata', file, '<title>', 'Missing or empty title');

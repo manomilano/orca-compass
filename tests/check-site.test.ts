@@ -13,7 +13,9 @@ const pages = ['index', 'commands', 'configuration', 'effort', 'getting-started'
   'troubleshooting', 'verify-and-rejections', '404'];
 const temporary: string[] = [];
 
-async function fixture(extra = '') {
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+
+async function fixture(extra = '', landingVersion = version, command = 'npx orcacompass@latest update') {
   const root = await mkdtemp(path.join(os.tmpdir(), 'check-site-'));
   temporary.push(root);
   await mkdir(path.join(root, 'assets'));
@@ -24,6 +26,7 @@ async function fixture(extra = '') {
     <body><h1 id='hello'>Hello</h1><a href='commands.html?q=1&amp;x=2#hello'>Commands</a>
     <img src='/orca-compass/assets/pixel.svg' alt='' width='10' height='10'>${extra}</body></html>`;
   await Promise.all(pages.map(page => writeFile(path.join(root, `${page}.html`), html)));
+  await append(root, `<section id="hero-update"><p><strong>Current version: ${landingVersion}</strong></p><div><div><code>${command}</code></div></div></section>`);
   await writeFile(path.join(root, 'assets', 'style.css'), `/* url(https://ignored.invalid/x) */
     @font-face {font-family:fixture;src:url('./font.woff2?version=1')} .x{background:url("pixel.svg")}`);
   await writeFile(path.join(root, 'assets', 'font.woff2'), 'fixture font');
@@ -53,6 +56,15 @@ afterEach(async () => {
 });
 
 describe('site publication gate', () => {
+  it.each([
+    ['0.0.0', 'npx orcacompass@latest update'],
+    [version, 'npx orcacompass install'],
+  ])('rejects incorrect landing version or command (%s, %s)', async (landingVersion, command) => {
+    const result = await run(await fixture('', landingVersion, command));
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain(`Expected current version ${version} next to the update command`);
+  });
+
   it('passes a complete build, requests direct and extensionless URLs, and prints one JSON document', async () => {
     const root = await fixture(`<a href='https://example.com/'>External link</a>
       <style>.example::after{content:'url(https://ignored.invalid/x)'}</style>
