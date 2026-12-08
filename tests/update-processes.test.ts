@@ -47,7 +47,7 @@ const deadPid = (): number => {
 
 describe('separate processes', () => {
   it.skipIf(!node.typescript)('a live installer outlasts the lookup stale threshold and only a delegated child enters', async () => {
-    const owner = acquireInstall(dir, undefined, true)!;
+    const owner = acquireInstall(dir, undefined, 'update')!;
     const earlier = new Date(Date.now() - 31 * 60_000);
     utimesSync(owner.path, earlier, earlier);
     try {

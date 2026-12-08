@@ -162,6 +162,13 @@ describe('installation ownership and npm environment', () => {
     fx.writable = p => { if (p === prefix) throw new Error('prefix read-only'); };
     expect(await installation(dir, fx)).toMatchObject({ eligible: false, reason: 'prefix read-only' });
   });
+  it('bounds an npm eligibility error before any state transaction can store it', async () => {
+    fx.npmCli = () => { throw Error('x'.repeat(100_000)); };
+    await run();
+    expect(state()?.lastResult?.stage).toBe('eligibility');
+    expect(state()?.eligibilityReason?.length).toBeLessThanOrEqual(500);
+    expect(readFileSync(join(dir, 'update.json')).length).toBeLessThan(65_536);
+  });
   it('removes case-insensitive npm and Node injection overrides and preserves account settings', () => {
     expect(childEnvironment({ npm_config_prefix: 'bad', NPM_CONFIG_REGISTRY: 'bad', nPm_CoNfIg_USERCONFIG: 'bad',
       NODE_OPTIONS: 'bad', NODE_PATH: 'bad', NODE_TLS_REJECT_UNAUTHORIZED: '0', HOME: 'profile', PATH: 'path', HTTPS_PROXY: 'proxy' }))
@@ -248,7 +255,7 @@ describe('waiting, exclusion and recovery', () => {
       await run();
       for (const command of ['install', 'update', 'uninstall']) {
         const result = await invoke([command, '--yes'], { install: { run: async () => { throw Error('manual command entered'); } } });
-        expect(result).toMatchObject({ code: 1, err: expect.stringContaining('in progress') });
+        expect(result).toMatchObject({ code: 1, err: expect.stringContaining('automatic installation is in progress') });
       }
       polling = false;
     });
@@ -279,7 +286,7 @@ describe('waiting, exclusion and recovery', () => {
     for (const name of ['placements.json', 'rejected-models.json']) expect(readFileSync(join(dir, name), 'utf8')).toBe(name);
   });
   it('a manual update passes ownership only to its child; an older parent needs no handover', async () => {
-    const held = acquireInstall(dir, undefined, true)!;
+    const held = acquireInstall(dir, undefined, 'update')!;
     const lookup = vi.fn(async () => answer);
     await automaticUpdate(dir, old, lookup, fx, () => now, () => 72);
     expect(lookup).not.toHaveBeenCalled();

@@ -31,7 +31,7 @@ function changeAuto(dir: string, change: (state: AutoState) => AutoState): void 
 export async function automaticUpdate(dir: string, current: string, check: () => Promise<BackgroundResult>, fx: AutoEffects,
   now: () => number, allowedAge: () => number | undefined): Promise<void> {
   if (allowedAge() === undefined) return;
-  const held = acquireInstall(dir);
+  const held = acquireInstall(dir, undefined, 'automatic');
   if (!held) return;
   try {
     const retry = readUpdateState(dir).automatic?.failures?.lookup;

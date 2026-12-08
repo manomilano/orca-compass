@@ -6,7 +6,7 @@ import { cacheDir } from './paths.js';
 import { createInterface } from 'node:readline';
 import { autoEffects, childEnvironment, consent, consented, installation, layoutReason, WARNING, type AutoEffects } from './auto-install.js';
 import { automaticUpdate } from './automatic-update.js';
-import { acquireInstall } from './system/install-lock.js';
+import { acquireInstall, installBusyReason } from './system/install-lock.js';
 import { unlock } from './system/filelock.js';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -1215,8 +1215,8 @@ async function installCommand(command: 'install' | 'update' | 'uninstall', args:
     io.err(`orcacompass ${command} asks questions in a terminal, and this is not one. Run it in a terminal, or add --yes (with --global or --local and --agent <name> to choose).`);
     return 1;
   }
-  const held = acquireInstall(updateDir(deps), command === 'install' ? process.env.ORCACOMPASS_INSTALL_HANDOVER : undefined, command === 'update');
-  if (!held) throw new Error('An automatic or manual installation is in progress, or the install lock is unavailable. Try again later.');
+  const held = acquireInstall(updateDir(deps), command === 'install' ? process.env.ORCACOMPASS_INSTALL_HANDOVER : undefined, command === 'update' ? 'update' : 'manual');
+  if (!held) throw new Error(installBusyReason(updateDir(deps)));
   try {
     return await ({ install, update, uninstall })[command](
       { global: v.global, yes: v.yes, agents: v.agent, skillOnly: v['skill-only'] },

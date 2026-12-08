@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { holds, tryLock, unlock, type Held } from './filelock.js';
 
@@ -5,7 +6,14 @@ import { holds, tryLock, unlock, type Held } from './filelock.js';
 // PID is reclaimed immediately. A heartbeat distinguishes long waits from reused PIDs.
 const options = { liveOwnerMaxMs: 2 * 60 * 60_000, staleMs: 2 * 60 * 60_000, heartbeatMs: 30_000 };
 
-export function acquireInstall(dir: string, handover?: string, delegate = false): Held | undefined {
+export function installBusyReason(dir: string): string {
+  try {
+    const { purpose } = JSON.parse(readFileSync(join(dir, 'install.lock'), 'utf8'));
+    return purpose === 'automatic' ? 'An automatic installation is in progress. Try again later.' : 'A manual installation is in progress. Try again later.';
+  } catch { return 'The install lock is unavailable. Another installation may be in progress. Try again later.'; }
+}
+
+export function acquireInstall(dir: string, handover?: string, purpose: 'manual' | 'update' | 'automatic' = 'manual'): Held | undefined {
   const path = join(dir, 'install.lock');
   const child = join(dir, 'install-child.lock');
   if (handover && holds({ path, content: handover }) && JSON.parse(handover).purpose === 'update') {
@@ -14,7 +22,7 @@ export function acquireInstall(dir: string, handover?: string, delegate = false)
     if (guard) unlock(guard);
     return undefined;
   }
-  const held = tryLock(path, { ...options, purpose: delegate ? 'update' : undefined });
+  const held = tryLock(path, { ...options, purpose });
   if (!held) return undefined;
   // A delegated installer can outlive its npx parent. Its independent PID still excludes us.
   const guard = tryLock(child, options);

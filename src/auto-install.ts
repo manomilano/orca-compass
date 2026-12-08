@@ -6,7 +6,7 @@ import { get as httpsGet } from 'node:https';
 import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PACKAGE_ROOT, installedVersion } from './install.js';
-import { readSmallFile } from './update.js';
+import { clipMessage, readSmallFile } from './update.js';
 import { configPath } from './paths.js';
 import { compareVersions, isNewerStable, isStableVersion } from './semver.js';
 
@@ -142,7 +142,7 @@ export async function installation(dir: string, fx: AutoEffects): Promise<Instal
     for (const path of [prefix, root, fx.root, ...(process.platform === 'win32' ? [] : [join(prefix, 'bin')])]) fx.writable(path);
     return { eligible: true, npm, prefix };
   } catch (e) {
-    return { eligible: false, reason: String((e as Error).message), failure: true };
+    return { eligible: false, reason: clipMessage(e instanceof Error ? e.message : String(e)), failure: true };
   }
 }
 
