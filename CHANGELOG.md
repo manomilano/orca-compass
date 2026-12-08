@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+- **OrcaCompass tells you when a newer release is out.** At most once a day,
+  after a command has printed its output, a background process asks npm for
+  the latest release (`npm view orcacompass dist-tags.latest`, without
+  retries, killed after 20 seconds, in the cache folder) and records the
+  answer in `update.json` in the cache folder; the command neither waits for
+  it nor contacts the network itself, and a lock keeps concurrent commands to
+  one lookup. When a stable release newer than the running one is known, the
+  JSON of `route` and `setup` gains an optional `update` object (`current`,
+  `latest`, `message`, and `command` with a `global` and a `project` form),
+  once per release and again after 7 days if it is still not installed; text
+  output gets one `update:` line on stderr instead. `route --dry-run` does not
+  use the notice up. `status` always reports the update state in `update`
+  and in one text line. The Skill tells the user once, after launching the
+  worker, and never runs the update by itself. Nothing is installed
+  automatically.
+- **`update --check` and `update-mode`.** `orcacompass update --check
+  [--json]` looks now, whatever the interval, and installs nothing.
+  `orcacompass update-mode [notify|off]` shows or saves the new `update.mode`
+  setting (`notify` by default; `auto` is accepted in the config, behaves as
+  `notify`, and is refused by the command until automatic updates exist).
+  `update.checkIntervalHours` (default and minimum 24) sets the interval. An
+  invalid `update` section is a warning, never a config error: an invalid
+  mode means off, an invalid interval 24. `ORCACOMPASS_UPDATE=off`, a
+  non-empty `NO_UPDATE_NOTIFIER` or a set `CI` turn checks and notices off for
+  one process; no variable can turn them on.
+
 ## 0.2.7
 
 - **Quota buckets are ranked by a pace score instead of the capacity left.**

@@ -94,6 +94,11 @@ to remove the user-wide Skill and shared CLI. Your preferences and cache
 are preserved. Add `--agent <name>` to select agents, or `--yes` to accept
 the installer's defaults without a terminal.
 
+About once a day OrcaCompass asks npm, in the background, whether a newer
+release is out; your orchestrator then tells you and gives you the update
+command. It never updates by itself. `orcacompass update --check` looks now,
+and `orcacompass update-mode off` (or `ORCACOMPASS_UPDATE=off`) stops it.
+
 ### Alternative: install the CLI, then the Skill
 
 From your project directory, run:

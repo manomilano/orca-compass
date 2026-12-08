@@ -421,3 +421,15 @@ Every route reserves its worker's share of each quota until a fresh usage
 snapshot covers it, so spreading workers by hand over `alternatives` is
 unnecessary. Alternatives carry no `launchArgs`; route again with `--agent`
 if choosing one explicitly.
+
+## New releases
+
+A `route` or `setup` document with an `update` object, or a `status` document
+whose `update` has `available: true`, means a newer OrcaCompass is out. Finish
+launching the current worker first, then tell the user once that a newer
+release exists (`update.current` and `update.latest`) and how to update: give
+`update.command.global` if this Skill was loaded from the user-level skills
+folder, otherwise `update.command.project`, run from the project root. Never
+run the update on your own: run it only when the user asks, and not while
+workers of the current run are still live. `orcacompass update-mode off` stops
+the notices.

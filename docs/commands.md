@@ -25,7 +25,8 @@ Code: `src/cli.ts`.
 | `prefer` | Lists or sets a favorite route per tier and its risk limit | [`prefer`](#prefer) |
 | `ban` / `unban` | Lists, adds or removes model and family bans | [`ban` / `unban`](#ban-unban) |
 | `refresh` | Downloads fresh model metadata, rebuilds the placement table | [`refresh`](#refresh) |
-| `update` | Fetches the latest release and runs its installer | [`update`](#update) |
+| `update` | Fetches the latest release and runs its installer; `--check` only looks | [`update`](#update) |
+| `update-mode` | Shows or sets whether OrcaCompass looks for new releases | [`update-mode`](#update-mode) |
 | `uninstall` | Removes the Skill; a full `--global` run also removes the CLI | [`uninstall`](#uninstall) |
 
 Also: `--help` (aliases `help`, `-h`) prints the usage text, and `--version`
@@ -57,6 +58,8 @@ orcacompass setup --complete [--json]
 orcacompass setup --skip [--json]
 orcacompass install [-g|--global | -l|--local] [-y|--yes] [-a|--agent <name>]... [--skill-only]
 orcacompass update [same options as install]
+orcacompass update --check [--json]
+orcacompass update-mode [notify|off] [--json]
 orcacompass uninstall [same options as install]
 orcacompass --help
 orcacompass --version
@@ -87,10 +90,15 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `setup --complete` | An empty config if absent; table caches when stale |
 | `setup --skip` | An empty config if absent; table caches when stale |
 | `install`, `update` | Agents' skills folders; a global npm package |
+| `update --check` | `update.json` in the cache folder |
+| `update-mode notify`, `update-mode off` | `update.mode` in the config (list writes nothing) |
+| every other command, at most once per `update.checkIntervalHours` | `update.json` and `update.lock` in the cache folder, from the [update check](#the-update-check) |
+| `route`, `setup` when they pass an update notice on | `update.json` (not with `--dry-run`) |
 | `uninstall` | The selected Skill files; optionally the global npm package |
 
 A command that edits the config creates the file when none exists, even when
-it has nothing to remove (`agents reset`, `prefer clear`, `unban`). The Skill
+it has nothing to remove (`agents reset`, `prefer clear`, `unban`,
+`update-mode`). The Skill
 offers setup only while there is no config file, so it stops offering it then;
 run `orcacompass setup` yourself if you still want it.
 
@@ -181,6 +189,7 @@ First-time setup of agents, favorites and bans. See
 | `agents` | `agent`, `installed`, `enabledInOrca`, `orcaUsage`, `models` (count), `chosen`, `preselected` (in the default answer to question 1), `verdict` |
 | `tiers` | Per tier: `pick`, `preferred`, `options` (agent, `model` to prefer, `blocked`, `usagePercent`: the route's highest prospective usage, or `null` when unknown, `reason`, and on the pick `note` when its task coverage could not be verified), `warnings`. A tier's explicitly preferred route stays visible here even when `upgraded: true` (automatic structural upgrades stay on their own tier) |
 | `families` | Each discovered family with its models and whether it is banned |
+| `update` | Optional: a newer release is out; see [Update notices](#update-notices) |
 
 `setup --complete` creates an empty config when absent and preserves an
 existing file, so `configExists` becomes true even when all answers kept their
@@ -189,7 +198,8 @@ returns the same document as `setup --json`.
 
 `setup --skip` writes an empty `{}` config file when none exists, so the Skill
 stops offering setup; defaults then apply (agents follow Orca's switches).
-`setup --skip --json` returns `{ configPath, agentsUsed, orcaAgents }`.
+`setup --skip --json` returns `{ configPath, agentsUsed, orcaAgents }`, plus
+`update` when there is an [update notice](#update-notices).
 
 ## `route`
 
@@ -285,6 +295,7 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 | `quality.cost` | `{ tier, blended, source }` or `null`; `tier` is the cost tier (`economy`, `standard`, `premium` or `xpremium`); `blended` is USD per million tokens, `(3 × inputPerM + outputPerM) / 4`, rounded to two decimals, or `null` without a price; `source` is `override`, `price`, `family`, `lineup`, or `evidence` |
 | `evidenceSource` | `network`, `cache`, or `snapshot`; `catalogSource` and `scoreSource` are compatibility aliases |
 | `placementsBuiltAt` | Epoch ms when the placement table this route read was built (see [`tiers`](#tiers)); the evidence source says what that build used |
+| `update` | Optional, last: a newer release is out; see [Update notices](#update-notices) |
 
 Reported usage is never adjusted: what is reserved for workers is a separate
 number next to it, and the effective and prospective usage are derived from
@@ -444,6 +455,10 @@ Text output contains:
 - Unclassified models, under `unclassified (not routed automatically)`: the
   first 15 per agent (the JSON has all of them), preferred ones first and
   marked `(preferred for <tier>)`, since a preference routes one for its tier.
+- The update check: `update: notify (default); 0.2.7 installed, 0.2.8 is
+  available, run orcacompass update --global --yes (or orcacompass update
+  --yes in a project); checked 3h ago`, with `; last check failed: <error>`
+  when the last lookup failed.
 
 `--json` fields:
 
@@ -463,6 +478,7 @@ Text output contains:
 | `rejected` | Active refusals |
 | `tiers` | Per tier: `status`, `pick` (with `note` when the pick's task coverage could not be verified, see `coverageNote` under `route`), `alternatives`, `warnings`, and `options` when the status is `decide` |
 | `unclassified` | `{ agent, model }` pairs that are never routed automatically; `preferredFor` lists the tiers whose model preference names one, which routes it for that tier |
+| `update` | Always present, never throttled: `mode` (`notify`, `auto` or `off`, after the environment switches), `source` (`config`, `default` or `environment`), `variable` (the environment variable that turned checks off, when `source` is `environment`), `checkIntervalHours`, `current`, `latest` (the last stable release npm reported, or `null`), `available`, `message` and `command` when `available` is true (as in [Update notices](#update-notices)), `lastCheckAt` (last answer), `lastAttemptAt`, `lastError` (`{ at, message }` or `null`); times are epoch ms or `null` |
 
 ## `tiers`
 
@@ -637,6 +653,74 @@ scope, agent selections, `--yes` and `--skill-only` flags you gave. It refuses
 to downgrade a newer CLI. Add `--global` for the user-wide Skill. If your
 installed release does not recognize `update`, run `npx orcacompass@latest
 update` once.
+
+`update --check` only looks: it asks npm for the latest release now, whatever
+the interval and the update mode, records the answer in `update.json`, and
+says whether an update exists. It installs nothing and needs no terminal.
+It exits 0 when npm answered and 1 when the lookup failed (the error on
+stderr, nothing on stdout). It takes no other option than `--json`, which
+returns `{ current, latest, available, checkedAt }`, plus `message` and
+`command` when `available` is true. `latest` is `null` when npm's `latest` tag
+points at a prerelease.
+
+### The update check
+
+After a command has printed its output, OrcaCompass reads `update.json` in the
+cache folder. When the [update mode](configuration.md#updates) is not `off`
+and `update.checkIntervalHours` (24 by default) have passed since the last
+attempt, it records the attempt and starts a background process that runs
+`npm view orcacompass dist-tags.latest --json --fetch-retries=0` in the cache
+folder, killed after 20 seconds, and records the answer. The command itself
+neither waits for it nor contacts the network. A failed lookup still counts as
+the attempt: the next one is a full interval later. A lock file
+(`update.lock`) keeps concurrent commands to one lookup. `install`, `update`,
+`uninstall`, `--help` and `--version` start no check.
+
+Only a stable release (`x.y.z`) newer than the running one counts as an
+update; a prerelease, an equal or older `latest`, or an unreadable answer does
+not.
+
+### Update notices
+
+When `update.json` knows of a newer release and the mode is not `off`, the
+JSON of `route` and `setup` (also `--complete` and `--skip`) gets one more
+top-level field, `update`:
+
+```json
+"update": {
+  "current": "0.2.7",
+  "latest": "0.2.8",
+  "message": "OrcaCompass 0.2.8 is available (this is 0.2.7).",
+  "command": { "global": "orcacompass update --global --yes", "project": "orcacompass update --yes" }
+}
+```
+
+`command.global` updates a Skill installed for the user, `command.project` a
+Skill installed in a project (run it from the project root). The notice
+appears once per release, and again after 7 days while that release is still
+not installed. `route --dry-run` shows it without using it up; a route that
+fails prints nothing, notice included. In text output the same notice is one
+line on stderr starting with `update:`. `status` always reports the full
+state instead (see [`status`](#status)).
+
+## `update-mode`
+
+Shows or sets whether OrcaCompass looks for new releases and tells you about
+them.
+
+| Form | What it does |
+| --- | --- |
+| `update-mode` | Prints the mode in effect, where it comes from, and what each mode does |
+| `update-mode notify` | Looks for a new release about once a day and passes a notice on (the default) |
+| `update-mode off` | Never looks and never tells |
+
+`update-mode auto` is refused (exit 1): automatic updates are not available in
+this version. The mode is saved as `update.mode` in the config, keeping every
+other key; like `prefer` and `ban`, this creates the config file when there is
+none. `--json` returns `{ configPath, mode, source, variable?, configured,
+modes }`, where `mode` is the mode in effect after the
+[environment switches](configuration.md#updates) and `configured` the one in
+the config.
 
 ## `uninstall`
 

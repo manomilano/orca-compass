@@ -42,6 +42,7 @@ reservations and refusals as well as the cached metadata:
 | `placements.json` | The placement table: every model's tiers with the numbers behind them, built from every source; reused for `placementsTtlHours` |
 | `cursor-models.json`, `grok-models.json`, `antigravity-models.json`, `opencode-models.json` | Last good model listing per agent, used only when the live command fails |
 | `rejected-models.json` | Models agents refused at launch, written by `verify` |
+| `update.json`, `update.lock` | The [update check](commands.md#the-update-check): when it last ran and answered, the latest release npm reported, the last error, and which release you were last told about; the lock keeps it to one lookup at a time. A missing or damaged file means no state |
 
 The four model-list caches use `schemaVersion: 1`, `agent`, `fetchedAt` (Unix
 milliseconds), and `models`: an array of `{ "id": "..." }` objects with an optional
@@ -204,6 +205,30 @@ the spelling `xhigh` (the `--effort` flag also accepts `extra-high`).
 | `placementsTtlHours` | `5` | Placement cache lifetime; `0` rebuilds on every command. Changed snapshot or placement settings rebuild it, and `refresh` forces a rebuild |
 | `rejectionTtlHours` | `168` | How long a model an agent refused at launch (found by `verify`) is skipped |
 
+### Updates
+
+| Key | Default | Purpose | Written by |
+| --- | --- | --- | --- |
+| `update.mode` | `"notify"` | `notify`: look for a new release about once per interval and tell you through your orchestrator. `off`: never look and never tell. `auto` is accepted and behaves as `notify` until automatic updates exist | `update-mode` |
+| `update.checkIntervalHours` | `24` | Hours between two looks at the npm registry; at least 24 | |
+
+An invalid value here never fails a command: OrcaCompass warns and carries on
+with checks off for an invalid `mode` (or section), and with 24 for an
+interval below 24 or not a number. Older releases ignore the section and
+keep it when they write the file.
+
+Three environment variables turn checks and notices off for one process,
+whatever the config says. None of them can turn checks on or choose a mode:
+
+| Variable | Turns checks off when |
+| --- | --- |
+| `ORCACOMPASS_UPDATE` | it is `off` |
+| `NO_UPDATE_NOTIFIER` | it is set and not empty |
+| `CI` | it is set to anything but empty, `0`, `false`, `no` or `off` |
+
+`orcacompass status` says which one is in effect, and
+[`update --check`](commands.md#update) looks whatever they say, since you asked.
+
 ## Example
 
 A hand-written config (illustrative):
@@ -233,7 +258,7 @@ shows a typical setup rather than the defaults. It limits routing to Claude,
 Codex and Cursor (`allowAgents`), pins Claude Sonnet for Daily and adds one tier
 override (treating `grok-4.7` as premium cost without changing its evidence).
 Remove the agent restriction, pin and override to keep automatic selection. The
-other keys it lists are at their defaults, and keys it omits (`effortPolicy`,
+other keys it lists (`update` included) are at their defaults, and keys it omits (`effortPolicy`,
 `placementsTtlHours`, `rejectionTtlHours`, `lastResortAgents`) keep theirs.
 :::
 
@@ -267,7 +292,14 @@ Metadata and model listings are read when the placement table is built (see
 ## Privacy
 
 OrcaCompass fetches the public evidence manifest and snapshot from this
-repository on GitHub without an API key. The optional `--tier-reason` is
+repository on GitHub without an API key. At most once per
+`update.checkIntervalHours` (24 hours by default), a background process asks
+the npm registry for the latest OrcaCompass release by running `npm view
+orcacompass dist-tags.latest`, so it uses your npm registry, proxy and
+certificate settings. Like any npm request, this tells the registry (or the
+mirror you configured) your IP address, the package name, the time and npm's
+user agent; OrcaCompass adds nothing to it. `orcacompass update-mode off`, or
+one of the [environment switches](#updates), turns it off. The optional `--tier-reason` is
 returned in command output and is not sent in these requests. Discovery reads
 machine metadata. Usage and configuration stay local. OrcaCompass collects no
 telemetry and calls no AI model. Background discovery commands run with stdin

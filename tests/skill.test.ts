@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,6 +157,22 @@ describe('SKILL.md', () => {
       expect(tier, field).toHaveProperty(field);
     }
     expect((tier.options as object[])[0]).toHaveProperty('usagePercent');
+  });
+
+  it('reads fields the update notice has', async () => {
+    // Update checks are off in the fake machine; this one knows of a newer release and checks nothing.
+    const cache = join(process.env.ORCACOMPASS_HOME!, 'cache');
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, 'update.json'), JSON.stringify({ lastAttemptAt: NOW, lastCheckAt: NOW, latest: '999.0.0' }));
+    const on = { ...deps.update, env: {} };
+    stdout = [];
+    expect(await main(['status', '--json'], io, { ...deps, update: on })).toBe(0);
+    const u = JSON.parse(stdout.join('\n')).update;
+    for (const field of ['update', 'available', 'current', 'latest', 'command', 'global', 'project']) named(field);
+    expect(u).toMatchObject({ available: true, current: expect.any(String), latest: '999.0.0', command: { global: expect.any(String), project: expect.any(String) } });
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...deps, update: on })).toBe(0);
+    expect(JSON.parse(stdout.join('\n')).update).toMatchObject({ current: u.current, latest: '999.0.0', command: u.command });
   });
 
   it('reads fields and verdicts the verify output has', async () => {
