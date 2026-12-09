@@ -3,6 +3,7 @@
  * One-line shell command with a copy button.
  * The button is a native <button>, so Enter and Space work; the result is
  * announced through a polite live region that is always in the DOM.
+ * The `options` slot holds tabs beside the label, joined to the box like it.
  * The `aside` slot sits at the end of the label row.
  * With `prompt`, the text is a sentence to paste to an agent rather than a shell command.
  */
@@ -74,10 +75,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 <template>
   <div class="install" :class="{ 'install--update': update }">
     <div class="install__head">
-      <div class="install__label" :class="{ 'install__label--options': $slots.options }">
-        {{ label }}
-        <slot name="options" />
-      </div>
+      <p class="install__label">{{ label }}</p>
+      <div v-if="$slots.options" class="install__options"><slot name="options" /></div>
       <slot name="aside" />
     </div>
     <div class="install__frame">
@@ -113,18 +112,24 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   max-width: 34rem;
 }
 
-/* The label wraps inside its own space, so the aside stays on the label's row at any width. */
+/* The label wraps inside its own space, so the rest stays on the label's row at any width. */
 .install__head {
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--oc-space-3);
+  gap: var(--oc-space-2);
 }
 
-/* The aside floats above the command box; the label sits on it. */
-.install__head > :deep(:not(.install__label)) {
+/* The options are tabs on the box, beside the label. */
+.install__options {
+  flex: none;
+  display: flex;
+}
+
+/* The aside floats above the far end of the command box. */
+.install__head > :deep(:not(.install__label):not(.install__options)) {
   flex: none;
   margin-bottom: var(--oc-space-2);
+  margin-left: auto;
 }
 
 /*
@@ -152,11 +157,6 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   line-height: 1.2;
   letter-spacing: 0.01em;
   text-wrap: balance;
-}
-
-.install__head > .install__label--options {
-  gap: var(--oc-space-2);
-  padding: 3px 3px 3px var(--oc-space-3);
 }
 
 .install__frame {

@@ -123,21 +123,23 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   color: var(--oc-color-text-muted);
 }
 
-/* Both methods sit inside the gold tab attached to the command they change. */
+/*
+ * The two methods are tabs on the command box, as on a code sample with several variants. The
+ * chosen one takes the box's own colours and so runs into it; the other stays pale.
+ */
 .hero__how {
   display: flex;
-  gap: 2px;
-  padding-inline-start: var(--oc-space-2);
-  border-inline-start: 1px solid currentColor;
 }
 
 .hero__how-option {
-  min-height: 32px;
+  box-sizing: border-box;
+  min-height: 30px;
   padding: 0 var(--oc-space-3);
-  border: 0;
-  background: transparent;
-  color: var(--oc-ink);
-  border-radius: var(--oc-radius-sm);
+  border: var(--oc-border-strong) solid var(--oc-color-line);
+  border-bottom: 0;
+  border-radius: var(--oc-radius-sm) var(--oc-radius-sm) 0 0;
+  background: var(--oc-color-surface);
+  color: var(--oc-color-text-muted);
   font-family: var(--oc-font-text);
   font-size: var(--oc-text-sm);
   font-weight: 700;
@@ -146,17 +148,21 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   cursor: pointer;
 }
 
+/* The two share the frame line between them. */
+.hero__how-option + .hero__how-option {
+  margin-left: calc(var(--oc-border-strong) * -1);
+}
+
 .hero__how-option:hover {
-  text-decoration: underline;
+  color: var(--oc-color-text);
 }
 
 .hero__how-option[aria-pressed='true'] {
-  background: var(--oc-ink);
+  background: var(--oc-abyss-deep);
   color: var(--oc-foam);
 }
 
 .hero__how-option:focus-visible {
-  outline: 2px solid currentColor;
   outline-offset: -4px;
 }
 
