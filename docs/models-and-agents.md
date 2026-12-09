@@ -22,7 +22,7 @@ settings allow it. The options therefore differ per user.
 | Codex | `codex` | `codex` | Orca's model catalog, then `$CODEX_HOME/models_cache.json` (default `~/.codex`), then the evidence snapshot (Codex ladder families only) | per model, from those files | session, weekly | Supported |
 | Cursor | `cursor` | `cursor-agent` (also `%LOCALAPPDATA%\cursor-agent`) | `cursor-agent models` | encoded in the model ID (`…-high`) | the `Cursor Models` and `Other Models` buckets; `monthly` only when Orca reports neither | Supported |
 | Grok Build (xAI) | `grok` | `grok` (also `$GROK_HOME/bin`, `~/.grok/bin`) | `$GROK_HOME/models_cache.json` (default `~/.grok`), then `grok models` | per model from that cache; else `low` to `xhigh` (Grok 4.5 up to `high`) | weekly credits or monthly budget | Supported |
-| Antigravity (Google) | `antigravity` | `agy` (also `%LOCALAPPDATA%\agy\bin`, `~/.local/bin`) | `agy models` | `low` to `xhigh` per model (Gemini effort ids; Orca's catalog for the rest) | 5-hour and weekly per quota group (Gemini; Claude and GPT) | Full support (keep Orca up to date and turn on Antigravity usage in Orca) |
+| Antigravity (Google) | `antigravity` | `agy` (also `%LOCALAPPDATA%\agy\bin`, `~/.local/bin`) | `agy models` | `low` to `xhigh` per model (Gemini effort ids; Orca's catalog for the rest) | 5-hour and weekly per quota group (Gemini; Claude and GPT) | Full support (Orca 1.4.288 or newer) |
 | OpenCode | `opencode` | `opencode` (also `~/.opencode/bin`) | `opencode models` | none (Orca passes no effort to OpenCode) | none: pay per use or local | Supported; last resort by default |
 | Muse (Meta) | `muse` | `muse` | built-in list: `muse-wonder-1.0`, `muse-spark-1.1`, `muse-ember-1.0`, `muse-spark-1.3` (neither Muse nor Orca lists Muse models) | `minimal` to `max`, default `high` (Orca's Muse menu) | session and weekly when Orca reports `muse` usage (otherwise unknown) | Supported; model ids not yet checked against a Muse account |
 
@@ -127,7 +127,7 @@ for example, `claude-opus-4-6-thinking` is classified as `claude-opus-4-6`.
 When Orca reports Antigravity quota groups, Gemini and Claude/GPT pools are evaluated separately.
 
 ::: tip Antigravity usage needs a current Orca
-Orca **v1.4.280** to v1.4.286 have no Antigravity usage meter (`stablyai/orca#50137`). v1.4.287 brought it back switched off, and from **v1.4.288** it is on by default: Orca reads it while you are signed in to Antigravity and its item is shown in the status bar. Keep Orca up to date and leave Antigravity usage on in Orca. If Orca reports no Antigravity usage, the models stay discovered and selectable (`prefer`, `--agent antigravity`, or the low-confidence fallback), but they are routed without quota or reservation calculations.
+Orca **v1.4.280** to v1.4.286 have no Antigravity usage meter (`stablyai/orca#50137`). v1.4.287 brought it back switched off, and from **v1.4.288** it is on by default: Orca reads it while you are signed in to Antigravity and its item is shown in the status bar. Use Orca 1.4.288 or newer. If Orca reports no Antigravity usage, the models stay discovered and selectable (`prefer`, `--agent antigravity`, or the low-confidence fallback), but they are routed without quota or reservation calculations.
 :::
 
 ## Your preferences and bans
