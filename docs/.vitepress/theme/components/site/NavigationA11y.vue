@@ -28,7 +28,7 @@ function syncOverlays() {
     if (drawer) sidebarObserver?.observe(drawer, { attributes: true, attributeFilter: ['class'] })
   }
   const sidebarOpen = !!drawer?.classList.contains('open') && !!media?.matches
-  const navigationOpen = window.innerWidth < 768 && !!document.querySelector('.VPNavScreen')
+  const navigationOpen = window.innerWidth < 960 && !!document.querySelector('.VPNavScreen')
   const nextModal = sidebarOpen ? drawer : navigationOpen ? document.querySelector<HTMLElement>('.VPNav') : null
   const search = document.querySelector<HTMLElement>('.VPLocalSearchBox')
   if (search && search.getAttribute('role') !== 'dialog') {

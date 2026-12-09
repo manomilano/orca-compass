@@ -111,6 +111,31 @@
   }
 }
 
+/*
+ * Between 768 px and 960 px the bar cannot hold the page links beside the search, the theme
+ * switch, the repository link and the install button. The links move behind the three lines
+ * there, as they do on a phone; the default theme would keep them in the bar from 768 px.
+ * The menu then lists only the links, since the switch and the repository link stay in the bar.
+ */
+@media (min-width: 768px) and (max-width: 959.98px) {
+  .VPNav .VPNavBar .VPNavBarMenu {
+    display: none;
+  }
+
+  .VPNav .VPNavBar .VPNavBarHamburger {
+    display: flex;
+  }
+
+  .VPNav .VPNavScreen.VPNavScreen {
+    display: block;
+  }
+
+  .VPNav .VPNavScreen .appearance,
+  .VPNav .VPNavScreen .social-links {
+    display: none;
+  }
+}
+
 /* A smaller name and mark below the full desktop width, so the bar holds every control. */
 @media (min-width: 768px) and (max-width: 1279.98px) {
   .VPNavBarTitle .title {

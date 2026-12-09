@@ -32,13 +32,6 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
           </template>
         </SectionHeading>
 
-        <div class="hero__actions">
-          <CompassButton href="#install" arrow>Install OrcaCompass</CompassButton>
-          <CompassButton href="/guide" variant="secondary">
-            Read the docs
-          </CompassButton>
-        </div>
-
         <div class="hero__steps">
           <HeroInstall
             label="Install with"
@@ -112,12 +105,6 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
 
 .hero__copy :deep(.oc-heading) {
   margin-bottom: 0;
-}
-
-.hero__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--oc-space-3);
 }
 
 /* The install command, then one line on the optional setup step. */
