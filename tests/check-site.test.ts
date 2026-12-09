@@ -26,7 +26,7 @@ async function fixture(extra = '', landingVersion = version, command = 'npx orca
     <body><h1 id='hello'>Hello</h1><a href='commands.html?q=1&amp;x=2#hello'>Commands</a>
     <img src='/orca-compass/assets/pixel.svg' alt='' width='10' height='10'>${extra}</body></html>`;
   await Promise.all(pages.map(page => writeFile(path.join(root, `${page}.html`), html)));
-  await append(root, `<section id="hero-update"><div><div><p>Already installed? Update</p><p>Latest release <strong>${landingVersion}</strong></p></div><div><code>${command}</code></div></div></section>`);
+  await append(root, `<section id="hero-update"><div><div><p>Already installed? Stay up to date</p><p>Latest release <strong>${landingVersion}</strong></p></div><div><code>${command}</code></div></div></section>`);
   await writeFile(path.join(root, 'assets', 'style.css'), `/* url(https://ignored.invalid/x) */
     @font-face {font-family:fixture;src:url('./font.woff2?version=1')} .x{background:url("pixel.svg")}`);
   await writeFile(path.join(root, 'assets', 'font.woff2'), 'fixture font');

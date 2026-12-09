@@ -41,7 +41,7 @@ const { theme } = useData()
             bans, or ask your orchestrator to set it up.
           </p>
           <section id="hero-update" class="hero__update" aria-label="Update OrcaCompass">
-            <HeroInstall update label="Already installed? Update" command="npx orcacompass@latest update">
+            <HeroInstall update label="Already installed? Stay up to date" command="npx orcacompass@latest update">
               <template #aside>
                 <p class="hero__version">Latest release <strong>{{ theme.packageVersion }}</strong></p>
               </template>
