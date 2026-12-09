@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitepress';
@@ -82,6 +83,7 @@ export default defineConfig({
       .replace('content="Not Found"', 'content="Find your way back to OrcaCompass or search the user guide."');
   },
   themeConfig: {
+    packageVersion: JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version,
     siteTitle: 'OrcaCompass',
     logo: {
       light: { src: '/brand/mark-on-light.svg', width: 32, height: 32, alt: '' },

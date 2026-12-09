@@ -90,9 +90,15 @@ skill installed alongside it.
 | `npx orcacompass uninstall` | Remove this project's Skill; keep the shared CLI |
 
 Use `update --global` for your user-wide Skill. Use `uninstall --global`
-to remove the user-wide Skill and shared CLI. Your preferences and cache
-are preserved. Add `--agent <name>` to select agents, or `--yes` to accept
+to remove the user-wide Skill and shared CLI. Full global removal revokes automatic-update consent, returns this profile's `auto` mode to `notify` and clears obsolete update state in `update.json`. Other preferences and caches are preserved. Add `--agent <name>` to select agents, or `--yes` to accept
 the installer's defaults without a terminal.
+
+About once a day OrcaCompass asks npm, in the background, whether a newer
+release is out; your orchestrator then tells you and gives you the update
+command. To opt in to unattended CLI updates on a regular global npm installation,
+read the warning with `orcacompass auto-update --json`, then run
+`orcacompass auto-update enable`. `orcacompass update --check` looks now,
+and `orcacompass update-mode off` (or `ORCACOMPASS_UPDATE=off`) stops it.
 
 ### Alternative: install the CLI, then the Skill
 

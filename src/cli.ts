@@ -3,8 +3,12 @@ import { bindDispatch, clearReservations, endWorker, markRunning, routeAndReserv
 import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, isLive, pointsText, poolKey, scopeOf, type Reservation } from './routing/quota.js';
 import { LedgerError, type ReleaseOutcome } from './routing/reservations.js';
 import { cacheDir } from './paths.js';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { repairAdvice } from './update-journal.js';
+import { autoEffects, diskVersion, callerConfigArgs, childEnvironment, consent, consented, revokePackageReceipts, installation, layoutReason, networkPolicy, updateWarning, type AutoEffects } from './auto-install.js';
+import { installGroup, releaseInstall } from './system/install-lock.js';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { AXES, parseSnapshot, type Axis, type SnapshotSource } from './evidence/snapshot.js';
 import { DEFAULT_TOP_BANDS } from './evidence/refresh.js';
 import { BUNDLED_URL, bundledEvidenceTime } from './evidence/source.js';
@@ -15,7 +19,7 @@ import { parseNeeds } from './routing/needs.js';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
-  applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setBans, setPin, setPreferRiskLimit, updateConfigFile, writeAgentChoice, type AgentAction,
+  applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setBans, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
 } from './config.js';
 import { parseEffort } from './routing/effort.js';
 import { activeRejections } from './routing/rejection.js';
@@ -26,10 +30,16 @@ import {
 } from './types.js';
 import { gather, gatherEnvironment, loadPlacements, type Gathered, type GatherDeps } from './routing/environment.js';
 import type { Staleness } from './placements/table.js';
-import { runCommand } from './system/run.js';
+import { runCommand, type Detach, type Runner } from './system/run.js';
+import type { LockOptions } from './system/filelock.js';
 import { configPath } from './paths.js';
 import { readRejections, recordRejection, writeRejections } from './routing/rejections.js';
 import { install, update, uninstall, type InstallDeps } from './install.js';
+import {
+  availableUpdate, BACKGROUND_COMMAND, BACKGROUND_DEADLINE_MS, backgroundCheck, checkNow, claimNotice, effectiveMode, noticeLine, noticeMessage, observedVersion, pendingNotice,
+  readUpdateState, scheduleCheck, transact, UPDATE_COMMANDS, updateEffects, type AutoResult, type UpdateNotice,
+} from './update.js';
+import { UPDATE_MODES, type UpdateMode } from './types.js';
 import { VERSION } from './version.js';
 import { setupInfo, setupWizard, type Terminal } from './setup.js';
 import { verifyWorker, type Verdict } from './verify.js';
@@ -42,7 +52,25 @@ export type MainDeps = GatherDeps & {
   clock?: () => number;
   /** `install` runs its installers with these; tests replace them. */
   install?: InstallDeps;
+  /** The update check runs with these; tests replace them. */
+  update?: UpdateDeps;
 };
+
+export interface UpdateDeps {
+  automatic?: AutoEffects;
+  /** The environment the off switches are read from. */
+  env?: NodeJS.ProcessEnv;
+  /** Starts the background check. */
+  spawn?: Detach;
+  /** Runs npm for the lookup. */
+  run?: Runner;
+  /** The clock of the update state; defaults to `now`, then the system clock. */
+  clock?: () => number;
+  /** Whether a process holding an update lock is alive; defaults to asking the system. */
+  alive?: (pid: number) => boolean;
+  /** The running version; tests set it. */
+  version?: string;
+}
 
 export interface IO {
   out: (s: string) => void;
@@ -55,10 +83,13 @@ commands:
   install [-g|--global | -l|--local] [-y|--yes] [-a|--agent <name>]... [--skill-only]
                                        install or update the CLI, then its matching Skill
   update [same options as install]     get the latest release and matching Skill
+  update --check [--json]              look up the latest release now; installs nothing
+  update-mode [notify|off] [--json]    whether to look for new releases and tell you about them
+  auto-update [enable|disable] [--accept-risk] [--json]  inspect or configure unattended CLI updates
   uninstall [same options as install]  remove the selected Skill; --global also removes the shared CLI
   route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]...
         [--exclude-agent <id>]... [--demand <low|moderate|high|exceptional>]
-        [--effort <effort>] [--use <agent>/<model>] [--dry-run] [--tier-reason <reason>] [--json]
+        [--effort <effort>] [--use <agent>/<model>] [--dry-run] [--tier-reason <reason>] [--skill <version>] [--json]
                                        pick a route and reserve its quota; --use takes one route as it is,
                                        --dry-run reserves nothing
   verify --dispatch <id> [--reservation <id>] [--wait <seconds>] [--json]
@@ -89,12 +120,31 @@ commands:
 
 class UsageError extends Error {}
 
+/** The config each command last read, by its IO, so the update check after it need not read it again. */
+const configsRead = new WeakMap<IO, Config>();
+
 function readConfig(io: IO): Config {
-  return loadConfig(undefined, (m) => io.err(`warning: ${m}`));
+  const config = loadConfig(undefined, (m) => io.err(`warning: ${m}`));
+  configsRead.set(io, config);
+  return config;
 }
+
+/** Commands after which no update check starts: the installer's own, help, the version, and the check itself. */
+const NO_CHECK_AFTER = new Set(['install', 'update', 'uninstall', 'help', '--help', '-h', 'version', '--version', '-v', BACKGROUND_COMMAND]);
+const COMMANDS = new Set([
+  'route', 'verify', 'release', 'rejected', 'status', 'ranking', 'tiers', 'agents', 'prefer', 'ban', 'unban', 'refresh', 'setup', 'update-mode',
+]);
 
 /** Runs one command and returns the exit code: 0 answered, 1 usage error, 2 config error. */
 export async function main(argv: string[], io: IO, deps: MainDeps = {}): Promise<number> {
+  configsRead.delete(io);
+  const code = await runMain(argv, io, deps);
+  const command = argv[0];
+  if (command !== undefined && COMMANDS.has(command) && !NO_CHECK_AFTER.has(command)) afterCommand(io, deps);
+  return code;
+}
+
+async function runMain(argv: string[], io: IO, deps: MainDeps): Promise<number> {
   const [command, ...rest] = argv;
   try {
     if (command === 'help' || command === '--help' || command === '-h') {
@@ -118,6 +168,9 @@ export async function main(argv: string[], io: IO, deps: MainDeps = {}): Promise
     if (command === 'unban') return await unbanCommand(rest, io, deps);
     if (command === 'refresh') return await refreshCommand(rest, io, deps);
     if (command === 'setup') return await setupCommand(rest, io, deps);
+    if (command === 'auto-update') return await autoUpdateCommand(rest, io, deps);
+    if (command === 'update-mode') return await updateModeCommand(rest, io, deps);
+    if (command === BACKGROUND_COMMAND) return await backgroundCommand(rest, deps);
     if (command === 'install' || command === 'update' || command === 'uninstall') return await installCommand(command, rest, io, deps);
     throw new UsageError(command ? `unknown command: ${command}` : 'missing command');
   } catch (e) {
@@ -149,6 +202,7 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
     tier: { type: 'string' },
     need: { type: 'string' },
     'tier-reason': { type: 'string' },
+    skill: { type: 'string' },
     'no-downgrade': { type: 'boolean' },
     agent: { type: 'string', multiple: true },
     'exclude-agent': { type: 'string', multiple: true },
@@ -231,14 +285,19 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   if (gathered.ledgerRecovered && !d.warnings.includes(gathered.ledgerRecovered)) d.warnings.push(gathered.ledgerRecovered);
   const behind = evidenceBehindWarning(env.evidenceGeneratedAt, deps);
   if (behind) d.warnings.push(behind);
+  // Claimed before the output that carries it; a dry run only looks and uses nothing up.
+  const notice = updateNotice(config, deps, !dryRun, v.skill);
   if (v.json) {
     const sources = {
       evidenceSource: env.evidenceSource, catalogSource: env.evidenceSource, scoreSource: env.evidenceSource,
       placementsBuiltAt: env.placementsBuiltAt,
     };
-    io.out(JSON.stringify({ ...d, launch: formatLaunch(d) ?? null, ...sources }, null, 2));
+    io.out(JSON.stringify({ ...d, launch: formatLaunch(d) ?? null, ...sources, ...(notice ? { update: notice } : {}) }, null, 2));
   }
-  else io.out(decisionText(d, env.now).join('\n'));
+  else {
+    io.out(decisionText(d, env.now).join('\n'));
+    noticeText(notice, io);
+  }
   return 0;
 }
 
@@ -736,12 +795,14 @@ async function statusCommand(args: string[], io: IO, deps: MainDeps): Promise<nu
   const gathered = await gather(config, deps);
   const s = buildStatus(gathered, config);
   const behind = evidenceBehindWarning(s.evidence.generatedAt, deps);
+  const updateView = updateStatus(config, deps);
   if (v.json) {
-    io.out(JSON.stringify({ ...s, evidenceWarning: behind ?? null }, null, 2));
+    io.out(JSON.stringify({ ...s, evidenceWarning: behind ?? null, update: updateView }, null, 2));
     return 0;
   }
   const lines = statusText(s, snapshotSources(gathered.table, deps));
   if (behind) lines.splice(1, 0, `  warning: ${behind}`);
+  lines.push(updateStatusLine(updateView, s.now));
   io.out(lines.join('\n'));
   return 0;
 }
@@ -1141,16 +1202,34 @@ async function installCommand(command: 'install' | 'update' | 'uninstall', args:
     yes: { type: 'boolean', short: 'y' },
     agent: { type: 'string', short: 'a', multiple: true },
     'skill-only': { type: 'boolean' },
+    ...(command === 'update' ? { check: { type: 'boolean' }, json: { type: 'boolean' } } as const : {}),
   });
+  if ('check' in v && v.check) {
+    if (v.global || v.local || v.yes || v.agent || v['skill-only']) throw new UsageError('use "update --check" on its own, or with --json');
+    return updateCheckCommand(v.json === true, io, deps);
+  }
+  if ('json' in v && v.json) throw new UsageError('--json goes with "update --check"');
   if (v.global && v.local) throw new UsageError('choose either --global or --local');
   // The installer asks which agents and where; without a terminal nobody can answer.
   if (!deps.terminal && !v.yes) {
     io.err(`orcacompass ${command} asks questions in a terminal, and this is not one. Run it in a terminal, or add --yes (with --global or --local and --agent <name> to choose).`);
     return 1;
   }
+  const dir = updateDir(deps);
+  const fx = deps.update?.automatic ?? autoEffects;
   return ({ install, update, uninstall })[command](
     { global: v.global, yes: v.yes, agents: v.agent, skillOnly: v['skill-only'] },
-    { log: io.out, ...deps.install },
+    { ...deps.install, log: io.out, withPackageLock: async work => {
+      const held = installGroup(dir, fx.root, fx.consentHome, 'manual', process.env.ORCACOMPASS_INSTALL_HANDOVER, io.err)!;
+      try { return await work(); } finally { releaseInstall(held); }
+    }, afterGlobalRemoval: async () => {
+      let resetMode = false;
+      try { resetMode = disableAutomatic(dir, fx).resetMode; }
+      catch (e) { io.err(`Warning: could not update preferences after uninstall: ${(e as Error).message}`); }
+      try { await revokePackageReceipts(fx, deps.install?.run ?? runCommand); }
+      catch (e) { io.err(`Warning: could not revoke other consent receipts: ${(e as Error).message}`); }
+      return resetMode;
+    } },
   );
 }
 
@@ -1172,14 +1251,20 @@ async function setupCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   const config = readConfig(io);
   const env = await gatherEnvironment(config, deps);
   if (v.json) {
-    io.out(JSON.stringify(setupInfo(env, config), null, 2));
+    const notice = updateNotice(config, deps, true);
+    io.out(JSON.stringify({ ...setupInfo(env, config), ...(notice ? { update: notice } : {}) }, null, 2));
     return 0;
   }
   if (v.complete) {
+    const notice = updateNotice(config, deps, true);
     io.out(`Setup complete. Config: ${configPath()}`);
+    noticeText(notice, io);
     return 0;
   }
-  return setupWizard(deps.terminal!, env, config);
+  const code = await setupWizard(deps.terminal!, env, config);
+  // A cancelled setup shows no notice and leaves it for the next command.
+  if (code === 0) noticeText(updateNotice(config, deps, true), io);
+  return code;
 }
 
 /** The user declined setup: create an empty config file, if there is none, so setup is not offered again. */
@@ -1189,11 +1274,13 @@ async function skipSetup(json: boolean | undefined, io: IO, deps: MainDeps): Pro
   const env = await gatherEnvironment(config, deps);
   const used = env.discoveries.filter((d) => !agentSkipReason(d, env, config)).map((d) => d.agent);
   const orca = env.orcaAgents?.known ? 'they follow the agents enabled in Orca' : "Orca's agent switches could not be read";
+  const notice = updateNotice(config, deps, true);
   if (json) {
-    io.out(JSON.stringify({ configPath: configPath(), agentsUsed: used, orcaAgents: env.orcaAgents ?? null }, null, 2));
+    io.out(JSON.stringify({ configPath: configPath(), agentsUsed: used, orcaAgents: env.orcaAgents ?? null, ...(notice ? { update: notice } : {}) }, null, 2));
   } else {
     io.out(`Setup skipped; defaults kept in ${configPath()}.
 Agents used now: ${used.join(', ') || 'none'} (${orca}).`);
+    noticeText(notice, io);
   }
   return 0;
 }
@@ -1209,9 +1296,316 @@ function duration(ms: number): string {
   return `${Math.floor(ms / 60_000)}m`;
 }
 
+// --- update check ---------------------------------------------------------------------------
+
+/** This file, compiled: what the background check runs with Node. */
+const CLI_PATH = fileURLToPath(import.meta.url);
+
+const updateEnv = (deps: MainDeps): NodeJS.ProcessEnv => deps.update?.env ?? process.env;
+const updateClock = (deps: MainDeps): (() => number) => deps.update?.clock ?? (() => deps.now ?? Date.now());
+/** Resolved once, here: the background process gets this exact folder and never resolves it again. */
+const updateDir = (deps: MainDeps): string => resolve(deps.cacheDir ?? cacheDir());
+const currentVersion = (deps: MainDeps): string => deps.update?.version ?? VERSION;
+const updateLock = (deps: MainDeps): Partial<LockOptions> => (deps.update?.alive ? { alive: deps.update.alive } : {});
+
+/**
+ * Runs after a command's output: starts the background check when one is due. Never fails the command or
+ * changes its exit code; a config that cannot be read means no check.
+ */
+function afterCommand(io: IO, deps: MainDeps): void {
+  try {
+    const settings = (configsRead.get(io) ?? loadConfig()).update;
+    const mode = effectiveMode(settings, updateEnv(deps)).mode;
+    const fx = deps.update?.automatic ?? autoEffects;
+    const granted = mode === 'auto' && consented(updateDir(deps), fx);
+    const auto = granted && !networkPolicy(updateEnv(deps), fx.registry);
+    scheduleCheck(mode, settings.checkIntervalHours, {
+      dir: updateDir(deps),
+      runningVersion: granted ? diskVersion(fx) : undefined,
+      now: updateClock(deps),
+      spawn: (cmd, args, opts) => {
+        const spawn = deps.update?.spawn ?? updateEffects.spawn;
+        if (!auto) return spawn(cmd, args, opts);
+        const env = childEnvironment(process.env);
+        // The worker changes cwd. A relative profile location still identifies the caller's profile.
+        for (const key of ['ORCACOMPASS_HOME', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) {
+          if (env[key] && !isAbsolute(env[key])) env[key] = resolve(env[key]);
+        }
+        return spawn(cmd, args, { ...opts, env, inheritEnv: false });
+      },
+      command: [process.execPath, CLI_PATH, BACKGROUND_COMMAND, ...(auto ? ['--automatic', ...callerConfigArgs(updateEnv(deps))] : [])],
+    });
+  } catch {
+    // Nothing about the update check may reach the command.
+  }
+}
+
+/**
+ * The notice for this command's output. With `claim`, it is recorded as shown in the same step, and a notice
+ * that cannot be recorded is not returned; without, nothing is written (a dry run). Never throws.
+ */
+function updateNotice(config: Config, deps: MainDeps, claim: boolean, stamp?: string): UpdateNotice | undefined {
+  try {
+    const { mode } = effectiveMode(config.update, updateEnv(deps));
+    if (mode === 'off') return undefined;
+    const dir = updateDir(deps);
+    const clock = updateClock(deps);
+    const fx = deps.update?.automatic ?? autoEffects;
+    const reason = mode === 'auto' ? networkPolicy(updateEnv(deps), fx.registry) ?? layoutReason(fx.root) : undefined;
+    const current = currentVersion(deps);
+    const observe = mode === 'auto' && consented(dir, fx);
+    const installed = observe ? diskVersion(fx) : undefined;
+    const repair = (event: AutoResult) => repairAdvice(fx, event);
+    return claim ? claimNotice(dir, current, clock, reason, stamp, installed, repair)
+      : pendingNotice(observedVersion(readUpdateState(dir), installed), current, clock(), reason, stamp, repair);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Text output gets the notice on stderr, after the command's own output. */
+function noticeText(notice: UpdateNotice | undefined, io: IO): void {
+  if (notice) io.err(noticeLine(notice));
+}
+
+/** A stored error in status text: its first line, short. */
+const errorLine = (message: string): string => {
+  const line = message.split(/\r?\n/, 1)[0]!.trim();
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+};
+
+function updateStatus(config: Config, deps: MainDeps) {
+  const mode = effectiveMode(config.update, updateEnv(deps));
+  const current = currentVersion(deps);
+  const fx = deps.update?.automatic ?? autoEffects;
+  const on = mode.mode === 'auto' && consented(updateDir(deps), fx);
+  const state = observedVersion(readUpdateState(updateDir(deps)), on ? diskVersion(fx) : undefined);
+  const latest = availableUpdate(state, current);
+  const a = state.automatic;
+  const checked = a?.root === fx.root;
+  const reason = networkPolicy(updateEnv(deps), fx.registry) ?? layoutReason(fx.root) ?? (checked ? a?.eligibilityReason : undefined);
+  const availableReason = mode.mode === 'auto' ? reason ?? (a?.candidate === latest ? a?.reason : undefined) : undefined;
+  const last = a?.lastResult;
+  const rollback = mode.mode !== 'off' && last?.stage === 'rollback';
+  const advice = rollback ? repairAdvice(fx, last) : undefined;
+  const event = mode.mode === 'off' ? undefined : pendingNotice(state, current, updateClock(deps)(), availableReason, undefined,
+    e => rollback && e.operation === last.operation ? advice : repairAdvice(fx, e));
+  const consentReason = mode.mode === 'auto' && !on ? 'Consent is required for this installation. Run orcacompass auto-update enable.' : null;
+  const automatic = {
+    on,
+    eligible: reason ? false : checked ? a?.eligible ?? null : null,
+    eligibilityReason: reason ?? (checked ? null : 'Eligibility has not been checked'),
+    highestInstalled: a?.highest ?? null, pausedAt: a?.pausedAt ?? null,
+    candidate: a?.candidate ?? null, phase: a?.phase ?? 'idle', reason: consentReason ?? a?.reason ?? null,
+    ...(a?.recoveryError && { recoveryError: a.recoveryError }),
+    lastResult: rollback ? { ...last, repair: advice ?? 'npm install -g orcacompass@latest' } : last ?? null, nextAttemptAt: a?.failures?.[a.candidate ?? 'lookup']?.next || null,
+  };
+  return {
+    automatic,
+    mode: mode.mode,
+    source: mode.source,
+    ...(mode.variable ? { variable: mode.variable } : {}),
+    checkIntervalHours: config.update.checkIntervalHours,
+    current,
+    latest: state.latest ?? null,
+    available: latest !== undefined,
+    // Advice only when updates are on: with them off, the facts stay and the orchestrator says nothing.
+    ...(availableReason && latest && mode.mode !== 'off' ? { reason: availableReason } : {}),
+    ...(event ? { kind: event.kind, message: event.message, command: event.command } :
+      latest && !a?.pausedAt && mode.mode !== 'off' ? { kind: 'available', message: noticeMessage(current, latest) + (availableReason ? ' ' + availableReason : ''), command: UPDATE_COMMANDS } : { kind: undefined, message: undefined, command: undefined }),
+    lastCheckAt: state.lastCheckAt ?? null,
+    lastAttemptAt: state.lastAttemptAt ?? null,
+    lastError: state.lastError ? { at: state.lastError.at, message: state.lastError.message } : null,
+    notified: state.notified ?? [],
+  };
+}
+
+function modeText(m: { mode: UpdateMode; source: string; variable?: string }): string {
+  return `${m.mode} (${m.variable ? `${m.variable} is set` : m.source === 'default' ? 'default' : 'config'})`;
+}
+
+function updateStatusLine(u: ReturnType<typeof updateStatus>, now: number): string {
+  const checked = u.lastCheckAt !== null ? `checked ${duration(now - u.lastCheckAt)} ago` : 'not checked yet';
+  const failed = u.lastError && (u.lastCheckAt === null || u.lastError.at > u.lastCheckAt) ? `; last check failed: ${errorLine(u.lastError.message)}` : '';
+  const found = u.available && u.command ? `${u.latest} is available, run ${u.command.global} (or ${u.command.project} in a project)`
+    : u.available ? `${u.latest} is available`
+    : u.latest ? `up to date (latest ${u.latest})` : 'no release known';
+  const automatic = u.mode === 'auto' ? `; ${u.automatic.reason ?? u.automatic.eligibilityReason ?? u.automatic.phase}` : '';
+  const event = u.kind === 'failed' && u.command && !u.available ? `; ${u.message} Run ${UPDATE_COMMANDS.global} (or ${UPDATE_COMMANDS.project} in a project)` :
+    u.kind === 'failed' || u.kind === 'installed' ? `; ${u.message}` : '';
+  return `update: ${modeText(u)}; ${u.current} installed, ${found}; ${checked}${failed}${automatic}${event}`;
+}
+
+/**
+ * `update --check`: asks npm now, whatever the interval, and records the answer like any check. A lookup
+ * already running is waited for, up to the lookup's own limit. Installs nothing.
+ */
+async function updateCheckCommand(json: boolean, io: IO, deps: MainDeps): Promise<number> {
+  const current = currentVersion(deps);
+  const result = await checkNow(updateDir(deps), deps.update?.run ?? updateEffects.run, updateClock(deps), updateLock(deps));
+  if (result === 'busy') {
+    io.err('error: another update check is still running; try again in a minute');
+    return 1;
+  }
+  if (!result.ok) {
+    io.err(`error: cannot look up the latest release: ${result.error}`);
+    return 1;
+  }
+  const latest = result.latest ? availableUpdate({ latest: result.latest }, current) : undefined;
+  if (json) {
+    io.out(JSON.stringify({
+      current, latest: result.latest, available: latest !== undefined, checkedAt: result.at,
+      ...(latest ? { message: noticeMessage(current, latest), command: UPDATE_COMMANDS } : {}),
+    }, null, 2));
+  } else if (latest) {
+    io.out([noticeMessage(current, latest), `To update, run: ${UPDATE_COMMANDS.global} (Skill installed for your user)`, `or, from the project root: ${UPDATE_COMMANDS.project} (Skill installed in a project)`].join('\n'));
+  } else {
+    io.out(result.latest ? `OrcaCompass ${current} is up to date (latest release: ${result.latest}).` : `OrcaCompass ${current}: npm's latest tag points at no stable release.`);
+  }
+  return 0;
+}
+
+const MODE_WORDS: Record<UpdateMode, string> = {
+  notify: 'look for a new release about once a day and tell you through your orchestrator (default)',
+  auto: 'install eligible releases after explicit consent with orcacompass auto-update enable',
+  off: 'never look for new releases and never tell you',
+};
+
+function discardFailedNotices(dir: string): void {
+  const prior = readUpdateState(dir).automatic;
+  if (prior?.pausedAt || prior?.pending?.some(e => e.kind === 'failed')) {
+    transact(dir, s => ({ next: { ...s, automatic: { ...s.automatic, pausedAt: undefined, pauseNotice: undefined,
+      reason: s.automatic?.pausedAt ? undefined : s.automatic?.reason, pending: s.automatic?.pending?.filter(e => e.kind !== 'failed') } }, result: true }), 2_000);
+  }
+}
+
+function disableAutomatic(dir: string, fx: AutoEffects): { mode: UpdateMode; resetMode: boolean } {
+  consent(dir, false, fx);
+  discardFailedNotices(dir);
+  const mode = loadConfig().update.mode;
+  if (mode !== 'auto') return { mode, resetMode: false };
+  updateConfigFile(raw => {
+    const section = raw.update as {mode?: unknown} | undefined;
+    if (section?.mode === 'auto') setUpdateMode(raw, 'notify');
+  });
+  return { mode: loadConfig().update.mode, resetMode: true };
+}
+
+async function autoUpdateCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
+  const { values, positionals } = parsePositionals(args, { json: { type: 'boolean' }, 'accept-risk': { type: 'boolean' }, yes: { type: 'boolean' } });
+  const action = positionals[0];
+  if (positionals.length > 1 || (action && action !== 'enable' && action !== 'disable') || ((values['accept-risk'] || values.yes) && action !== 'enable'))
+    throw new UsageError('use auto-update [enable|disable]');
+  const dir = updateDir(deps), fx = deps.update?.automatic ?? autoEffects;
+  if (action === 'disable') {
+    const { mode } = disableAutomatic(dir, fx);
+    io.out(values.json ? JSON.stringify({ on: false, mode }) : 'Automatic updates are off.');
+    return 0;
+  }
+  let settings = readConfig(io).update;
+  const minReleaseAgeHours = settings.minReleaseAgeHours;
+  const warning = updateWarning(minReleaseAgeHours);
+  if (action === 'enable') io.err(warning);
+  const policy = networkPolicy(updateEnv(deps), fx.registry);
+  const app = policy ? { eligible: false as const, reason: policy } : await installation(dir, fx, callerConfigArgs(updateEnv(deps)));
+  if (action === 'enable') {
+    if (!app.eligible) throw new Error(app.reason);
+    if (deps.terminal) {
+      const rl = createInterface(deps.terminal);
+      try {
+        deps.terminal.output.write('Enable automatic updates? [y/N] ');
+        const answer = await rl[Symbol.asyncIterator]().next();
+        if (answer.done || !/^(y|yes)$/i.test(answer.value.trim())) throw new Error('Automatic updates were not enabled');
+      } finally { rl.close(); }
+    } else if (!values['accept-risk']) throw new Error('Without a terminal, enabling automatic updates requires --accept-risk');
+    // An explicit enable also acknowledges the current version after a deliberate downgrade.
+    // Do not grant consent if that acknowledgment could not be saved.
+    const reset = transact(dir, s => ({ next: { ...s, automatic: { ...s.automatic, highest: diskVersion(fx),
+      pausedAt: undefined, pauseNotice: undefined, reason: undefined } }, result: true }), 2_000);
+    if (!reset.ok) throw new Error('Could not save automatic update state');
+    consent(dir, true, fx);
+    try { updateConfigFile(raw => setUpdateMode(raw, 'auto')); }
+    catch (e) { consent(dir, false, fx); throw e; }
+    settings = readConfig(io).update;
+  }
+  transact(dir, s => ({ next: { ...s, automatic: { ...s.automatic, root: fx.root, eligible: app.eligible,
+    eligibilityReason: app.eligible ? undefined : app.reason } }, result: true }));
+  const mode = effectiveMode(settings, updateEnv(deps));
+  const on = mode.mode === 'auto' && consented(dir, fx);
+  const reason = app.eligible ? null : app.reason;
+  io.out(values.json ? JSON.stringify({ on, mode: mode.mode, variable: mode.variable, configured: settings.mode, eligible: app.eligible, reason, minReleaseAgeHours, warning }) :
+    `Automatic updates are ${on ? 'on' : 'off'}. ${app.eligible ? 'This installation is eligible.' : reason}${mode.variable ? ' (' + mode.variable + ' is set)' : ''}`);
+  return 0;
+}
+
+async function updateModeCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
+  const { values, positionals } = parsePositionals(args, { json: { type: 'boolean' } });
+  const json = values.json === true;
+  if (positionals.length > 1) throw new UsageError('use "update-mode [notify|off]"');
+  const wanted = positionals[0]?.toLowerCase();
+  if (wanted !== undefined) {
+    if (wanted === 'auto') throw new Error('use orcacompass auto-update enable to review the warning and confirm');
+    if (!UPDATE_MODES.includes(wanted as UpdateMode)) throw new UsageError(`unknown update mode "${positionals[0]}" (expected notify or off)`);
+    readConfig(io);
+    updateConfigFile((raw) => setUpdateMode(raw, wanted as UpdateMode));
+    consent(updateDir(deps), false, deps.update?.automatic ?? autoEffects);
+    discardFailedNotices(updateDir(deps));
+    if (!json) io.out(`wrote ${configPath()}`);
+  }
+  const config = readConfig(io);
+  const mode = effectiveMode(config.update, updateEnv(deps));
+  if (json) {
+    io.out(JSON.stringify({
+      configPath: configPath(), mode: mode.mode, source: mode.source, ...(mode.variable ? { variable: mode.variable } : {}),
+      configured: config.update.mode, modes: MODE_WORDS,
+    }, null, 2));
+    return 0;
+  }
+  const lines = [`update mode: ${modeText(mode)}`];
+  if (mode.source === 'environment') lines.push(`  the environment overrides the configured mode (${config.update.mode}) for this process`);
+  for (const m of UPDATE_MODES) lines.push(`  ${m.padEnd(6)}  ${MODE_WORDS[m]}`);
+  io.out(lines.join('\n'));
+  return 0;
+}
+
+/**
+ * The detached process: `__update-check --cache-dir <absolute folder> --attempt <id> --seq <n>`. It uses that
+ * folder as it is and exits 1, creating nothing, when it is not an absolute path to an existing folder. Prints
+ * nothing; its output goes nowhere.
+ */
+async function backgroundCommand(args: string[], deps: MainDeps): Promise<number> {
+  const v = parse(args, { automatic: { type: 'boolean' }, userconfig: { type: 'string' }, globalconfig: { type: 'string' }, 'cache-dir': { type: 'string' }, attempt: { type: 'string' }, seq: { type: 'string' } });
+  const dir = v['cache-dir'];
+  const seq = Number(v.seq);
+  if (dir === undefined || !isAbsolute(dir) || v.attempt === undefined || !/^[0-9a-f]{1,64}$/.test(v.attempt) || !Number.isSafeInteger(seq) || seq < 1) return 1;
+  try {
+    if (!statSync(dir).isDirectory()) return 1;
+  } catch {
+    return 1;
+  }
+  const fx = deps.update?.automatic ?? autoEffects;
+  const age = () => {
+    const settings = loadConfig().update;
+    return effectiveMode(settings, updateEnv(deps)).mode === 'auto' && !networkPolicy(updateEnv(deps), fx.registry) && dir === updateDir(deps) && consented(dir, fx)
+      ? settings.minReleaseAgeHours : undefined;
+  };
+  const configs = callerConfigArgs({ ...updateEnv(deps), ...(v.userconfig && { npm_config_userconfig: v.userconfig }),
+    ...(v.globalconfig && { npm_config_globalconfig: v.globalconfig }) });
+  const run: Runner = v.automatic ? async (_cmd, args) => ({
+    code: 0, stderr: '', stdout: await fx.node([fx.npmCli(), ...args, ...configs], dir, 20_000),
+  }) : deps.update?.run ?? updateEffects.run;
+  const check = () => backgroundCheck(dir, { id: v.attempt!, seq }, run, updateClock(deps), updateLock(deps));
+  if (v.automatic) {
+    const { automaticUpdate } = await import('./automatic-update.js');
+    await automaticUpdate(dir, currentVersion(deps), check, fx, updateClock(deps), age, configs);
+  } else await check();
+  return 0;
+}
+
 // --- entry ----------------------------------------------------------------------------------
 
-// Only run when executed directly (also through npm's bin symlinks/shims), never on import.
+// Only run when executed directly (also through npm's bin symlinks/shims), never on import. This stays at the
+// end of the file: main() starts at once, and every module-level constant it reads must be initialized by then.
 function isEntry(): boolean {
   const script = process.argv[1];
   if (!script) return false;
@@ -1222,9 +1616,16 @@ function isEntry(): boolean {
   }
 }
 
+export function armBackgroundDeadline(automatic: boolean, exit: (code: number) => void): void {
+  setTimeout(() => exit(1), automatic ? 40 * 60_000 : BACKGROUND_DEADLINE_MS).unref();
+}
+
 if (isEntry()) {
   const io: IO = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) };
   const terminal = process.stdin.isTTY && process.stdout.isTTY ? { input: process.stdin, output: process.stdout } : undefined;
+  // The background check ends itself after a fixed time, whatever it is waiting for, so its lookup lock is
+  // never held by a live process for long. The automatic worker has a separate budget for idleness and rollback.
+  if (process.argv[2] === BACKGROUND_COMMAND) armBackgroundDeadline(process.argv.includes('--automatic'), code => process.exit(code));
   void main(process.argv.slice(2), io, terminal ? { terminal } : {}).then((code) => {
     process.exitCode = code;
   });

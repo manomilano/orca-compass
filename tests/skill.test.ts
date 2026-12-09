@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,8 @@ const PLACEHOLDERS: Record<string, string[]> = {
 };
 // Named in prose without being a complete call from an agent: these exit 1 with this explanation.
 const NOT_RUN_AS_WRITTEN: Record<string, RegExp> = {
+  // This suite runs from a checkout. The command must refuse it before any install.
+  'orcacompass auto-update enable --accept-risk': /Git checkout|Outside a global npm package folder/,
   'orcacompass unban': /^use "unban /,
   'orcacompass setup': /asks its questions in a terminal/,
 };
@@ -80,6 +82,18 @@ afterEach(() => {
 });
 
 describe('SKILL.md', () => {
+  it('stamps every route template with the package version and explains the legacy retry', () => {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const routes = commands.filter(command => command.startsWith('orcacompass route '));
+    expect(routes.length).toBeGreaterThan(0);
+    for (const route of routes) {
+      const args = argv(route);
+      expect(args).toContain('--skill');
+      expect(args[args.indexOf('--skill') + 1]).toBe(version);
+    }
+    expect(skill).toMatch(/exits 1\s+with `Unknown option '--skill'` and empty stdout, retry once without\s+`--skill` and its value/);
+  });
+
   it('has the front matter agents load it by', () => {
     const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
     expect(/^name: (.+)$/m.exec(front)?.[1]).toBe('orcacompass');
@@ -88,6 +102,15 @@ describe('SKILL.md', () => {
     expect(description.length).toBeLessThanOrEqual(1024);
   });
 
+  it('limits legacy retry, notice relays, terminal consent and repairs to the user’s intent', () => {
+    const text = skill.replace(/\s+/g,' ');
+    expect(text).toContain('rest of this conversation');
+    expect(text).toContain('at most once per conversation');
+    expect(text).toContain('the user answers');
+    expect(text).toContain('never type the answer');
+    expect(text).toContain('npm install -g orcacompass@latest');
+    expect(text).toContain('project the user works in by choice');
+  });
   it('names enough commands for this check to mean something', () => {
     expect(commands.length).toBeGreaterThan(15);
     for (const start of ['route', 'verify', 'setup', 'agents', 'prefer', 'ban', 'status', 'refresh']) {
@@ -157,6 +180,28 @@ describe('SKILL.md', () => {
       expect(tier, field).toHaveProperty(field);
     }
     expect((tier.options as object[])[0]).toHaveProperty('usagePercent');
+  });
+
+  it('reads fields the update notice has', async () => {
+    // Update checks are off in the fake machine; this one knows of a newer release and checks nothing.
+    const cache = join(process.env.ORCACOMPASS_HOME!, 'cache');
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, 'update.json'), JSON.stringify({ lastAttemptAt: NOW, lastCheckAt: NOW, latest: '999.0.0' }));
+    const on = { ...deps.update, env: {} };
+    stdout = [];
+    expect(await main(['status', '--json'], io, { ...deps, update: on })).toBe(0);
+    const u = JSON.parse(stdout.join('\n')).update;
+    // The Skill keys on `message`, present only when a newer release is known and updates are on.
+    for (const field of ['update', 'message', 'current', 'latest', 'command', 'global', 'project']) named(field);
+    expect(u).toMatchObject({
+      available: true, message: expect.any(String), current: expect.any(String), latest: '999.0.0', command: { global: expect.any(String), project: expect.any(String) },
+    });
+    stdout = [];
+    expect(await main(['status', '--json'], io, deps)).toBe(0);
+    expect(JSON.parse(stdout.join('\n')).update).not.toHaveProperty('message');
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...deps, update: on })).toBe(0);
+    expect(JSON.parse(stdout.join('\n')).update).toMatchObject({ current: u.current, latest: '999.0.0', command: u.command });
   });
 
   it('reads fields and verdicts the verify output has', async () => {

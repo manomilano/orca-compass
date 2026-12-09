@@ -32,5 +32,6 @@
     "settleSeconds": 60,
     "maxRunningHours": 24
   },
-  "banModels": []
+  "banModels": [],
+  "update": { "mode": "notify", "checkIntervalHours": 24, "minReleaseAgeHours": 72 }
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { readTextFile } from '../../src/placements/agents/deps.js';
 import type { Runner } from '../../src/system/run.js';
-import type { GatherDeps } from '../../src/routing/environment.js';
+import type { MainDeps } from '../../src/cli.js';
 
 // A fake machine for CLI, build and gather tests: Claude from a fixture catalog, Codex from its fixture
 // cache, Cursor from a fixture listing, Grok and Antigravity absent, Orca usage from a fixture.
@@ -24,7 +24,7 @@ export const fakeRunner =
 export const runner = fakeRunner(() => ({ code: 0, stdout: orcaFixture, stderr: '' }));
 export const orcaDownRunner = fakeRunner(() => ({ code: null, stdout: '', stderr: '', error: 'spawn orca ENOENT' }));
 
-export const fakeDeps: GatherDeps = {
+export const fakeDeps: MainDeps = {
   run: runner,
   find: (name) => (['grok', 'agy'].includes(name) ? undefined : `/fake/bin/${name}`),
   readFile: (p) => {
@@ -42,4 +42,23 @@ export const fakeDeps: GatherDeps = {
   // production snapshot, so the daily data refresh never moves the scores these tests assert.
   bundled: new URL('../fixtures/evidence-bundled.json', import.meta.url),
   now: NOW,
+  // Update checks are off here, as the environment switch turns them off. A test that turns them on and
+  // forgets its own spawner or npm starts no real process and asks no registry: it fails instead.
+  update: {
+    env: { ORCACOMPASS_UPDATE: 'off' },
+    spawn: () => unexpected('a test started a background update check; give it deps.update.spawn'),
+    run: async () => unexpected('a test ran npm for an update check; give it deps.update.run'),
+  },
 };
+
+/**
+ * Fails the test run even where the code under test swallows the error (the update check never lets one
+ * reach a command): the error is thrown again outside it, where Vitest reports it as unhandled.
+ */
+export function unexpected(message: string): never {
+  const error = new Error(message);
+  queueMicrotask(() => {
+    throw error;
+  });
+  throw error;
+}

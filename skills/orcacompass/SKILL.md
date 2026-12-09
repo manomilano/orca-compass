@@ -49,7 +49,7 @@ terminal; it asks the same questions.
    when every answer kept the defaults. This creates the config if absent,
    marking setup complete so it is not offered again. Tell the user, in
    plain words, which agents are used, the favorites and limit, and the bans,
-   then one example route per tier (`orcacompass route --tier <tier>`; mention
+   then one example route per tier (`orcacompass route --tier <tier> --skill 0.2.8`; mention
    any warning), and the config file path (`configPath`).
 
 Use the commands above to write the config; never edit the file yourself.
@@ -191,8 +191,13 @@ Ask the user before relaxing or removing their explicit effort requirement.
 2. Make one route call per worker:
 
    ```sh
-   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --tier-reason "Multi-file change with tests and routine judgement." --json
+   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --tier-reason "Multi-file change with tests and routine judgement." --skill 0.2.8 --json
    ```
+
+   Pass this Skill's version from the template on every route. If it exits 1
+   with `Unknown option '--skill'` and empty stdout, retry once without
+   `--skill` and its value. Tell the user once that their CLI predates this stamped Skill.
+   Omit the flag for the rest of this conversation.
 
    `--demand` takes `low`, `moderate`, `high` or `exceptional`. Restrict agents
    with repeated `--agent <id>` or `--exclude-agent <id>`. Use `--effort <e>` only
@@ -371,7 +376,8 @@ Ask the user before relaxing or removing their explicit effort requirement.
   any explicit agent or model choice. If no route can honor an explicit effort,
   report the available levels and ask before launching with a different effort
   or without one. Do not silently bypass other explicit constraints.
-- Command missing: say OrcaCompass was absent. Use the same default fallback
+- Command missing: tell the user OrcaCompass is unavailable. If it stopped starting, give
+  `npm install -g orcacompass@latest` as the repair. Run it only if they ask. Use the same default fallback
   only if it can honor explicit user constraints; otherwise ask before launching.
 - Exit 1 means a command usage or runtime error, including a route whose quota could not be reserved
   (nothing on stdout, nothing routed); fix the command or report it. Exit 2 means invalid config;
@@ -421,3 +427,28 @@ Every route reserves its worker's share of each quota until a fresh usage
 snapshot covers it, so spreading workers by hand over `alternatives` is
 unnecessary. Alternatives carry no `launchArgs`; route again with `--agent`
 if choosing one explicitly.
+
+## New releases
+
+After launching the current worker, relay each `update` message from `route`
+or `setup` at most once per conversation. Read `status` when the user asks
+about update state. Without a `message`, say nothing about updates.
+
+- For `update.kind` of `installed`, relay the message once.
+- For `failed`, relay the repair instruction or manual update command once.
+- For `paused`, tell the user once that automatic updates paused after a downgrade. Leave the installed version in place.
+- For `available`, tell the user the running and available versions
+  (`update.current` and `update.latest`) and give the update command.
+- When `update.skill` is present, relay its message once and give its
+  `command.global` or `command.project` for the loaded copy. Refresh the
+  Skill only when the user asks.
+
+Offer `update.command.global` by default. Offer `update.command.project`
+from the project root only for a project Skill in a project the user works in by choice. Run a manual update only at the
+user's request after the current run's workers have finished.
+`orcacompass update-mode off` stops the notices.
+
+Never enable automatic updates on your own. When the user asks, show them the
+warning from `orcacompass auto-update --json`. Only after they agree, run
+`orcacompass auto-update enable --accept-risk`. With a terminal attached,
+the user answers the confirmation prompt. As the agent, never type the answer.

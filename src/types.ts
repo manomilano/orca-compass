@@ -398,6 +398,21 @@ export interface Config {
   excludeNoZdr: boolean;
   /** Offer Cursor's `auto` as a fallback when no named model can be routed. */
   cursorAuto: boolean;
+  /** Whether OrcaCompass looks for newer releases and tells the user about them. */
+  update: UpdateConfig;
+}
+
+/** `notify` checks and tells; `auto` allows an eligible, explicitly authorized install; `off` neither checks nor tells. */
+export const UPDATE_MODES = ['notify', 'auto', 'off'] as const;
+export type UpdateMode = (typeof UPDATE_MODES)[number];
+
+export interface UpdateConfig {
+  mode: UpdateMode;
+  /** Whether the config file set the mode (an invalid one counts as set, to `off`) or it is the default. */
+  modeSource: 'config' | 'default';
+  /** At least 24. */
+  checkIntervalHours: number;
+  minReleaseAgeHours: number;
 }
 
 export interface ReservationConfig {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawn }));
 
-import { runCommand, runInteractive } from '../../src/system/run.js';
+import { runCommand, runInteractive, spawnDetached } from '../../src/system/run.js';
 
 const child = () => Object.assign(new EventEmitter(), {
   pid: 4242,
@@ -68,5 +68,38 @@ describe('Windows launch options', () => {
     expect(line).toBe('npx skills add');
     expect(options).toMatchObject({ shell: true, stdio: 'inherit' });
     expect(options.windowsHide).toBeUndefined();
+  });
+});
+
+describe('spawnDetached', () => {
+  beforeEach(() => spawn.mockReset());
+
+  it('starts a detached, windowless, unreferenced process with its output discarded in the given folder', () => {
+    const c = Object.assign(new EventEmitter(), { unref: vi.fn() });
+    spawn.mockReturnValue(c);
+    expect(spawnDetached('/usr/bin/node', ['/pkg/dist/cli.js', '__update-check', '--attempt', '1'], { cwd: '/cache' })).toBe(true);
+    const [cmd, args, options] = spawn.mock.calls[0];
+    expect(cmd).toBe('/usr/bin/node');
+    expect(args).toEqual(['/pkg/dist/cli.js', '__update-check', '--attempt', '1']);
+    expect(options).toMatchObject({ cwd: '/cache', detached: true, stdio: 'ignore', windowsHide: true });
+    expect(options.shell).toBeUndefined();
+    expect(c.unref).toHaveBeenCalledOnce();
+    // A start failure arrives later as an event and is swallowed.
+    expect(() => c.emit('error', new Error('spawn ENOENT'))).not.toThrow();
+  });
+
+  it('can start the automatic installer with exactly the sanitized environment', () => {
+    spawn.mockReturnValue(Object.assign(new EventEmitter(), { unref: vi.fn() }));
+    expect(spawnDetached('node', [], { cwd: '/cache', env: { HOME: '/profile' }, inheritEnv: false })).toBe(true);
+    expect(spawn.mock.calls[0][2].env).toEqual({ HOME: '/profile' });
+  });
+
+  it('reports a process that could not be started instead of throwing', () => {
+    spawn.mockReturnValue({
+      on: () => {
+        throw new Error('EAGAIN');
+      },
+    });
+    expect(spawnDetached('node', [], { cwd: '/cache' })).toBe(false);
   });
 });

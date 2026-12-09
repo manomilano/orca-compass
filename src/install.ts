@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compareVersions, versionParts } from './semver.js';
 import { runCommand, runInteractive, type Interactive, type Runner } from './system/run.js';
 
 /** The `skills` installer (vercel-labs/skills) knows each agent's skills folder; the major version is pinned. */
@@ -19,6 +20,9 @@ export interface InstallOptions {
 
 export interface InstallDeps {
   interactive?: Interactive;
+  /** Exclude other package writers while inspecting and changing the global CLI. */
+  withPackageLock?: (work: () => Promise<number>) => Promise<number>;
+  afterGlobalRemoval?: () => Promise<boolean>;
   /** Reads npm registry and global package metadata. */
   run?: Runner;
   /** The folder that holds this package's package.json and skills/. */
@@ -27,40 +31,15 @@ export interface InstallDeps {
 }
 
 // A folder URL converts to a path ending in a separator; drop it so the path is a plain argument.
-const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]+$/, '');
+export const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]+$/, '');
 
 // skills can abort during forced exit after its telemetry fetch on Windows.
 // Limit the workaround to that child; npm and the user's environment stay unchanged.
 const skillProcessOptions = (): Parameters<Interactive>[2] =>
   process.platform === 'win32' ? { env: { DISABLE_TELEMETRY: '1' } } : undefined;
 
-function versionParts(version: string): { core: bigint[]; pre?: string[] } {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(version);
-  if (!match || match[4]?.split('.').some((part) => /^0\d+$/.test(part))) throw new Error(`Invalid package version: ${version}`);
-  return { core: match.slice(1, 4).map(BigInt), pre: match[4]?.split('.') };
-}
-
-/** SemVer precedence, including numeric prerelease identifiers; build metadata does not affect order. */
-function compareVersions(left: string, right: string): number {
-  const a = versionParts(left), b = versionParts(right);
-  for (let i = 0; i < 3; i++) {
-    if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
-  }
-  if (!a.pre || !b.pre) return a.pre ? -1 : b.pre ? 1 : 0;
-  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
-    const x = a.pre[i], y = b.pre[i];
-    if (x === y) continue;
-    if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
-    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
-    if (nx && ny) return BigInt(x) > BigInt(y) ? 1 : -1;
-    if (nx !== ny) return nx ? -1 : 1;
-    return x > y ? 1 : -1;
-  }
-  return 0;
-}
-
 // npm's global metadata excludes the temporary npx copy and project-local installations.
-async function installedVersion(run: Runner): Promise<string | undefined> {
+export async function installedVersion(run: Runner): Promise<string | undefined> {
   const result = await run('npm', ['ls', '--global', '--depth=0', '--json', 'orcacompass']);
   if (result.error) throw new Error(result.error);
   const data = JSON.parse(result.stdout);
@@ -87,7 +66,7 @@ export async function install(opts: InstallOptions, deps: InstallDeps = {}): Pro
   const log = deps.log ?? (() => {});
   const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
 
-  if (!opts.skillOnly) {
+  const installCli = async () => {
     let existing: string | undefined;
     try {
       existing = await installedVersion(deps.run ?? runCommand);
@@ -110,6 +89,11 @@ export async function install(opts: InstallOptions, deps: InstallDeps = {}): Pro
       }
       log(existing ? `CLI updated from ${existing} to ${version}.` : `CLI ${version} installed.`);
     }
+    return 0;
+  };
+  if (!opts.skillOnly) {
+    const code = await (deps.withPackageLock ? deps.withPackageLock(installCli) : installCli());
+    if (code !== 0) return code;
   }
 
   const skillArgs = ['-y', SKILLS_CLI, 'add', root];
@@ -131,17 +115,36 @@ export async function install(opts: InstallOptions, deps: InstallDeps = {}): Pro
   return 0;
 }
 
+export interface LookupOptions {
+  /** Fail at once instead of letting npm retry, for checks nobody waits on. */
+  noRetries?: boolean;
+  timeoutMs?: number;
+  /** The folder npm runs in; a project's .npmrc there could point it at another registry. */
+  cwd?: string;
+}
+
+/**
+ * The version npm's `latest` tag of OrcaCompass points at, as npm resolves it (registry, proxy and
+ * certificates from the user's npm configuration). Throws when npm fails or the answer is not a version.
+ */
+export async function latestRelease(run: Runner, opts: LookupOptions = {}): Promise<string> {
+  const args = ['view', 'orcacompass', 'dist-tags.latest', '--json', ...(opts.noRetries ? ['--fetch-retries=0'] : [])];
+  const runOpts = { ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}) };
+  const result = await (Object.keys(runOpts).length > 0 ? run('npm', args, runOpts) : run('npm', args));
+  if (result.error || result.code !== 0) throw new Error(result.error || result.stderr.trim() || `npm view exited with ${result.code}`);
+  const latest: unknown = JSON.parse(result.stdout);
+  if (typeof latest !== 'string') throw new Error('The npm latest tag is not a version string');
+  versionParts(latest);
+  return latest;
+}
+
 /** Fetches the latest installer explicitly, even when invoked through an older global CLI. */
 export async function update(opts: InstallOptions, deps: InstallDeps = {}): Promise<number> {
   const log = deps.log ?? (() => {});
   let latest: string;
   let current: string;
   try {
-    const result = await (deps.run ?? runCommand)('npm', ['view', 'orcacompass', 'dist-tags.latest', '--json']);
-    if (result.error || result.code !== 0) throw new Error(result.error || result.stderr.trim() || `npm view exited with ${result.code}`);
-    latest = JSON.parse(result.stdout);
-    if (typeof latest !== 'string') throw new Error('The npm latest tag is not a version string');
-    versionParts(latest);
+    latest = await latestRelease(deps.run ?? runCommand);
     current = JSON.parse(readFileSync(join(deps.packageRoot ?? PACKAGE_ROOT, 'package.json'), 'utf8')).version;
     versionParts(current);
   } catch (e) {
@@ -185,6 +188,11 @@ export async function uninstall(opts: InstallOptions, deps: InstallDeps = {}): P
     log('Skill removal complete. The shared CLI was retained. User config and cache were preserved.');
     return 0;
   }
+  const remove = () => removeGlobalCli(deps, interactive, log);
+  return deps.withPackageLock ? deps.withPackageLock(remove) : remove();
+}
+
+async function removeGlobalCli(deps: InstallDeps, interactive: Interactive, log: (message: string) => void): Promise<number> {
   // skills remove can exit zero after cancellation or an individual removal error.
   // Ask its inventory (including legacy agent folders) before removing the shared CLI.
   try {
@@ -198,15 +206,17 @@ export async function uninstall(opts: InstallOptions, deps: InstallDeps = {}): P
       throw new Error('The global OrcaCompass Skill is still listed; removal may have been cancelled or failed');
     }
   } catch (e) {
-    log(`Cannot confirm Skill removal: ${e instanceof Error ? e.message : String(e)}. The CLI was retained. After resolving Skill removal, run: npm uninstall -g orcacompass. User config and cache were preserved.`);
+    log(`Cannot confirm Skill removal: ${e instanceof Error ? e.message : String(e)}. The CLI was retained. After resolving Skill removal, turn automatic updates off first, then run: npm uninstall -g orcacompass. User config and cache were preserved.`);
     return 1;
   }
   const cliCode = await commandResult(interactive, 'npm', ['uninstall', '-g', 'orcacompass']);
   if (cliCode !== 0) {
-    log(`The Skill was removed, but CLI removal failed (${cliCode ?? 'no exit code'}). Retry: npm uninstall -g orcacompass. User config and cache were preserved.`);
+    log(`The Skill was removed, but CLI removal failed (${cliCode ?? 'no exit code'}). Turn automatic updates off first, then retry: npm uninstall -g orcacompass. User config and cache were preserved.`);
     return 1;
   }
-  log('Global Skill and CLI removed. User config and cache were preserved.');
+  const resetMode = await deps.afterGlobalRemoval?.();
+  log(resetMode ? 'Global Skill and CLI removed. Automatic updates are off. Other user config and cache data were preserved.' :
+    'Global Skill and CLI removed. User config and cache were preserved.');
   return 0;
 }
 

@@ -2,7 +2,10 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { EFFORT_LADDER } from './routing/effort.js';
 import { BUFFER_EFFORTS, BUFFER_TIERS, DEFAULT_BUFFERS, type BufferEffort, type BufferOverride, type BufferTier } from './routing/quota.js';
-import { COST_TIERS, EFFORT_POLICIES, readCostTier, tierOfCost, TIERS, type AgentId, type Config, type Effort, type EffortPolicy, type Preference, type Tier } from './types.js';
+import {
+  COST_TIERS, EFFORT_POLICIES, readCostTier, tierOfCost, TIERS, UPDATE_MODES, type AgentId, type Config, type Effort, type EffortPolicy, type Preference, type Tier,
+  type UpdateConfig, type UpdateMode,
+} from './types.js';
 import { configPath } from './paths.js';
 
 export const DEFAULT_CONFIG: Config = {
@@ -30,7 +33,11 @@ export const DEFAULT_CONFIG: Config = {
   },
   banModels: [],
   lastResortAgents: ['opencode'],
+  update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24, minReleaseAgeHours: 72 },
 };
+
+/** The shortest interval between two update checks: the npm registry is asked at most once a day. */
+export const MIN_CHECK_INTERVAL_HOURS = 24;
 
 /** Message always starts with the config file path. */
 export class ConfigError extends Error {
@@ -64,7 +71,7 @@ export function loadConfig(path = configPath(), warn?: (message: string) => void
         if (Object.hasOwn(raw, key)) warn?.(`${key} is no longer used (usage is no longer projected; see riskThresholds and reservations)`);
       }
     }
-    const config = merge(raw);
+    const config = merge(raw, warn);
     // The preference limit is the user's own and stays independent of the risk thresholds; say when it lets a
     // preferred route run past the high-risk threshold automatic routing stops at.
     if (config.preferRiskLimit > config.riskThresholds.highPercent) {
@@ -186,7 +193,54 @@ function tierKey(k: string, key: string): Tier {
   return tier(k, `${key} key`);
 }
 
-function merge(raw: unknown): Config {
+/**
+ * The `update` section. It never fails the config: an invalid value is warned about and replaced, an
+ * invalid mode (or section) by `off` because the user's intent is unknown, an interval by the minimum.
+ */
+/**
+ * A value in a warning: its type and a short preview, built without recursion, so a deeply nested or huge
+ * value in the config cannot make the warning itself fail.
+ */
+export function preview(v: unknown): string {
+  const MAX = 40;
+  const clip = (s: string): string => (s.length > MAX ? `${s.slice(0, MAX - 1)}…` : s);
+  if (typeof v === 'string') return `string ${JSON.stringify(clip(v))}`;
+  if (typeof v === 'number' || typeof v === 'boolean') return `${typeof v} ${clip(String(v))}`;
+  if (v === null) return 'null';
+  if (Array.isArray(v)) return `an array of ${v.length}`;
+  if (typeof v === 'object') return 'an object';
+  return typeof v;
+}
+
+function updateSection(v: unknown, warn?: (message: string) => void): UpdateConfig {
+  const c = structuredClone(DEFAULT_CONFIG.update);
+  if (v === undefined) return c;
+  if (!isObj(v)) {
+    warn?.(`update must be an object (got ${preview(v)}); update checks are off until it is fixed`);
+    return { ...c, mode: 'off', modeSource: 'config' };
+  }
+  if (v.mode !== undefined) {
+    c.modeSource = 'config';
+    if (UPDATE_MODES.includes(v.mode as UpdateMode)) c.mode = v.mode as UpdateMode;
+    else {
+      warn?.(`update.mode must be one of ${UPDATE_MODES.join(', ')} (got ${preview(v.mode)}); update checks are off until it is fixed`);
+      c.mode = 'off';
+    }
+  }
+  if (v.minReleaseAgeHours !== undefined) {
+    const hours = v.minReleaseAgeHours;
+    if (typeof hours === 'number' && Number.isFinite(hours) && hours >= 0) c.minReleaseAgeHours = hours;
+    else warn?.(`update.minReleaseAgeHours must be a nonnegative number (got ${preview(hours)}); using 72`);
+  }
+  if (v.checkIntervalHours !== undefined) {
+    const h = v.checkIntervalHours;
+    if (typeof h === 'number' && Number.isFinite(h) && h >= MIN_CHECK_INTERVAL_HOURS) c.checkIntervalHours = h;
+    else warn?.(`update.checkIntervalHours must be a number of at least ${MIN_CHECK_INTERVAL_HOURS} (got ${preview(h)}); using ${MIN_CHECK_INTERVAL_HOURS}`);
+  }
+  return c;
+}
+
+function merge(raw: unknown, warn?: (message: string) => void): Config {
   const r = obj(raw, 'config');
   const c = structuredClone(DEFAULT_CONFIG);
   if (r.allowAgents !== undefined) c.allowAgents = strings(r.allowAgents, 'allowAgents');
@@ -253,6 +307,7 @@ function merge(raw: unknown): Config {
   if (r.preferRiskLimit !== undefined) c.preferRiskLimit = num(r.preferRiskLimit, 'preferRiskLimit');
   if (r.banModels !== undefined) c.banModels = strings(r.banModels, 'banModels');
   if (r.lastResortAgents !== undefined) c.lastResortAgents = strings(r.lastResortAgents, 'lastResortAgents');
+  c.update = updateSection(r.update, warn);
   return c;
 }
 
@@ -324,6 +379,11 @@ export function parsePercent(text: string): number | undefined {
 export function setPreferRiskLimit(raw: Obj, percent: number): void {
   if (percent === DEFAULT_CONFIG.preferRiskLimit) delete raw.preferRiskLimit;
   else raw.preferRiskLimit = percent;
+}
+
+/** Sets `update.mode`, keeping the section's other keys and their order. */
+export function setUpdateMode(raw: Obj, mode: UpdateMode): void {
+  raw.update = isObj(raw.update) ? { ...raw.update, mode } : { mode };
 }
 
 /**

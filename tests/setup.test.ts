@@ -7,6 +7,7 @@ import { readTextFile } from '../src/placements/agents/deps.js';
 import type { Runner } from '../src/system/run.js';
 import { main, type MainDeps } from '../src/cli.js';
 import { configPath } from '../src/paths.js';
+import { fakeDeps } from './helpers/fakes.js';
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 const orcaFixture = fixture('orca-account-list.json');
@@ -33,6 +34,8 @@ const deps: MainDeps = {
     throw new Error('offline');
   },
   now: 1793232000000,
+  // Update checks off, with the loud fakes: no test here may start a real process or ask npm.
+  update: fakeDeps.update,
 };
 
 let stdout: string[];

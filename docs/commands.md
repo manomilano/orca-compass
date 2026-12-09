@@ -25,7 +25,9 @@ Code: `src/cli.ts`.
 | `prefer` | Lists or sets a favorite route per tier and its risk limit | [`prefer`](#prefer) |
 | `ban` / `unban` | Lists, adds or removes model and family bans | [`ban` / `unban`](#ban-unban) |
 | `refresh` | Downloads fresh model metadata, rebuilds the placement table | [`refresh`](#refresh) |
-| `update` | Fetches the latest release and runs its installer | [`update`](#update) |
+| `update` | Fetches the latest release and runs its installer; `--check` only looks | [`update`](#update) |
+| `auto-update` | Inspect eligibility or enable unattended CLI installation after confirmation | [`auto-update`](#auto-update) |
+| `update-mode` | Shows or sets whether OrcaCompass looks for new releases | [`update-mode`](#update-mode) |
 | `uninstall` | Removes the Skill; a full `--global` run also removes the CLI | [`uninstall`](#uninstall) |
 
 Also: `--help` (aliases `help`, `-h`) prints the usage text, and `--version`
@@ -34,7 +36,7 @@ Also: `--help` (aliases `help`, `-h`) prints the usage text, and `--version`
 ## Synopsis
 
 ```text
-orcacompass route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]... [--exclude-agent <id>]... [--demand <d>] [--effort <e>] [--use <agent>/<model>] [--dry-run] [--tier-reason <text>] [--json]
+orcacompass route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]... [--exclude-agent <id>]... [--demand <d>] [--effort <e>] [--use <agent>/<model>] [--dry-run] [--tier-reason <text>] [--skill <version>] [--json]
 orcacompass verify --dispatch <id> [--reservation <id>] [--wait <seconds>] [--json]
 orcacompass release --reservation <id> | --dispatch <id> | --all [--outcome completed|cancelled|failed-before-launch] [--json]
 orcacompass rejected [--clear] [--json]
@@ -57,6 +59,9 @@ orcacompass setup --complete [--json]
 orcacompass setup --skip [--json]
 orcacompass install [-g|--global | -l|--local] [-y|--yes] [-a|--agent <name>]... [--skill-only]
 orcacompass update [same options as install]
+orcacompass update --check [--json]
+orcacompass update-mode [notify|off] [--json]
+orcacompass auto-update [enable|disable] [--accept-risk] [--json]
 orcacompass uninstall [same options as install]
 orcacompass --help
 orcacompass --version
@@ -87,10 +92,17 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `setup --complete` | An empty config if absent; table caches when stale |
 | `setup --skip` | An empty config if absent; table caches when stale |
 | `install`, `update` | Agents' skills folders; a global npm package |
-| `uninstall` | The selected Skill files; optionally the global npm package |
+| `auto-update`, `auto-update enable\|disable` | Eligibility in `update.json` and temporary `.orcacompass-write-*` probes under the global prefix. Enable/disable also write the consent receipt and update mode. |
+| Automatic worker | The waiter and install locks in the same profile, account install locks, a recovery journal, private `install-*` staging folders, the global package and matching user Skills. See [Updates](configuration.md#updates) for paths. |
+| `update --check` | `update.json` in the cache folder |
+| `update-mode notify`, `update-mode off` | `update.mode` in the config (list writes nothing) |
+| every other command, at most once per `update.checkIntervalHours` | `update.json` in the cache folder, from the [update check](#the-update-check), with the short-lived locks `update.json.lock` and `update.lock` |
+| `route`, `setup` when they pass an update notice on | `update.json` (not with `--dry-run`) |
+| `uninstall` | Selected Skill files. Full global removal also removes the CLI and matching account consent receipts, changes saved `auto` to `notify` in this profile, and clears obsolete failure notices and downgrade-pause state in `update.json`. |
 
 A command that edits the config creates the file when none exists, even when
-it has nothing to remove (`agents reset`, `prefer clear`, `unban`). The Skill
+it has nothing to remove (`agents reset`, `prefer clear`, `unban`,
+`update-mode`). The Skill
 offers setup only while there is no config file, so it stops offering it then;
 run `orcacompass setup` yourself if you still want it.
 
@@ -181,6 +193,7 @@ First-time setup of agents, favorites and bans. See
 | `agents` | `agent`, `installed`, `enabledInOrca`, `orcaUsage`, `models` (count), `chosen`, `preselected` (in the default answer to question 1), `verdict` |
 | `tiers` | Per tier: `pick`, `preferred`, `options` (agent, `model` to prefer, `blocked`, `usagePercent`: the route's highest prospective usage, or `null` when unknown, `reason`, and on the pick `note` when its task coverage could not be verified), `warnings`. A tier's explicitly preferred route stays visible here even when `upgraded: true` (automatic structural upgrades stay on their own tier) |
 | `families` | Each discovered family with its models and whether it is banned |
+| `update` | Optional: a newer release is out; see [Update notices](#update-notices) |
 
 `setup --complete` creates an empty config when absent and preserves an
 existing file, so `configExists` becomes true even when all answers kept their
@@ -189,7 +202,8 @@ returns the same document as `setup --json`.
 
 `setup --skip` writes an empty `{}` config file when none exists, so the Skill
 stops offering setup; defaults then apply (agents follow Orca's switches).
-`setup --skip --json` returns `{ configPath, agentsUsed, orcaAgents }`.
+`setup --skip --json` returns `{ configPath, agentsUsed, orcaAgents }`, plus
+`update` when there is an [update notice](#update-notices).
 
 ## `route`
 
@@ -205,6 +219,7 @@ orcacompass route --need coding=high,agentic=mid,reasoning=low --demand high --a
 | `--need <axes>` | All three axes: `coding`, `agentic`, `reasoning`, each `min`, `low`, `mid`, `high` or `top`; no spaces |
 | `--tier <t>` | Shorthand for equal needs: `light`, `daily`, `advanced`, `frontier`; mutually exclusive with `--need` |
 | `--tier-reason <text>` | Optional nonempty explanation from the coordinator, returned in JSON and text. The Skill keeps routine classification in the tool exchange and explains it in chat on request |
+| `--skill <version>` | Optional SemVer stamp (up to 256 characters) from the Skill the agent loaded. A mismatch can add an update notice. Missing or invalid stamps and equal versions produce no Skill notice. Routing and reservations work the same way. |
 | `--demand <d>` | `low`, `moderate`, `high`, `exceptional`; mapped to an effort through `effortPolicy`. Only models that can apply that effort, or the next higher one they offer, are eligible |
 | `--effort <e>` | Exact effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (`extra-high` is accepted for `xhigh`). Never snapped; routes that cannot apply it are left out |
 | `--agent <id>` | Repeatable. Only these agents. Lifts a last-resort agent's status |
@@ -285,6 +300,7 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 | `quality.cost` | `{ tier, blended, source }` or `null`; `tier` is the cost tier (`economy`, `standard`, `premium` or `xpremium`); `blended` is USD per million tokens, `(3 × inputPerM + outputPerM) / 4`, rounded to two decimals, or `null` without a price; `source` is `override`, `price`, `family`, `lineup`, or `evidence` |
 | `evidenceSource` | `network`, `cache`, or `snapshot`; `catalogSource` and `scoreSource` are compatibility aliases |
 | `placementsBuiltAt` | Epoch ms when the placement table this route read was built (see [`tiers`](#tiers)); the evidence source says what that build used |
+| `update` | Optional, last: a newer release is out; see [Update notices](#update-notices) |
 
 Reported usage is never adjusted: what is reserved for workers is a separate
 number next to it, and the effective and prospective usage are derived from
@@ -444,6 +460,10 @@ Text output contains:
 - Unclassified models, under `unclassified (not routed automatically)`: the
   first 15 per agent (the JSON has all of them), preferred ones first and
   marked `(preferred for <tier>)`, since a preference routes one for its tier.
+- The update check: `update: notify (default); 0.2.7 installed, 0.2.8 is
+  available, run orcacompass update --global --yes (or orcacompass update
+  --yes in a project); checked 3h ago`, with `; last check failed: <error>`
+  when the last lookup failed.
 
 `--json` fields:
 
@@ -463,6 +483,7 @@ Text output contains:
 | `rejected` | Active refusals |
 | `tiers` | Per tier: `status`, `pick` (with `note` when the pick's task coverage could not be verified, see `coverageNote` under `route`), `alternatives`, `warnings`, and `options` when the status is `decide` |
 | `unclassified` | `{ agent, model }` pairs that are never routed automatically; `preferredFor` lists the tiers whose model preference names one, which routes it for that tier |
+| `update` | Always present, never throttled: `mode` (`notify`, `auto` or `off`, after the environment switches), `source` (`config`, `default` or `environment`), `variable` (the environment variable that turned checks off, when `source` is `environment`), `checkIntervalHours`, `current`, `latest` (the last stable release npm reported, or `null`), `available`, optional `kind`, `message`, `command` and `reason` (an installed or failed event can carry advice even when `available` is false), `automatic` (consent, eligibility and reason, candidate, phase, highest observed version, downgrade pause, last result and retry time), `lastCheckAt` (last answer), `lastAttemptAt`, `lastError` (`{ at, message }` or `null`), `notified` (the releases you were told about, newest first, as `{ version, at }`, at most 8; `[]` when none); times are epoch ms or `null`. `message` and `command` appear only when `mode` is not `off`: with updates off, the facts stay and there is no advice |
 
 ## `tiers`
 
@@ -638,6 +659,139 @@ to downgrade a newer CLI. Add `--global` for the user-wide Skill. If your
 installed release does not recognize `update`, run `npx orcacompass@latest
 update` once.
 
+`update --check` only looks: it asks npm for the latest release now, whatever
+the interval and the update mode, records the answer in `update.json`, and
+says whether an update exists. It installs nothing and needs no terminal.
+When a background lookup is running, it waits for it (at most 25 seconds)
+and then asks npm itself. It exits 0 when npm answered and 1 when the lookup
+failed or another lookup kept running (the error on stderr, nothing on
+stdout). It takes no other option than `--json`, which
+returns `{ current, latest, available, checkedAt }`, plus `message` and
+`command` when `available` is true. `latest` is `null` when npm's `latest` tag
+points at a prerelease.
+
+### The update check
+
+After a command has printed its output, OrcaCompass reads `update.json` in the
+cache folder. When the [update mode](configuration.md#updates) is not `off`
+and `update.checkIntervalHours` (24 by default) have passed since the last
+attempt, it claims the attempt and starts a background process that runs
+`npm view orcacompass dist-tags.latest --json --fetch-retries=0` in the cache
+folder, killed after 20 seconds, and records the answer. The command itself
+neither waits for it nor contacts the network. A failed lookup still counts as
+the attempt: the next one is a full interval later. `install`, `update`,
+`uninstall`, `--help` and `--version` start no check.
+
+The cache folder is resolved to an absolute path once, by the command, and
+given to the background process, which uses that folder for its state, its
+lock and its working directory, and stops without creating anything when it
+does not exist.
+
+Concurrent commands and processes share the state safely:
+
+- Every change of `update.json` is one short transaction under
+  `update.json.lock`: the file is read again inside it, only the
+  transaction's own fields change, and the new file replaces the old one in
+  one rename. A command never waits for this lock: when another process holds
+  it, the command skips its update work this time (no check, no notice). It
+  is never held while npm is asked.
+- The due check and the claim of the attempt are one transaction, so of
+  several commands that find a check due exactly one starts the background
+  process.
+- Each attempt has a random id and a number that grows with every attempt.
+  An answer is recorded only when no later attempt has answered, so a slow
+  lookup that finishes late never replaces a newer answer and `latest` never
+  goes back to an older answer.
+- The npm lookup runs under `update.lock`, one at a time. A lock whose process
+  is gone is taken over at once. A lock of a live process is respected for 30
+  minutes, far above the 20-second lookup and the 2 minutes allowed for a
+  notification-only process; a lock that old belongs to a process id
+  that was reused by another program, or to a frozen process, and is taken
+  over. Only the exact lock that was examined is removed. Automatic workers release the lookup lock before waiting for idleness and hold a waiter lock in the same profile while checking idleness. Staging, swap and recovery use separate heartbeat locks in the profile and account.
+- `update.json` larger than 64 KB, or not a regular file, counts as no state.
+  A stored error is cut to 500 characters.
+
+A clock set back makes a last attempt more than a minute in the future: the
+check is then due at once and the attempt is replaced. A clock set far
+forward makes one check due, after which the interval runs from the new
+time.
+
+Only a stable release (`x.y.z`) newer than the running one counts as an
+update; a prerelease, an equal or older `latest`, or an unreadable answer does
+not.
+
+### Update notices
+
+When `update.json` knows of a newer release and the mode is not `off`, the
+JSON of `route` and `setup` (also `--complete` and `--skip`) gets one more
+top-level field, `update`:
+
+```json
+"update": {
+  "kind": "available",
+  "current": "0.2.7",
+  "latest": "0.2.8",
+  "message": "OrcaCompass 0.2.8 is available (this is 0.2.7).",
+  "command": { "global": "orcacompass update --global --yes", "project": "orcacompass update --yes" }
+}
+```
+
+`command.global` updates a Skill installed for the user, `command.project` a
+Skill installed in a project (run it from the project root). Offer the user-level command by default. Only offer the project command in a project the user works in by choice, because npm and npx use that project's `.npmrc`. The notice
+appears once per release, and again after 7 days while that release is still
+not installed. A release you were told about is not repeated within those 7
+days even when npm's `latest` moves to another release and back: the last 8
+releases you were told about are kept. A notice time in the future (the
+clock was set back) no longer holds the notice back.
+
+The notice is claimed in the same transaction that records it, before the
+command prints it: of several commands running at once, one carries it, and
+when the claim cannot be recorded the notice is not shown and stays for a
+later command. `route --dry-run` shows it without using it up; a route that
+fails prints nothing, notice included, and a cancelled `setup` wizard shows
+none. In text output the same notice is one line on stderr starting with
+`update:`. JSON and text output share one throttle: a notice shown in either
+is not shown again in the other within 7 days. `status` always reports the
+full state instead (see [`status`](#status)), with no advice when updates are
+off.
+
+On a stamped route, `update.skill` can accompany any release notice. It has
+`kind` (`skill-older` or `cli-older`), `version` (the loaded Skill), a
+`message`, and `command.global` and `command.project`. If it is the only
+notice, the enclosing `update.kind` is `skill`, `latest` is `null`, and
+the top-level message and commands refer to the mismatch. The claim tracks
+the last eight CLI/Skill pairs independently of releases, with the same seven-day
+repeat, dry-run preview and off switches. Only the agent knows which file it
+loaded, so `setup` and `status` do not infer or report a Skill mismatch.
+
+## `update-mode`
+
+Shows or sets whether OrcaCompass looks for new releases and tells you about
+them.
+
+| Form | What it does |
+| --- | --- |
+| `update-mode` | Prints the mode in effect, where it comes from, and what each mode does |
+| `update-mode notify` | Looks for a new release about once a day and passes a notice on (the default) |
+| `update-mode off` | Never looks and never tells |
+
+`update-mode auto` exits 1 and points to `auto-update enable`. Both `notify` and `off` revoke automatic-update consent. The mode is saved as `update.mode` in the config, keeping every
+other key; like `prefer` and `ban`, this creates the config file when there is
+none. `--json` returns `{ configPath, mode, source, variable?, configured,
+modes }`, where `mode` is the mode in effect after the
+[environment switches](configuration.md#updates) and `configured` the one in
+the config.
+
+## `auto-update`
+
+Run `orcacompass auto-update --json` to see the consent state, installation eligibility, reason and warning. Run `orcacompass auto-update enable` to read the warning and answer the terminal prompt (default no). Without a terminal, explicit consent requires `--accept-risk`. The command refuses an ineligible installation. `orcacompass auto-update disable` revokes consent and changes `auto` to `notify`. It preserves an existing `off` or `notify` mode.
+
+The inspection and successful enable JSON includes `on` (effective consent), `mode` (effective mode), `configured` (saved mode), optional `variable` (environment off switch), `eligible`, `reason` (null when eligible), `minReleaseAgeHours` and `warning`. Disable returns `on: false` and the saved `mode`.
+
+Only regular global npm installations qualify. Linked packages, checkouts, project dependencies, npx caches, other package managers, unwritable prefixes and alternate registries receive notices only. The automatic installer checks the new CLI's version and help, and tests the previous release after rollback. Manual installers take the shared locks during the global package step. Skill prompts, Skill-only commands and local uninstalls leave the locks free. Only reservations and quiet activity in the same profile defer an update. A waiting worker leaves manual commands free to run.
+
+A release notice's `kind` is `available`, `installed`, `failed` or `paused`. A `paused` notice reports a deliberate downgrade once, with no update command. Available notices can include a reason the release was skipped. Installed and failed events are delivered once per event. An installed notice includes the outcome for existing user-level Skills. A failed notice gives manual update advice. A rollback failure gives a repair instruction even if the candidate still runs. An offline repair identifies the shell to use. Lookup failures are recorded silently in status. `status --json` includes `update.automatic` with consent in effect, last checked eligibility and reason, candidate, phase, last result (including `skillRefresh` after installation) and next retry time. A problem recovering an interrupted install appears under `update.automatic.recoveryError`. An unknown eligibility is `null`. The first retry is at least one day later, doubling up to seven days. Three failures stop installation attempts for that release. See [configuration](configuration.md#updates) for the timing and accepted swap risk.
+
 ## `uninstall`
 
 Removes the Skill, and with a full `--global` run the CLI too.
@@ -649,5 +803,5 @@ user-wide Skill first and then runs `npm uninstall -g orcacompass`.
 `--global`. Before full global CLI removal, the installer also checks that
 the global Skill is no longer listed; cancellation, inventory errors or a
 remaining copy retain the CLI. A failed Skill removal stops before CLI removal.
-Preferences and caches are preserved. `--yes` is required without an
+Full global removal revokes matching consent receipts, changes this profile’s `auto` mode to `notify`, and clears obsolete automatic-update state in `update.json`. Other preferences and cached data are preserved. `--yes` is required without an
 interactive terminal.

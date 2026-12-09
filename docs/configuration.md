@@ -42,6 +42,10 @@ reservations and refusals as well as the cached metadata:
 | `placements.json` | The placement table: every model's tiers with the numbers behind them, built from every source; reused for `placementsTtlHours` |
 | `cursor-models.json`, `grok-models.json`, `antigravity-models.json`, `opencode-models.json` | Last good model listing per agent, used only when the live command fails |
 | `rejected-models.json` | Models agents refused at launch, written by `verify` |
+| `update-waiter.lock`, `install.lock`, `install-child.lock`, `install-*` | The waiter, installer, delegated child and private tarball staging in the same profile's cache. The staged previous tarball is kept for offline repair if rollback fails. |
+| Account-level update files | `~/.orcacompass/consent/<profile hash>` records consent. `~/.orcacompass/recovery/<package hash>.json` records staging and an interrupted swap. Temporary `install.lock`, `<package hash>.lock` and their child locks under `~/.orcacompass/locks/` coordinate global package changes across profiles. |
+| Global npm prefix | Eligibility checks create and remove `.orcacompass-write-*` probes in the prefix, global modules directory, package and (on POSIX) bin directory. Installation replaces the package and shims. |
+| `update.json`, `update.json.lock`, `update.lock` | The [update check](commands.md#the-update-check): when it last ran and answered, the attempt in progress, the latest release npm reported, the last error, and the releases you were told about; the locks exist only while the file is changed or npm is asked. A missing or damaged file, one larger than 64 KB, or one that is not a regular file means no state |
 
 The four model-list caches use `schemaVersion: 1`, `agent`, `fetchedAt` (Unix
 milliseconds), and `models`: an array of `{ "id": "..." }` objects with an optional
@@ -204,6 +208,54 @@ the spelling `xhigh` (the `--effort` flag also accepts `extra-high`).
 | `placementsTtlHours` | `5` | Placement cache lifetime; `0` rebuilds on every command. Changed snapshot or placement settings rebuild it, and `refresh` forces a rebuild |
 | `rejectionTtlHours` | `168` | How long a model an agent refused at launch (found by `verify`) is skipped |
 
+### Updates
+
+| Key | Default | Purpose | Written by |
+| --- | --- | --- | --- |
+| `update.mode` | `"notify"` | `notify`: look for a new release about once per interval and tell you through your orchestrator. `off`: never look and never tell. `auto` permits unattended CLI installation after explicit consent | `update-mode`, `auto-update` |
+| `update.checkIntervalHours` | `24` | Hours between two looks at the npm registry; at least 24 | |
+| `update.minReleaseAgeHours` | `72` | Minimum hours since publication on npm. Accepts finite nonnegative numbers, including zero. Invalid values warn and use 72. | |
+
+An invalid value here never fails a command: OrcaCompass warns and carries on
+with checks off for an invalid `mode` (or section), and with 24 for an
+interval below 24 or not a number. Older releases ignore the section and
+keep it when they write the file.
+
+Three environment variables turn checks and notices off for one process,
+whatever the config says. None of them can turn checks on or choose a mode:
+
+| Variable | Turns checks off when |
+| --- | --- |
+| `ORCACOMPASS_UPDATE` | it is `off` |
+| `NO_UPDATE_NOTIFIER` | it is set and not empty |
+| `CI` | it is set to anything but empty, `0`, `false`, `no` or `off` |
+
+`orcacompass status` says which one is in effect, and
+[`update --check`](commands.md#update) looks whatever they say, since you asked.
+
+Automatic installation requires confirmation with `orcacompass auto-update enable`. The account home holds a consent receipt under `.orcacompass/consent`, bound to the CLI, config and cache paths. A project file or environment variable alone cannot grant consent. Disabling deletes the receipt. A full `orcacompass uninstall --global` changes `auto` to `notify` in the invoking profile and revokes other account receipts for the same removed package. Other profiles keep their saved preferences but need a fresh enable. Plain `npm uninstall -g orcacompass` cannot revoke consent. Disable first if using npm directly.
+
+For a regular, writable global npm installation, the background worker reads npm's public release metadata and downloads the candidate and rollback tarballs directly from the official HTTPS registry. It rejects redirects, checks both SHA-512 digests, and uses npm offline with scripts disabled. The install subprocess runs in the cache directory with a private npm cache in staging. Read-only queries also check registry, proxy and CA policy in caller-selected user and global npmrc files. Installation retains user npmrc settings and removes case-insensitive `npm_config_*` overrides, `NODE_OPTIONS`, `NODE_PATH`, `NODE_TLS_REJECT_UNAUTHORIZED`, `OPENSSL_CONF` and `NODE_USE_ENV_PROXY`. These requests disclose package, version, request time and IP address. No ledger or configuration data is uploaded.
+
+The stable latest release must be newer than both installed and running versions, satisfy the Node engine range, be old enough, and have no deprecation notice. Unknown engine syntax leaves the release available for a manual update. The major must match, and before 1.0 the minor must match too. A reservation or recent ledger activity in the same profile delays installation. Ledgers in other profiles are invisible to this worker. The worker checks every 30 seconds for at most 30 minutes. It waits ten minutes after the triggering command and the ledger's last modification. A route still gathering usage, a dry run and an interactive setup can be active without updating that signal. A command starting during npm's in-place replacement can fail once and works when repeated after the swap.
+
+The swap is tested on Windows, macOS and Linux with Node 24. In those end-to-end tests it took 0.6 to 2.9 seconds. Of the commands started during it, 1 of 5 failed on macOS and on Linux, and up to 12 of 21 on Windows. Node 20 and nvm, fnm, mise and asdf were not tested.
+
+The waiter has its own lock in the same profile. Install locks heartbeat every 30 seconds. Five silent minutes (ten missed heartbeats) allow takeover even when a PID has been reused. The account gate also covers npx installers whose running package differs from the global target. After an interrupted swap, the next consenting worker checks the installed entry and can restore the verified previous tarball. If rollback fails, the account keeps the recovery journal's backup metadata. The notice gives an offline repair command when the previous tarball can still be verified, otherwise it gives the general npm repair command. An unreadable journal is moved aside and its path appears in `status --json`. If the CLI cannot start, run `npm install -g orcacompass@latest`.
+
+Turn automatic updates off before intentionally installing an older version. A worker observing a downgrade pauses and reports it until a manual upgrade or explicit enable. A locally built package installed from a tarball can be replaced like any other eligible release. Registry integrity verifies bytes against the listing and gives no assurance about the publisher's code.
+
+After the upgraded CLI passes its smoke test, the worker compares existing
+`orcacompass/SKILL.md` files in known account-level agent skills folders
+(including `~/.agents/skills` and `~/.claude/skills`) against the previous
+bundled file byte for byte. It replaces matching files locally. Shared links
+are resolved once per target, and targets outside those locations are refused.
+Custom agent homes and project folders require a manual refresh. The installed
+notice reports changed copies and refresh failures. The installer-owned
+`~/.agents/.skill-lock.json` retains its old hash until the next manual
+`orcacompass install --global --yes`, which refreshes the Skill and records
+the current hash. The version stamp used by `route` stays local.
+
 ## Example
 
 A hand-written config (illustrative):
@@ -233,7 +285,7 @@ shows a typical setup rather than the defaults. It limits routing to Claude,
 Codex and Cursor (`allowAgents`), pins Claude Sonnet for Daily and adds one tier
 override (treating `grok-4.7` as premium cost without changing its evidence).
 Remove the agent restriction, pin and override to keep automatic selection. The
-other keys it lists are at their defaults, and keys it omits (`effortPolicy`,
+other keys it lists (`update` included) are at their defaults, and keys it omits (`effortPolicy`,
 `placementsTtlHours`, `rejectionTtlHours`, `lastResortAgents`) keep theirs.
 :::
 
@@ -267,7 +319,17 @@ Metadata and model listings are read when the placement table is built (see
 ## Privacy
 
 OrcaCompass fetches the public evidence manifest and snapshot from this
-repository on GitHub without an API key. The optional `--tier-reason` is
+repository on GitHub without an API key. At most once per
+`update.checkIntervalHours` (24 hours by default), a background process asks
+the npm registry for the latest OrcaCompass release by running `npm view
+orcacompass dist-tags.latest`, so it uses your npm registry, proxy and
+certificate settings. The registry or mirror can see your IP address, the
+package name, the time and npm's user agent. With automatic installation
+enabled, the worker also requests release metadata and the candidate and
+rollback tarballs directly over HTTPS from the official npm registry. The
+tarball requests identify the versions. A caller-selected mirror, configured
+HTTP(S) proxy or custom certificate authority makes direct downloads ineligible. `orcacompass update-mode off`, or
+one of the [environment switches](#updates), turns it off. The optional `--tier-reason` is
 returned in command output and is not sent in these requests. Discovery reads
 machine metadata. Usage and configuration stay local. OrcaCompass collects no
 telemetry and calls no AI model. Background discovery commands run with stdin

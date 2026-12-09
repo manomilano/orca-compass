@@ -16,8 +16,9 @@ const temporary = mkdtempSync(join(tmpdir(), 'orcacompass package-'));
 function run(args, cwd = temporary) {
   const result = spawnSync(process.execPath, args, {
     cwd, encoding: 'utf8', timeout: 60_000, windowsHide: true,
-    // A parent publish preview must still create and install the temporary test package.
-    env: { ...process.env, npm_config_dry_run: 'false', ORCACOMPASS_HOME: join(temporary, 'home') },
+    // A parent publish preview must still create and install the temporary test package. The check stays
+    // offline: no background update check asks the registry.
+    env: { ...process.env, npm_config_dry_run: 'false', ORCACOMPASS_HOME: join(temporary, 'home'), ORCACOMPASS_UPDATE: 'off' },
   });
   assert.ifError(result.error);
   return result;
@@ -58,6 +59,11 @@ try {
   assert.equal(invalid.status, 1);
   assert.equal(invalid.stdout, '');
   assert.match(invalid.stderr, /unknown command: not-a-command/);
+  // Run as the entry point, main() starts while the module loads: the update commands must work there too.
+  const updateMode = run([entry, 'update-mode', '--json']);
+  assert.equal(updateMode.status, 0, updateMode.stderr);
+  assert.equal(JSON.parse(updateMode.stdout).mode, 'off');
+  assert.equal(JSON.parse(updateMode.stdout).source, 'environment');
   const evidence = JSON.parse(readFileSync(join(packageRoot, 'data', 'evidence-snapshot.json'), 'utf8'));
   assert.ok(evidence.models.length > 0, 'Evidence snapshot must contain bundled models');
   const evidenceManifest = JSON.parse(readFileSync(join(packageRoot, 'data', 'evidence-manifest.json'), 'utf8'));
