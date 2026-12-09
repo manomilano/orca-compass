@@ -13,10 +13,10 @@
  * bars follow the real rule (docs/tiers-and-routing.md, "Ranking eligible routes"): a job goes
  * to the subscription with the most room, and a routed worker takes a share of it. So the bar
  * that was just picked grows, and the next job goes to another one. A share stays on its bar
- * after the worker is done, as used quota does; a bar starts over only after its second job,
- * when the loop comes round to it again. The windows are taken to be equally far along, which
- * makes the shortest bar the one with the most room. A share is drawn far larger than the 1.5
- * to 2.5 points a worker reserves.
+ * after the worker is done, as used quota does. Only when all six jobs are routed does the
+ * picture rest: the last workers finish, the three bars fall back together, and it starts
+ * again. The windows are taken to be equally far along, which makes the shortest bar the one
+ * with the most room. A share is drawn far larger than the 1.5 to 2.5 points a worker reserves.
  *
  * Two colours carry the two halves of the request through the picture: blue for the split
  * into workers, gold for what OrcaCompass picks.
@@ -65,13 +65,15 @@ const meters = [
 ].map((meter, i) => ({
   ...meter,
   x: BOX.x + i * (METER.width + METER.gap),
-  fill: (meter.used / 100) * METER.width,
+  /** The bar at its longest, after both of its jobs, and the two shorter stages as shares of that. */
+  full: ((meter.used + 2 * METER.hold) / 100) * METER.width,
+  one: (meter.used + METER.hold) / (meter.used + 2 * METER.hold),
+  base: meter.used / (meter.used + 2 * METER.hold),
 }))
 
 /**
- * In the order they are routed. The CSS timing below is written for exactly six. Each
- * subscription takes every third job: its first three places down, its second three places
- * later.
+ * In the order they are routed. The CSS timing below is written for exactly six, and for each
+ * subscription taking every third job: meter `n` grows with jobs `n` and `n + 3`.
  */
 const workers = [
   { job: 'Build the physics engine', agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' },
@@ -82,23 +84,11 @@ const workers = [
   { job: 'Add keyboard controls', agent: 'cursor', model: 'grok-4.7-medium', effort: null },
 ].map((worker, i) => {
   const y = 289 + (i % SLOTS) * 58
-  const meter = meters.find((m) => m.agent === worker.agent)!
-  /** How many shares this subscription has taken once this job is routed: one, then two. */
-  const shares = Math.floor(i / SLOTS) + 1
-  const taken = meter.used + shares * METER.hold
   const pick = worker.effort ? `${worker.model} · ${worker.effort}` : worker.model
   const route = `${worker.agent} · ${pick}`
   return {
     ...worker,
     y,
-    /** The subscription's bar from this job on: its place, its length, and where it grows from and falls back to. */
-    bar: {
-      x: meter.x,
-      width: (taken / 100) * METER.width,
-      second: shares === 2,
-      from: (taken - METER.hold) / taken,
-      base: meter.used / taken,
-    },
     pick,
     pickWidth: pick.length * 11.5 * MONO,
     route,
@@ -164,8 +154,9 @@ const label =
     <path v-for="slot in slots" :key="`line-${slot.job}`" class="flow__line" :d="slot.launch" />
 
     <!-- One round per worker: ask, answer, launch -->
-    <g v-for="(worker, i) in workers" :key="worker.job" :style="{ '--i': i }">
-      <path class="flow__trail" :d="worker.launch" pathLength="1" />
+    <g v-for="(worker, i) in workers" :key="worker.job" :class="{ 'flow__curtain': i >= SLOTS }" :style="{ '--i': i }">
+      <circle class="flow__pulse" :cx="compass.x" :cy="compass.y" :r="compass.r" />
+      <path class="flow__trail" :class="{ 'flow__trail--last': i >= SLOTS }" :d="worker.launch" pathLength="1" />
       <circle class="flow__dot flow__dot--ask" :style="{ offsetPath: `path('${ASK}')` }" r="5.5" />
       <circle class="flow__dot flow__dot--answer" :style="{ offsetPath: `path('${ANSWER}')` }" r="5.5" />
       <circle class="flow__dot flow__dot--launch" :style="{ offsetPath: `path('${worker.launch}')` }" r="5.5" />
@@ -183,35 +174,32 @@ const label =
 
     <!-- OrcaCompass -->
     <text class="flow__heading" :x="compass.x" y="104" text-anchor="middle">OrcaCompass</text>
-    <circle class="flow__pulse" :cx="compass.x" :cy="compass.y" :r="compass.r" />
     <image :href="compass.art" :x="compass.x - compass.r" :y="compass.y - compass.r" :width="compass.r * 2" :height="compass.r * 2" clip-path="url(#flow-clip-compass)" preserveAspectRatio="xMidYMid slice" />
     <circle class="flow__ring" :cx="compass.x" :cy="compass.y" :r="compass.r" />
 
     <!-- Usage limits: one bar per subscription, in its maker's colour -->
     <text class="flow__heading" :x="BOX.x" y="205">Usage limits</text>
-    <g v-for="meter in meters" :key="`meter-${meter.agent}`">
+    <g v-for="(meter, n) in meters" :key="`meter-${meter.agent}`">
       <rect class="flow__meter" :x="meter.x" :y="METER.y" :width="METER.width" :height="METER.height" rx="1" />
-      <rect class="flow__used" :class="`flow__used--${meter.agent}`" :x="meter.x" :y="METER.y" :width="meter.fill" :height="METER.height" rx="1" />
+      <!-- Drawn at its longest and scaled down, so one bar can grow twice and fall back once -->
+      <rect
+        class="flow__used"
+        :class="[`flow__used--${meter.agent}`, `flow__used--${n}`]"
+        :style="{ '--one': meter.one, '--base': meter.base }"
+        :x="meter.x"
+        :y="METER.y"
+        :width="meter.full"
+        :height="METER.height"
+        rx="1"
+      />
     </g>
-    <!-- The same bar, longer by one share per job routed to that subscription -->
-    <rect
-      v-for="(worker, i) in workers"
-      :key="`hold-${worker.job}`"
-      class="flow__used flow__hold"
-      :class="[`flow__used--${worker.agent}`, { 'flow__hold--second': worker.bar.second, 'flow__later': i >= SLOTS }]"
-      :style="{ '--i': i, '--from': worker.bar.from, '--base': worker.bar.base }"
-      :x="worker.bar.x"
-      :y="METER.y"
-      :width="worker.bar.width"
-      :height="METER.height"
-      rx="1"
-    />
 
     <!-- Workers -->
     <text class="flow__heading flow__heading--split" :x="BOX.x" y="250">Orca workers</text>
     <text class="flow__command" x="438" y="250" text-anchor="end">orca orchestration worker-start</text>
     <rect v-for="slot in slots" :key="`slot-${slot.job}`" class="flow__slot" :x="BOX.x" :y="slot.y - 25" :width="BOX.width" height="50" rx="2" />
-    <g v-for="(worker, i) in workers" :key="`worker-${worker.job}`" class="flow__worker" :class="{ 'flow__later': i >= SLOTS }" :style="{ '--i': i }">
+    <g v-for="(worker, i) in workers" :key="`worker-${worker.job}`" :class="{ 'flow__curtain': i >= SLOTS }">
+    <g class="flow__worker" :class="{ 'flow__later': i >= SLOTS, 'flow__worker--last': i >= SLOTS }" :style="{ '--i': i }">
       <rect class="flow__box flow__box--split" :x="BOX.x" :y="worker.y - 25" :width="BOX.width" height="50" rx="2" />
       <text class="flow__job" :x="BOX.x + 14" :y="worker.y - 10">{{ worker.job }}</text>
       <rect class="flow__mark flow__mark--pick" :x="BOX.x + 10" :y="worker.y + 2" :width="worker.routeWidth + 8" height="17" rx="2" />
@@ -229,15 +217,16 @@ const label =
       />
       <text class="flow__state" x="377" :y="worker.y">running</text>
     </g>
+    </g>
     <text class="flow__command" x="438" y="443" text-anchor="end">Illustrative routes and usage</text>
   </svg>
 </template>
 
 <style scoped>
 .flow {
-  /* One job is routed every step; the loop is six steps, one per job. */
+  /* One job is routed every step: six steps of jobs, then a rest of a step and a half. */
   --flow-step: 4s;
-  --flow-loop: calc(var(--flow-step) * 6);
+  --flow-loop: calc(var(--flow-step) * 7.5);
   /* Lines and frames; the highlights behind text are fixed so ink stays readable on them. */
   --flow-split: var(--oc-color-link);
   --flow-pick: var(--oc-color-route);
@@ -280,11 +269,18 @@ const label =
 
 .flow__meter { fill: none; stroke: var(--oc-color-text-subtle); stroke-width: 1.25; }
 /* Fixed maker colours: Anthropic orange, OpenAI blue, Cursor black. The edge keeps black visible on a dark page. */
-.flow__used { stroke: var(--oc-color-text-subtle); stroke-width: 1.25; }
+/* Without motion the bars show one share each, for the three workers of the finished picture. */
+.flow__used {
+  stroke: var(--oc-color-text-subtle);
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+  transform-box: fill-box;
+  transform-origin: left center;
+  transform: scaleX(var(--one));
+}
 .flow__used--claude { fill: #d97757; }
 .flow__used--codex { fill: #2f6fed; }
 .flow__used--cursor { fill: #0b0b0b; }
-.flow__hold { transform-box: fill-box; transform-origin: left center; vector-effect: non-scaling-stroke; }
 
 .flow__slot { fill: none; stroke: var(--oc-color-text-subtle); stroke-width: 1.25; stroke-dasharray: 4 4; opacity: 0.55; }
 .flow .flow__job { font: 600 13.5px var(--oc-font-text); }
@@ -294,22 +290,29 @@ const label =
 .flow .flow__state { font: 700 11px var(--oc-font-mono); }
 
 /*
- * Each job runs the same 24 s loop, starting one 4 s step after the job before it. In its
- * first step it is asked about, answered and launched; its worker then stays up for two more
- * steps and fades as the other job of its slot is asked about. Everything above is the
- * finished picture, which is what a reader who prefers reduced motion sees.
+ * One loop is 30 s. Each job runs it on its own clock, starting one 4 s step after the job
+ * before it: in its first step it is asked about, answered and launched. A worker of the first
+ * three jobs stays up for two more steps and leaves as the other job of its slot is asked
+ * about. The last three stay until the rest at the end, when they leave together and the bars
+ * fall back, so every loop starts from the same empty picture. Everything above is the finished
+ * picture, which is what a reader who prefers reduced motion sees.
  */
 @media (prefers-reduced-motion: no-preference) {
-  .flow__trail, .flow__dot, .flow__ask, .flow__answer, .flow__worker, .flow__hold {
+  .flow__trail, .flow__dot, .flow__ask, .flow__answer, .flow__worker, .flow__pulse {
     animation: var(--flow-loop) linear calc(var(--i) * var(--flow-step)) infinite backwards;
   }
-  .flow__hold { animation-name: flow-hold; }
-  .flow__hold--second { animation-name: flow-hold-second; }
   .flow__trail { animation-name: flow-trail; }
+  .flow__trail--last { animation-name: flow-trail-last; }
   .flow__ask { animation-name: flow-ask; }
   .flow__answer { animation-name: flow-answer; }
   .flow__worker { animation-name: flow-worker; }
-  .flow__pulse { animation: flow-pulse var(--flow-step) ease-out infinite; }
+  .flow__worker--last { animation-name: flow-worker-last; }
+  .flow__pulse { animation-name: flow-pulse; }
+  /* On the loop's own clock, not a job's: the rest at the end is one moment for all of them. */
+  .flow__curtain { animation: flow-curtain var(--flow-loop) linear infinite; }
+  .flow__used--0 { animation: flow-used-0 var(--flow-loop) linear infinite; }
+  .flow__used--1 { animation: flow-used-1 var(--flow-loop) linear infinite; }
+  .flow__used--2 { animation: flow-used-2 var(--flow-loop) linear infinite; }
   .flow__busy { animation: flow-busy 1.2s ease-in-out calc(var(--wave) * 0.12s) infinite; }
   @supports (offset-path: path('M0,0')) {
     .flow__dot--ask { animation-name: flow-dot-ask; }
@@ -320,63 +323,82 @@ const label =
 
 @keyframes flow-dot-ask {
   0% { offset-distance: 0%; opacity: 0; }
-  0.5%, 3.5% { opacity: 1; }
-  4%, 100% { offset-distance: 100%; opacity: 0; }
+  0.4%, 2.8% { opacity: 1; }
+  3.2%, 100% { offset-distance: 100%; opacity: 0; }
 }
 @keyframes flow-dot-answer {
-  0%, 6.25% { offset-distance: 0%; opacity: 0; }
-  6.75%, 9.5% { opacity: 1; }
-  10%, 100% { offset-distance: 100%; opacity: 0; }
+  0%, 5% { offset-distance: 0%; opacity: 0; }
+  5.4%, 7.6% { opacity: 1; }
+  8%, 100% { offset-distance: 100%; opacity: 0; }
 }
 @keyframes flow-dot-launch {
-  0%, 10% { offset-distance: 0%; opacity: 0; }
-  10.5%, 13.5% { opacity: 1; }
-  14%, 100% { offset-distance: 100%; opacity: 0; }
+  0%, 8% { offset-distance: 0%; opacity: 0; }
+  8.4%, 10.8% { opacity: 1; }
+  11.2%, 100% { offset-distance: 100%; opacity: 0; }
 }
 @keyframes flow-ask {
-  0%, 10.5%, 100% { opacity: 0; }
-  1%, 9% { opacity: 1; }
+  0%, 8.4%, 100% { opacity: 0; }
+  0.8%, 7.2% { opacity: 1; }
 }
 @keyframes flow-answer {
-  0%, 6%, 16.5%, 100% { opacity: 0; }
-  7%, 15% { opacity: 1; }
+  0%, 4.8%, 13.2%, 100% { opacity: 0; }
+  5.6%, 12% { opacity: 1; }
+}
+/* OrcaCompass weighs the job between the question and the answer. */
+@keyframes flow-pulse {
+  0%, 2.9% { opacity: 0; transform: scale(1); }
+  3.5% { opacity: 0.9; transform: scale(1); }
+  5.3%, 100% { opacity: 0; transform: scale(1.35); }
 }
 @keyframes flow-trail {
-  0%, 10% { stroke-dashoffset: 1; opacity: 1; }
-  14%, 46% { stroke-dashoffset: 0; opacity: 1; }
-  50%, 100% { stroke-dashoffset: 0; opacity: 0; }
-}
-/*
- * A bar grows by one share as each answer arrives and keeps it. It falls back to where it began
- * only after its second job, half a loop after the first, just before the loop asks it again.
- * The first share's bar lies under the second's and falls with it, so nothing shows through.
- */
-@keyframes flow-hold {
-  0%, 7% { opacity: 0; transform: scaleX(var(--from)); }
-  7.1% { opacity: 1; transform: scaleX(var(--from)); }
-  9.5%, 96% { opacity: 1; transform: scaleX(1); }
-  99.5% { opacity: 1; transform: scaleX(var(--base)); }
-  100% { opacity: 0; transform: scaleX(var(--base)); }
-}
-@keyframes flow-hold-second {
-  0%, 7% { opacity: 0; transform: scaleX(var(--from)); }
-  7.1% { opacity: 1; transform: scaleX(var(--from)); }
-  9.5%, 46% { opacity: 1; transform: scaleX(1); }
-  49.5% { opacity: 1; transform: scaleX(var(--base)); }
-  50%, 100% { opacity: 0; transform: scaleX(var(--base)); }
+  0%, 8% { stroke-dashoffset: 1; opacity: 1; }
+  11.2%, 36.8% { stroke-dashoffset: 0; opacity: 1; }
+  40%, 100% { stroke-dashoffset: 0; opacity: 0; }
 }
 @keyframes flow-worker {
-  0%, 13%, 50%, 100% { opacity: 0; }
-  15%, 46% { opacity: 1; }
+  0%, 10.4%, 40%, 100% { opacity: 0; }
+  12%, 36.8% { opacity: 1; }
+}
+/* The last three have no job waiting for their slot; the curtain below ends them together. */
+@keyframes flow-trail-last {
+  0%, 8% { stroke-dashoffset: 1; opacity: 1; }
+  11.2%, 53.3% { stroke-dashoffset: 0; opacity: 1; }
+  55%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes flow-worker-last {
+  0%, 10.4%, 55%, 100% { opacity: 0; }
+  12%, 53.3% { opacity: 1; }
+}
+/* Open from the fourth job (12 s) until the rest (26.5 s), then closed across the restart. */
+@keyframes flow-curtain {
+  0%, 40% { opacity: 0; }
+  40.1%, 88.3% { opacity: 1; }
+  91.7%, 100% { opacity: 0; }
+}
+/*
+ * A bar grows by one share as each of its two answers arrives (1.7 s into jobs n and n + 3)
+ * and keeps both. All three fall back together in the rest, from 27 s to 28.8 s.
+ */
+@keyframes flow-used-0 {
+  0%, 5.6% { transform: scaleX(var(--base)); }
+  7.6%, 45.6% { transform: scaleX(var(--one)); }
+  47.6%, 90% { transform: scaleX(1); }
+  96%, 100% { transform: scaleX(var(--base)); }
+}
+@keyframes flow-used-1 {
+  0%, 18.9% { transform: scaleX(var(--base)); }
+  20.9%, 58.9% { transform: scaleX(var(--one)); }
+  60.9%, 90% { transform: scaleX(1); }
+  96%, 100% { transform: scaleX(var(--base)); }
+}
+@keyframes flow-used-2 {
+  0%, 32.3% { transform: scaleX(var(--base)); }
+  34.3%, 72.3% { transform: scaleX(var(--one)); }
+  74.3%, 90% { transform: scaleX(1); }
+  96%, 100% { transform: scaleX(var(--base)); }
 }
 @keyframes flow-busy {
   0%, 100% { opacity: 0.2; }
   40% { opacity: 1; }
-}
-/* OrcaCompass weighs the job between the question and the answer. */
-@keyframes flow-pulse {
-  0%, 22% { opacity: 0; transform: scale(1); }
-  26% { opacity: 0.9; transform: scale(1); }
-  40%, 100% { opacity: 0; transform: scale(1.35); }
 }
 </style>
