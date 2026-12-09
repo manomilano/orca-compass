@@ -51,7 +51,7 @@ as an Agent Skill backed by a small TypeScript CLI.
    elevated risk, or lower the requirements.
 
 ```sh
-orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --json
+orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --json
 orcacompass ranking --axis coding  # evidence view
 orcacompass tiers                  # cost-tier view
 ```

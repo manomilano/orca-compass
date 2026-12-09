@@ -190,7 +190,7 @@ with a warning; `riskThresholds` and `reservations` take their place.
 
 `effortPolicy` maps each [effort demand](effort.md#effort-demand) to an effort:
 
-| Policy | low | moderate | high | exceptional |
+| Policy | low | mid | high | top |
 | --- | --- | --- | --- | --- |
 | `efficient` | low | low | medium | high |
 | `balanced` | low | medium | high | xhigh |
@@ -278,7 +278,7 @@ This config:
 - prefers Codex for everyday jobs while its usage, with reserved workers and
   one more, stays below 95% on every quota it draws on;
 - treats a local Gemma model as economy cost;
-- gives high as well as exceptional demand `xhigh`.
+- gives high as well as top demand `xhigh`.
 
 ::: details The shipped config.example.json
 [`config.example.json`](https://github.com/manomilano/orca-compass/blob/main/config.example.json)

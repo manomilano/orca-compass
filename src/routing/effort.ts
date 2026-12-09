@@ -1,4 +1,4 @@
-import type { Demand, Effort, EffortPolicy } from '../types.js';
+import { DEMANDS, type Demand, type Effort, type EffortPolicy } from '../types.js';
 
 export const EFFORT_LADDER: readonly Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -16,14 +16,22 @@ export function snapEffort(target: Effort, supported: Effort[]): Effort | null {
 
 /**
  * Effort per effort demand. A starting heuristic, not a measured optimum: `balanced` gives each demand its
- * own effort, low to xhigh; `quality` also gives high work xhigh; `efficient` saves effort on moderate and high
- * work and keeps exceptional work at high. Nothing maps to max; that takes an explicit --effort.
+ * own effort, low to xhigh; `quality` also gives high work xhigh; `efficient` saves effort on mid and high
+ * work and keeps top work at high. Nothing maps to max; that takes an explicit --effort.
  */
 export const DEMAND_EFFORT: Record<EffortPolicy, Record<Demand, Effort>> = {
-  efficient: { low: 'low', moderate: 'low', high: 'medium', exceptional: 'high' },
-  balanced: { low: 'low', moderate: 'medium', high: 'high', exceptional: 'xhigh' },
-  quality: { low: 'low', moderate: 'medium', high: 'xhigh', exceptional: 'xhigh' },
+  efficient: { low: 'low', mid: 'low', high: 'medium', top: 'high' },
+  balanced: { low: 'low', mid: 'medium', high: 'high', top: 'xhigh' },
+  quality: { low: 'low', mid: 'medium', high: 'xhigh', top: 'xhigh' },
 };
+
+/** Accepts the earlier names "moderate" (mid) and "exceptional" (top), which Skills installed before the rename still send. */
+export function parseDemand(s: string): Demand | undefined {
+  const v = s.trim().toLowerCase();
+  if (v === 'moderate') return 'mid';
+  if (v === 'exceptional') return 'top';
+  return (DEMANDS as readonly string[]).includes(v) ? (v as Demand) : undefined;
+}
 
 /** Accepts provider spellings such as "extra-high". "ultra" (Codex auto-delegation) is not an effort. */
 export function parseEffort(s: string): Effort | undefined {

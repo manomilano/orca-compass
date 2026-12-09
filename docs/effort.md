@@ -58,14 +58,18 @@ checks available for this job?
 | Demand | The job | Typical work |
 | --- | --- | --- |
 | `low` | The approach is known, decisions are mechanical, and little independent reasoning or verification is needed | Rename, formatting, routine dependency bump, boilerplate, a straightforward step of a written plan |
-| `moderate` | The approach is mostly clear but requires local decisions, analysis, or routine investigation | A feature following an existing pattern, a bug whose cause is localized by the error, tests for known behaviour |
+| `mid` | The approach is mostly clear but requires local decisions, analysis, or routine investigation | A feature following an existing pattern, a bug whose cause is localized by the error, tests for known behaviour |
 | `high` | Finding or validating the right approach requires substantial investigation, non-obvious deductions, or resolving competing constraints | An unexplained bug with no repro, a subtle race, a migration plan with real trade-offs, a refactor with an invariant that is hard to preserve or verify |
-| `exceptional` | The job requires unusually deep reasoning, extensive exploration of competing explanations or solutions, or resolving complex interacting uncertainties beyond a normal `high` attempt | Tracing intermittent corruption across services with conflicting evidence, designing a novel security boundary with subtle failure modes |
+| `top` | The job requires unusually deep reasoning, extensive exploration of competing explanations or solutions, or resolving complex interacting uncertainties beyond a normal `high` attempt | Tracing intermittent corruption across services with conflicting evidence, designing a novel security boundary with subtle failure modes |
+
+On the command line, `--demand` is case-insensitive and accepts the earlier
+names `moderate` and `exceptional` as aliases of `mid` and `top`; the route
+reports the current name.
 
 Between two adjacent levels, the orchestrator prefers the lower unless deeper
 reasoning would materially improve the solution or its validation, and falls
-back to `moderate` only when the task description is too sparse to rate. Most
-jobs are `low` or `moderate`; `exceptional` is rare. Good tests reduce
+back to `mid` only when the task description is too sparse to rate. Most
+jobs are `low` or `mid`; `top` is rare. Good tests reduce
 verification uncertainty, not necessarily the reasoning needed to find a
 solution. A job that is only partly hard is split when practical and its parts
 rated separately. After a failed attempt the orchestrator reassesses first: it
@@ -89,16 +93,16 @@ more thinking.
 | Demand | `efficient` | `balanced` (default) | `quality` |
 | --- | --- | --- | --- |
 | `low` | `low` | `low` | `low` |
-| `moderate` | `low` | `medium` | `medium` |
+| `mid` | `low` | `medium` | `medium` |
 | `high` | `medium` | `high` | `xhigh` |
-| `exceptional` | `high` | `xhigh` | `xhigh` |
+| `top` | `high` | `xhigh` | `xhigh` |
 
 ::: tip
 No policy maps to `max`; that takes an explicit `--effort max`. The mapping is
 a starting heuristic, not a measured optimum: `balanced` gives each demand its
 own effort, `low` to `xhigh`; `quality` also gives high work `xhigh`;
-`efficient` saves effort on moderate and high work and keeps exceptional work
-at `high`. Measuring it is on the [roadmap](roadmap.md).
+`efficient` saves effort on `mid` and `high` work and keeps `top` work at
+`high`. Measuring it is on the [roadmap](roadmap.md).
 :::
 
 ## Checking the target against the model
@@ -190,7 +194,7 @@ naming a specific effort variant in a tier preference
 `--use <agent>/<variant-id>` launches and reserves that variant's encoded
 effort instead of the planned one. The effort reason reads, for example,
 `effort: high, encoded in the model id named by your preference; medium wanted
-from moderate effort demand (balanced policy)` (or `named by --use`). If a
+from mid effort demand (balanced policy)` (or `named by --use`). If a
 preferred variant's encoded effort conflicts with an explicit `--effort` or
 falls below a `--demand`, the preference is skipped with a warning and the
 model can still route automatically at the planned effort.
@@ -230,7 +234,7 @@ model can still route automatically at the planned effort.
 ```json
 "effort": {
   "source": "demand",
-  "demand": "moderate",
+  "demand": "mid",
   "policy": "balanced",
   "target": "medium",
   "resolved": "high",
@@ -256,8 +260,8 @@ model can still route automatically at the planned effort.
 
 ```sh
 # everyday feature, a few local choices
-orcacompass route --tier daily --demand moderate
-#   effort: medium from moderate effort demand (balanced policy), passed as --effort
+orcacompass route --tier daily --demand mid
+#   effort: medium from mid effort demand (balanced policy), passed as --effort
 
 # bulk rename across many files: cheap model, little thinking
 orcacompass route --tier light --demand low

@@ -9,6 +9,7 @@ import { EVIDENCE_MANIFEST_URL } from '../src/evidence/source.js';
 import type { Runner } from '../src/system/run.js';
 import { main, type MainDeps } from '../src/cli.js';
 import { DEFAULT_CONFIG } from '../src/config.js';
+import { DEMAND_EFFORT } from '../src/routing/effort.js';
 import { VERSION } from '../src/version.js';
 import { configPath } from '../src/paths.js';
 
@@ -246,6 +247,30 @@ describe('route', () => {
     expect(await main(['launch'], io, deps)).toBe(1);
     expect(await main([], io, deps)).toBe(1);
     expect(stdout).toEqual([]);
+  });
+
+  it.each([
+    ['low', 'low'], ['mid', 'mid'], ['high', 'high'], ['top', 'top'], ['MID', 'mid'], [' Top ', 'top'],
+    // The names before the rename, which a Skill installed then still sends.
+    ['moderate', 'mid'], ['exceptional', 'top'], ['Moderate', 'mid'], ['EXCEPTIONAL', 'top'],
+  ] as const)('reads --demand %s as the %s demand', async (given, demand) => {
+    expect(await main(['route', '--tier', 'daily', '--agent', 'claude', '--demand', given, '--dry-run', '--json'], io, deps)).toBe(0);
+    const d = JSON.parse(out());
+    expect(d.status).toBe('ok');
+    expect(d.effort).toMatchObject({ source: 'demand', demand, policy: 'balanced', target: DEMAND_EFFORT.balanced[demand] });
+    expect(d.reasons.join('\n')).toContain(`from ${demand} effort demand (balanced policy)`);
+  });
+
+  it.each(['medium', 'min', 'xhigh', 'frontier', 'bogus', ''])('rejects --demand "%s" and names the four demands', async (given) => {
+    expect(await main(['route', '--tier', 'daily', '--demand', given], io, deps)).toBe(1);
+    expect(err()).toContain(`unknown demand "${given}" (expected low, mid, high, top)`);
+    expect(err()).not.toMatch(/moderate|exceptional/);
+    expect(stdout).toEqual([]);
+  });
+
+  it('lists the four demands in the help text', async () => {
+    expect(await main(['--help'], io, deps)).toBe(0);
+    expect(out()).toContain('[--demand <low|mid|high|top>]');
   });
 
   it('still answers with low confidence when Orca is not reachable', async () => {

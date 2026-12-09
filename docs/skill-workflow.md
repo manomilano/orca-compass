@@ -82,10 +82,10 @@ tier for `top`; use `--need`.
 
 Rate effort demand independently, by how much reasoning a correct solution
 needs and how hard an incorrect one is to detect with the job's checks: `low`
-for a known approach with mechanical decisions, `moderate` for a mostly clear
+for a known approach with mechanical decisions, `mid` for a mostly clear
 approach with local decisions or routine investigation, `high` when finding or
 validating the approach takes substantial investigation or competing
-constraints, and `exceptional` for unusually deep reasoning beyond a normal
+constraints, and `top` for unusually deep reasoning beyond a normal
 `high` attempt. Between adjacent levels, prefer the lower unless deeper
 reasoning would materially help. After a failure, reassess before raising the
 demand or the need. A rename across fifty files can be `low`; a subtle race in
@@ -101,7 +101,7 @@ Full need, tier and demand tables:
 One call per worker:
 
 ```sh
-orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --tier-reason "Multi-file change with tests and routine judgement." --json
+orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --json
 ```
 
 Options the orchestrator may add:

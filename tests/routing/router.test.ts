@@ -388,19 +388,19 @@ describe('route with synthetic usage', () => {
     const models = [gemini('gemini-4-carbon', ['low', 'medium', 'high'], shared), gemini('gemini-4-neon', ['low', 'medium', 'high', 'xhigh'], shared)];
     const e = onlyModels(placed(withCursorModels(env, models, 0.1), { snapshot }), 'cursor', ['gemini-4-carbon', 'gemini-4-neon']);
     const req = { needs: { coding: 'mid', agentic: 'mid', reasoning: 'mid' } as const, agents: ['cursor'] };
-    const exceptional = route({ ...req, demand: 'exceptional' }, e, DEFAULT_CONFIG);
-    expect(exceptional.route?.model).toBe('gemini-4-neon-xhigh');
-    expect(exceptional.effort).toMatchObject({ target: 'xhigh', resolved: 'xhigh', adjusted: false });
+    const top = route({ ...req, demand: 'top' }, e, DEFAULT_CONFIG);
+    expect(top.route?.model).toBe('gemini-4-neon-xhigh');
+    expect(top.effort).toMatchObject({ target: 'xhigh', resolved: 'xhigh', adjusted: false });
     // Carbon is not a runner-up at a lower effort: it is out, with the reason.
-    expect(exceptional.alternatives).toEqual([]);
-    expect(exceptional.skipped).toContainEqual({ agent: 'cursor', model: 'gemini-4-carbon', reason: 'highest effort high is below xhigh (low/medium/high)' });
-    expect(exceptional.reasons.join('\n')).toContain('eligible routes: 1 across all cost tiers');
+    expect(top.alternatives).toEqual([]);
+    expect(top.skipped).toContainEqual({ agent: 'cursor', model: 'gemini-4-carbon', reason: 'highest effort high is below xhigh (low/medium/high)' });
+    expect(top.reasons.join('\n')).toContain('eligible routes: 1 across all cost tiers');
     // When both can apply the target, the cheaper one takes it.
     expect(route({ ...req, demand: 'high' }, e, DEFAULT_CONFIG).route?.model).toBe('gemini-4-carbon-high');
     // Alone, Carbon is not downgraded to high: the Orchestrator decides.
-    const alone = route({ ...req, demand: 'exceptional' }, onlyModels(e, 'cursor', ['gemini-4-carbon']), DEFAULT_CONFIG);
+    const alone = route({ ...req, demand: 'top' }, onlyModels(e, 'cursor', ['gemini-4-carbon']), DEFAULT_CONFIG);
     expect(alone).toMatchObject({ status: 'decide', options: { wait: null, use: [], lower: [{ model: 'gemini-4-carbon-high', shortfall: 'highest effort high is below xhigh (low/medium/high)' }] } });
-    expect(alone.reasons[0]).toBe('no route that covers the job can apply effort xhigh (exceptional demand)');
+    expect(alone.reasons[0]).toBe('no route that covers the job can apply effort xhigh (top demand)');
     // An explicit lower demand makes it eligible again.
     expect(route({ ...req, demand: 'high' }, onlyModels(e, 'cursor', ['gemini-4-carbon']), DEFAULT_CONFIG).route?.model).toBe('gemini-4-carbon-high');
   });
@@ -593,11 +593,11 @@ describe('route with synthetic usage', () => {
     expect(light.effort).toMatchObject({ source: 'demand', demand: 'high', policy: 'balanced', target: 'high', resolved: 'high', applied: 'flag' });
     expect(light.reasons).toContain('effort: high from high effort demand (balanced policy), passed as --effort');
     expect(c({ tier: 'frontier', demand: 'low' }).effort).toMatchObject({ target: 'low', resolved: 'low' });
-    expect(c({ tier: 'daily', demand: 'exceptional' }).route?.effort).toBe('xhigh');
+    expect(c({ tier: 'daily', demand: 'top' }).route?.effort).toBe('xhigh');
     const quality: Config = { ...DEFAULT_CONFIG, effortPolicy: 'quality' };
     expect(c({ tier: 'daily', demand: 'high' }, quality).route?.effort).toBe('xhigh');
     const efficient: Config = { ...DEFAULT_CONFIG, effortPolicy: 'efficient' };
-    expect(c({ tier: 'daily', demand: 'exceptional' }, efficient).route?.effort).toBe('high');
+    expect(c({ tier: 'daily', demand: 'top' }, efficient).route?.effort).toBe('high');
     expect(c({ tier: 'daily', demand: 'low' }, quality).route?.effort).toBe('low');
     // An explicit effort wins over the demand.
     expect(c({ tier: 'daily', demand: 'low', effort: 'high' }).effort).toMatchObject({ source: 'explicit', target: 'high' });
@@ -624,16 +624,16 @@ describe('route with synthetic usage', () => {
     });
     const lowHigh = withEfforts(['low', 'high'], 'high');
     // medium is not offered: high satisfies it, low would not.
-    const d = route({ tier: 'daily', agents: claude, demand: 'moderate' }, lowHigh, DEFAULT_CONFIG);
+    const d = route({ tier: 'daily', agents: claude, demand: 'mid' }, lowHigh, DEFAULT_CONFIG);
     expect(d.route?.effort).toBe('high');
     expect(d.effort).toMatchObject({ target: 'medium', resolved: 'high', adjusted: true, supportSource: 'provider', providerDefault: 'high' });
-    expect(d.reasons).toContain('effort: high from moderate effort demand (balanced policy) (medium not offered, next higher supported), passed as --effort');
+    expect(d.reasons).toContain('effort: high from mid effort demand (balanced policy) (medium not offered, next higher supported), passed as --effort');
     // A tier default is a preference, not a demand: with nothing at or above it, the nearest level is used.
     const onlyLow = route({ tier: 'daily', agents: claude }, withEfforts(['low']), DEFAULT_CONFIG);
     expect(onlyLow.effort).toMatchObject({ source: 'tier-default', target: 'medium', resolved: 'low', adjusted: true });
     expect(onlyLow.reasons).toContain('effort: low from tier default (medium not offered, nearest supported), passed as --effort');
-    // The same model does not satisfy a moderate demand.
-    expect(route({ tier: 'daily', agents: claude, demand: 'moderate' }, withEfforts(['low']), DEFAULT_CONFIG)).toMatchObject({
+    // The same model does not satisfy a mid demand.
+    expect(route({ tier: 'daily', agents: claude, demand: 'mid' }, withEfforts(['low']), DEFAULT_CONFIG)).toMatchObject({
       status: 'decide', options: { lower: [{ shortfall: 'highest effort low is below medium (low)' }] },
     });
     // An agent that sets the effort itself satisfies a demand up to its reported default.
@@ -643,12 +643,12 @@ describe('route with synthetic usage', () => {
     expect(unset.effort).toMatchObject({ resolved: null, applied: 'provider-default' });
     expect(unset.reasons).toContain('effort: not set, claude uses its own default (high); medium wanted from tier default');
     expect(route({ tier: 'daily', agents: claude, demand: 'high' }, own, DEFAULT_CONFIG).status).toBe('ok');
-    expect(route({ tier: 'daily', agents: claude, demand: 'exceptional' }, own, DEFAULT_CONFIG).options!.lower[0].shortfall)
+    expect(route({ tier: 'daily', agents: claude, demand: 'top' }, own, DEFAULT_CONFIG).options!.lower[0].shortfall)
       .toBe('effort cannot be set (claude decides, default high); xhigh needed');
     // With no default reported it can be trusted with the lowest demand only.
     const unknown = withEfforts([]);
     expect(route({ tier: 'daily', agents: claude, demand: 'low' }, unknown, DEFAULT_CONFIG).status).toBe('ok');
-    expect(route({ tier: 'daily', agents: claude, demand: 'moderate' }, unknown, DEFAULT_CONFIG).options!.lower[0].shortfall)
+    expect(route({ tier: 'daily', agents: claude, demand: 'mid' }, unknown, DEFAULT_CONFIG).options!.lower[0].shortfall)
       .toBe('effort cannot be set (claude decides, default not reported); medium needed');
     // #10a A known default of none or minimal is below a low demand: only an unreported default is trusted with it.
     for (const own of ['none', 'minimal'] as const) {
@@ -686,9 +686,9 @@ describe('route with synthetic usage', () => {
     expect(low.reasons).toContain('effort: high, encoded in the model id named by --use; low wanted from request');
     expect(low.warnings).toContain('claude-sonnet-5-5 runs at effort high encoded in claude-sonnet-5-5-high, not the requested low');
     // A variant below the demand: the same.
-    const demanded = route({ ...daily, demand: 'exceptional', use: use('claude-sonnet-5-5-low') }, env, DEFAULT_CONFIG);
+    const demanded = route({ ...daily, demand: 'top', use: use('claude-sonnet-5-5-low') }, env, DEFAULT_CONFIG);
     expect(demanded).toMatchObject({ status: 'ok', route: { model: 'claude-sonnet-5-5-low' }, effort: { target: 'xhigh', resolved: 'low' } });
-    expect(demanded.warnings).toContain('claude-sonnet-5-5 runs at effort low encoded in claude-sonnet-5-5-low, below xhigh needed for the exceptional demand');
+    expect(demanded.warnings).toContain('claude-sonnet-5-5 runs at effort low encoded in claude-sonnet-5-5-low, below xhigh needed for the top demand');
     // A variant at or above the demand satisfies it without a warning.
     expect(route({ ...daily, demand: 'high', use: use('claude-sonnet-5-5-xhigh') }, env, DEFAULT_CONFIG)).toMatchObject({ route: { model: 'claude-sonnet-5-5-xhigh' }, warnings: [] });
   });
@@ -1134,11 +1134,11 @@ describe('Grok, Antigravity and Muse', () => {
 
   it('leaves out a Grok model whose highest effort is below the demand, and applies an Antigravity variant', () => {
     const only45 = placed({ ...ext, discoveries: ext.discoveries.map((d) => (d.agent === 'grok' ? { ...d, models: [grok45] } : d)) }, { config, snapshot });
-    // quality policy: exceptional work wants xhigh, which Grok 4.5 does not offer.
-    expect(route({ tier: 'advanced', agents: ['grok'], demand: 'exceptional' }, only45, { ...config, effortPolicy: 'quality' })).toMatchObject({
+    // quality policy: top work wants xhigh, which Grok 4.5 does not offer.
+    expect(route({ tier: 'advanced', agents: ['grok'], demand: 'top' }, only45, { ...config, effortPolicy: 'quality' })).toMatchObject({
       status: 'decide', options: { lower: [{ agent: 'grok', model: 'grok-4.5', effort: 'high', shortfall: 'highest effort high is below xhigh (low/medium/high)' }] },
     });
-    expect(route({ tier: 'advanced', agents: ['grok'], demand: 'exceptional' }, ext, { ...config, effortPolicy: 'quality' }).route).toEqual({ agent: 'grok', model: 'grok-4.7', effort: 'xhigh' });
+    expect(route({ tier: 'advanced', agents: ['grok'], demand: 'top' }, ext, { ...config, effortPolicy: 'quality' }).route).toEqual({ agent: 'grok', model: 'grok-4.7', effort: 'xhigh' });
     expect(route({ tier: 'light', agents: ['antigravity'], demand: 'high' }, ext, config).route?.model).toBe('gemini-3.8-flash-high');
   });
 
@@ -1836,8 +1836,8 @@ describe('final audit: the hard cutoff, preferred variants and last resorts', ()
       const low = route({ ...daily, agents: ['cursor'], effort: 'low' }, env, prefer('claude-sonnet-5-5-high'));
       expect(low.warnings).toContain('preferred cursor claude-sonnet-5-5-high skipped: runs at effort high encoded in claude-sonnet-5-5-high, not the requested low');
       expect(low).toMatchObject({ status: 'ok', route: { agent: 'cursor', model: 'claude-sonnet-5-5-low' }, effort: { source: 'explicit', target: 'low', resolved: 'low' } });
-      const demanded = route({ ...daily, agents: ['cursor'], demand: 'exceptional' }, env, prefer('claude-sonnet-5-5-low'));
-      expect(demanded.warnings).toContain('preferred cursor claude-sonnet-5-5-low skipped: runs at effort low encoded in claude-sonnet-5-5-low, below xhigh needed for the exceptional demand');
+      const demanded = route({ ...daily, agents: ['cursor'], demand: 'top' }, env, prefer('claude-sonnet-5-5-low'));
+      expect(demanded.warnings).toContain('preferred cursor claude-sonnet-5-5-low skipped: runs at effort low encoded in claude-sonnet-5-5-low, below xhigh needed for the top demand');
       expect(demanded).toMatchObject({ status: 'ok', route: { agent: 'cursor', model: 'claude-sonnet-5-5-xhigh' }, effort: { target: 'xhigh', resolved: 'xhigh' } });
       // An explicit effort the variant agrees with, and a variant at or above the demand, are taken without a warning.
       expect(route({ ...daily, effort: 'high' }, env, prefer('claude-sonnet-5-5-high'))).toMatchObject({ route: { model: 'claude-sonnet-5-5-high' }, warnings: [] });

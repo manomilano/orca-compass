@@ -145,7 +145,7 @@ describe('SKILL.md', () => {
   const named = (field: string) => expect(spans.some((s) => new RegExp(`\\b${field}\\b`).test(s)), `SKILL.md no longer names ${field}`).toBe(true);
 
   it('reads fields the route output has', async () => {
-    const d = await runJson(['route', '--need', 'coding=mid,agentic=low,reasoning=low', '--demand', 'moderate', '--tier-reason', 'Multi-file change with tests.', '--json']);
+    const d = await runJson(['route', '--need', 'coding=mid,agentic=low,reasoning=low', '--demand', 'mid', '--tier-reason', 'Multi-file change with tests.', '--json']);
     expect(d.status).toBe('ok');
     for (const field of ['status', 'reasons', 'warnings', 'confidence', 'downgraded', 'upgraded', 'launchArgs', 'launch', 'route', 'effort', 'alternatives', 'quality', 'evidenceSource', 'catalogSource']) {
       named(field);

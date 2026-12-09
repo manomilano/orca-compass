@@ -46,7 +46,7 @@ To build, test or change OrcaCompass itself, see
 | **Need** | How strong a model the job requires on each axis (`coding`, `agentic`, `reasoning`): `min`, `low`, `mid`, `high`, `top` |
 | **Tier** | `light`, `daily`, `advanced`, `frontier`: the level a job requests (`--tier` is shorthand for the same need on every axis) and the strength of a model in the evidence (its band per axis and its evidence class) |
 | **Cost tier** | What a model costs, from its blended price: `economy`, `standard`, `premium`, `xpremium`. Named apart from the tier: a model can be `standard` by price and Frontier by evidence |
-| **Demand** | How much the job needs to think: `low`, `moderate`, `high`, `exceptional`. Separate from the tier |
+| **Demand** | How much the job needs to think: `low`, `mid`, `high`, `top`. Separate from the tier |
 | **Effort** | The reasoning level passed to the agent: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | **Route** | One recommendation: agent, model, effort, plus `launchArgs` for `orca orchestration worker-start` |
 | **Usage pool** | A rate-limit window Orca reports for an agent: `session`, `weekly`, `monthly`, `fableWeekly`, or a named bucket |
