@@ -3,6 +3,7 @@
  * One-line shell command with a copy button.
  * The button is a native <button>, so Enter and Space work; the result is
  * announced through a polite live region that is always in the DOM.
+ * The `aside` slot sits at the end of the label row.
  */
 import { onBeforeUnmount, ref } from 'vue'
 
@@ -68,7 +69,10 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 
 <template>
   <div class="install" :class="{ 'install--update': update }">
-    <p class="install__label">{{ label }}</p>
+    <div class="install__head">
+      <p class="install__label">{{ label }}</p>
+      <slot name="aside" />
+    </div>
     <div class="install__frame">
       <span class="install__prompt" aria-hidden="true">$</span>
       <code class="install__command">{{ command }}</code>
@@ -102,8 +106,17 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   max-width: 34rem;
 }
 
+.install__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oc-space-1) var(--oc-space-3);
+  margin-bottom: var(--oc-space-2);
+}
+
 .install__label {
-  margin: 0 0 var(--oc-space-2);
+  margin: 0;
   font-family: var(--oc-font-mono);
   font-size: var(--oc-text-xs);
   font-weight: 700;

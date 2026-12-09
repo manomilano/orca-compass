@@ -41,14 +41,14 @@ const { theme } = useData()
             bans, or ask your orchestrator to set it up.
           </p>
           <section id="hero-update" class="hero__update" aria-label="Update OrcaCompass">
-            <p class="hero__hint"><strong>Current version: {{ theme.packageVersion }}</strong></p>
-            <HeroInstall
-              update
-              label="Already installed? Make sure you are up to date:"
-              command="npx orcacompass@latest update"
-            />
+            <HeroInstall update label="Already installed? Update" command="npx orcacompass@latest update">
+              <template #aside>
+                <p class="hero__version">Latest release <strong>{{ theme.packageVersion }}</strong></p>
+              </template>
+            </HeroInstall>
             <p class="hero__hint">
-              <a :href="withBase('/getting-started.html#update')">Update the user-wide Skill (--global)</a>
+              Add <code>--global</code> for a user-wide Skill.
+              <a :href="withBase('/getting-started.html#update')">Update guide</a>
             </p>
           </section>
         </div>
@@ -110,8 +110,28 @@ const { theme } = useData()
   display: grid;
   gap: var(--oc-space-2);
   min-width: 0;
-  padding-top: var(--oc-space-3);
-  border-top: 1px solid var(--oc-color-rule);
+  margin-top: var(--oc-space-3);
+}
+
+/* The release number as a caption box, in the fixed colours of every caption box. */
+.hero__version {
+  margin: 0;
+  padding: 1px var(--oc-space-2);
+  border: var(--oc-border-strong) solid var(--oc-ink);
+  border-radius: var(--oc-radius-sm);
+  background: var(--oc-caption);
+  color: var(--oc-ink);
+  font-family: var(--oc-font-caption);
+  font-size: var(--oc-text-xs);
+  font-weight: 700;
+  letter-spacing: var(--oc-tracking-caption);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.hero__version strong {
+  font-family: var(--oc-font-mono);
+  letter-spacing: 0;
 }
 
 .hero__update a {
