@@ -150,7 +150,7 @@ const label =
 </script>
 
 <template>
-  <svg class="flow" viewBox="0 0 440 450" role="img" :aria-label="label" focusable="false">
+  <svg class="flow" viewBox="0 0 440 462" role="img" :aria-label="label" focusable="false">
     <defs>
       <clipPath id="flow-clip-orchestrator"><circle :cx="orchestrator.x" :cy="orchestrator.y" :r="orchestrator.r" /></clipPath>
       <clipPath id="flow-clip-compass"><circle :cx="compass.x" :cy="compass.y" :r="compass.r" /></clipPath>
@@ -167,78 +167,81 @@ const label =
     <rect class="flow__mark flow__mark--pick" :x="say.pick.x - 4" :y="say.pick.y - 9" :width="say.pick.width + 8" height="18" rx="2" />
     <text class="flow__marked" :x="say.pick.x" :y="say.pick.y" :textLength="say.pick.width">{{ say.pick.text }}</text>
 
-    <!-- Fixed lines: the two lanes to OrcaCompass, the trunk to the workers -->
-    <path class="flow__line" :d="ASK" />
-    <path class="flow__line" :d="ANSWER" />
-    <path class="flow__line" :d="`M${compass.x - 40},136 l7,5 l-7,5 M${orchestrator.x + 40},152 l-7,5 l7,5`" />
-    <path v-for="slot in slots" :key="`line-${slot.job}`" class="flow__line" :d="slot.launch" />
+    <!-- Everything under the request, moved down as one so the request stands apart from it -->
+    <g transform="translate(0 12)">
+      <!-- Fixed lines: the two lanes to OrcaCompass, the trunk to the workers -->
+      <path class="flow__line" :d="ASK" />
+      <path class="flow__line" :d="ANSWER" />
+      <path class="flow__line" :d="`M${compass.x - 40},136 l7,5 l-7,5 M${orchestrator.x + 40},152 l-7,5 l7,5`" />
+      <path v-for="slot in slots" :key="`line-${slot.job}`" class="flow__line" :d="slot.launch" />
 
-    <!-- One round per worker: ask, answer, launch -->
-    <g v-for="(worker, i) in workers" :key="worker.job" :class="{ 'flow__curtain': i >= SLOTS }" :style="{ '--i': i }">
-      <circle class="flow__pulse" :cx="compass.x" :cy="compass.y" :r="compass.r" />
-      <path class="flow__trail" :class="{ 'flow__trail--last': i >= SLOTS }" :d="worker.launch" pathLength="1" />
-      <circle class="flow__dot flow__dot--ask" :style="{ offsetPath: `path('${ASK}')` }" r="5.5" />
-      <circle class="flow__dot flow__dot--answer" :style="{ offsetPath: `path('${ANSWER}')` }" r="5.5" />
-      <circle class="flow__dot flow__dot--launch" :style="{ offsetPath: `path('${worker.launch}')` }" r="5.5" />
-      <text class="flow__ask" :class="{ 'flow__first': i === 0 }" :x="MID" y="127" text-anchor="middle">{{ worker.job }}?</text>
-      <g class="flow__answer" :class="{ 'flow__first': i === 0 }">
-        <rect class="flow__mark flow__mark--pick" :x="MID - worker.pickWidth / 2 - 5" y="165" :width="worker.pickWidth + 10" height="18" rx="2" />
-        <text class="flow__pick" :x="MID" y="174" text-anchor="middle" :textLength="worker.pickWidth">{{ worker.pick }}</text>
+      <!-- One round per worker: ask, answer, launch -->
+      <g v-for="(worker, i) in workers" :key="worker.job" :class="{ 'flow__curtain': i >= SLOTS }" :style="{ '--i': i }">
+        <circle class="flow__pulse" :cx="compass.x" :cy="compass.y" :r="compass.r" />
+        <path class="flow__trail" :class="{ 'flow__trail--last': i >= SLOTS }" :d="worker.launch" pathLength="1" />
+        <circle class="flow__dot flow__dot--ask" :style="{ offsetPath: `path('${ASK}')` }" r="5.5" />
+        <circle class="flow__dot flow__dot--answer" :style="{ offsetPath: `path('${ANSWER}')` }" r="5.5" />
+        <circle class="flow__dot flow__dot--launch" :style="{ offsetPath: `path('${worker.launch}')` }" r="5.5" />
+        <text class="flow__ask" :class="{ 'flow__first': i === 0 }" :x="MID" y="127" text-anchor="middle">{{ worker.job }}?</text>
+        <g class="flow__answer" :class="{ 'flow__first': i === 0 }">
+          <rect class="flow__mark flow__mark--pick" :x="MID - worker.pickWidth / 2 - 5" y="165" :width="worker.pickWidth + 10" height="18" rx="2" />
+          <text class="flow__pick" :x="MID" y="174" text-anchor="middle" :textLength="worker.pickWidth">{{ worker.pick }}</text>
+        </g>
       </g>
-    </g>
 
-    <!-- Orchestrator -->
-    <text class="flow__heading" :x="orchestrator.x" y="104" text-anchor="middle">Orchestrator</text>
-    <image :href="orchestrator.art" :x="orchestrator.x - orchestrator.r" :y="orchestrator.y - orchestrator.r" :width="orchestrator.r * 2" :height="orchestrator.r * 2" clip-path="url(#flow-clip-orchestrator)" preserveAspectRatio="xMidYMid slice" />
-    <circle class="flow__ring" :cx="orchestrator.x" :cy="orchestrator.y" :r="orchestrator.r" />
+      <!-- Orchestrator -->
+      <text class="flow__heading" :x="orchestrator.x" y="104" text-anchor="middle">Orchestrator</text>
+      <image :href="orchestrator.art" :x="orchestrator.x - orchestrator.r" :y="orchestrator.y - orchestrator.r" :width="orchestrator.r * 2" :height="orchestrator.r * 2" clip-path="url(#flow-clip-orchestrator)" preserveAspectRatio="xMidYMid slice" />
+      <circle class="flow__ring" :cx="orchestrator.x" :cy="orchestrator.y" :r="orchestrator.r" />
 
-    <!-- OrcaCompass -->
-    <text class="flow__heading" :x="compass.x" y="104" text-anchor="middle">OrcaCompass</text>
-    <image :href="compass.art" :x="compass.x - compass.r" :y="compass.y - compass.r" :width="compass.r * 2" :height="compass.r * 2" clip-path="url(#flow-clip-compass)" preserveAspectRatio="xMidYMid slice" />
-    <circle class="flow__ring" :cx="compass.x" :cy="compass.y" :r="compass.r" />
+      <!-- OrcaCompass -->
+      <text class="flow__heading" :x="compass.x" y="104" text-anchor="middle">OrcaCompass</text>
+      <image :href="compass.art" :x="compass.x - compass.r" :y="compass.y - compass.r" :width="compass.r * 2" :height="compass.r * 2" clip-path="url(#flow-clip-compass)" preserveAspectRatio="xMidYMid slice" />
+      <circle class="flow__ring" :cx="compass.x" :cy="compass.y" :r="compass.r" />
 
-    <!-- Usage limits: one bar per subscription, in its maker's colour -->
-    <text class="flow__heading" :x="BOX.x" y="205">Usage limits</text>
-    <g v-for="meter in meters" :key="`meter-${meter.agent}`">
-      <rect class="flow__meter" :x="meter.x" :y="METER.y" :width="METER.width" :height="METER.height" rx="1" />
-      <!-- Drawn at its longest and scaled down, so one bar can grow job by job and fall back once -->
-      <rect
-        class="flow__used"
-        :class="`flow__used--${meter.agent}`"
-        :style="meter.stages"
-        :x="meter.x"
-        :y="METER.y"
-        :width="meter.full"
-        :height="METER.height"
-        rx="1"
-      />
-    </g>
+      <!-- Usage limits: one bar per subscription, in its maker's colour -->
+      <text class="flow__heading" :x="BOX.x" y="205">Usage limits</text>
+      <g v-for="meter in meters" :key="`meter-${meter.agent}`">
+        <rect class="flow__meter" :x="meter.x" :y="METER.y" :width="METER.width" :height="METER.height" rx="1" />
+        <!-- Drawn at its longest and scaled down, so one bar can grow job by job and fall back once -->
+        <rect
+          class="flow__used"
+          :class="`flow__used--${meter.agent}`"
+          :style="meter.stages"
+          :x="meter.x"
+          :y="METER.y"
+          :width="meter.full"
+          :height="METER.height"
+          rx="1"
+        />
+      </g>
 
-    <!-- Workers -->
-    <text class="flow__heading flow__heading--split" :x="BOX.x" y="250">Orca workers</text>
-    <text class="flow__command" x="438" y="250" text-anchor="end">orca orchestration worker-start</text>
-    <rect v-for="slot in slots" :key="`slot-${slot.job}`" class="flow__slot" :x="BOX.x" :y="slot.y - 25" :width="BOX.width" height="50" rx="2" />
-    <g v-for="(worker, i) in workers" :key="`worker-${worker.job}`" :class="{ 'flow__curtain': i >= SLOTS }">
-    <g class="flow__worker" :class="{ 'flow__later': i >= SLOTS, 'flow__worker--last': i >= SLOTS }" :style="{ '--i': i }">
-      <rect class="flow__box flow__box--split" :x="BOX.x" :y="worker.y - 25" :width="BOX.width" height="50" rx="2" />
-      <text class="flow__job" :x="BOX.x + 14" :y="worker.y - 10">{{ worker.job }}</text>
-      <rect class="flow__mark flow__mark--pick" :x="BOX.x + 10" :y="worker.y + 2" :width="worker.routeWidth + 8" height="17" rx="2" />
-      <text class="flow__route" :x="BOX.x + 14" :y="worker.y + 10.5" :textLength="worker.routeWidth">{{ worker.route }}</text>
-      <rect
-        v-for="(square, n) in squares"
-        :key="n"
-        class="flow__busy"
-        :style="{ '--wave': square.wave }"
-        :x="BUSY.x + square.dx"
-        :y="worker.y + square.dy"
-        :width="BUSY.size"
-        :height="BUSY.size"
-        rx="0.6"
-      />
-      <text class="flow__state" x="377" :y="worker.y">running</text>
+      <!-- Workers -->
+      <text class="flow__heading flow__heading--split" :x="BOX.x" y="250">Orca workers</text>
+      <text class="flow__command" x="438" y="250" text-anchor="end">orca orchestration worker-start</text>
+      <rect v-for="slot in slots" :key="`slot-${slot.job}`" class="flow__slot" :x="BOX.x" :y="slot.y - 25" :width="BOX.width" height="50" rx="2" />
+      <g v-for="(worker, i) in workers" :key="`worker-${worker.job}`" :class="{ 'flow__curtain': i >= SLOTS }">
+      <g class="flow__worker" :class="{ 'flow__later': i >= SLOTS, 'flow__worker--last': i >= SLOTS }" :style="{ '--i': i }">
+        <rect class="flow__box flow__box--split" :x="BOX.x" :y="worker.y - 25" :width="BOX.width" height="50" rx="2" />
+        <text class="flow__job" :x="BOX.x + 14" :y="worker.y - 10">{{ worker.job }}</text>
+        <rect class="flow__mark flow__mark--pick" :x="BOX.x + 10" :y="worker.y + 2" :width="worker.routeWidth + 8" height="17" rx="2" />
+        <text class="flow__route" :x="BOX.x + 14" :y="worker.y + 10.5" :textLength="worker.routeWidth">{{ worker.route }}</text>
+        <rect
+          v-for="(square, n) in squares"
+          :key="n"
+          class="flow__busy"
+          :style="{ '--wave': square.wave }"
+          :x="BUSY.x + square.dx"
+          :y="worker.y + square.dy"
+          :width="BUSY.size"
+          :height="BUSY.size"
+          rx="0.6"
+        />
+        <text class="flow__state" x="377" :y="worker.y">running</text>
+      </g>
+      </g>
+      <text class="flow__command" x="438" y="443" text-anchor="end">Illustrative routes and usage</text>
     </g>
-    </g>
-    <text class="flow__command" x="438" y="443" text-anchor="end">Illustrative routes and usage</text>
   </svg>
 </template>
 
