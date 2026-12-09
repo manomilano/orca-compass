@@ -4,16 +4,18 @@
  * The button is a native <button>, so Enter and Space work; the result is
  * announced through a polite live region that is always in the DOM.
  * The `aside` slot sits at the end of the label row.
+ * With an empty `label` the box stands alone, for a command that already has a heading; `name`
+ * then says what the copy button copies.
  */
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-const props = withDefaults(defineProps<{ command?: string; label?: string; update?: boolean }>(), {
+const props = withDefaults(defineProps<{ command?: string; label?: string; update?: boolean; name?: string }>(), {
   command: 'npx orcacompass install',
   label: 'Install',
 })
 
 /** What the copy button copies, as the screen reader hears it. */
-const kind = computed(() => (props.update ? 'Update command' : 'Install command'))
+const kind = computed(() => props.name ?? (props.update ? 'Update command' : 'Install command'))
 
 const copied = ref(false)
 const announcement = ref('')
@@ -71,8 +73,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 </script>
 
 <template>
-  <div class="install" :class="{ 'install--update': update }">
-    <div class="install__head">
+  <div class="install" :class="{ 'install--update': update, 'install--bare': !label }">
+    <div v-if="label" class="install__head">
       <p class="install__label">{{ label }}</p>
       <slot name="aside" />
     </div>
@@ -159,6 +161,10 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   border-radius: 0 var(--oc-radius-sm) var(--oc-radius-sm) var(--oc-radius-sm);
   background: var(--oc-abyss-deep);
   color: var(--oc-foam);
+}
+
+.install--bare .install__frame {
+  border-radius: var(--oc-radius-sm);
 }
 
 .install__prompt {
