@@ -7,6 +7,10 @@
  * answers with an agent, model and effort, the orchestrator launches the worker with them
  * (`orca orchestration worker-start`), and `orcacompass verify` reports `started`.
  *
+ * Between the two sits what OrcaCompass weighs besides the job: how much of each subscription
+ * is used. Every route reserves a little of the quota it draws on, shown as a gold piece on
+ * that subscription's meter for as long as its worker is up.
+ *
  * Two colours carry the two halves of the request through the picture: blue for the split
  * into workers, gold for what OrcaCompass picks.
  *
@@ -15,7 +19,7 @@
  * motion. The jobs are parts of the one job the request names; there are more of them than
  * worker slots, so each slot shows two jobs in turn.
  *
- * The routes are illustrative, and each is one OrcaCompass can return for that job: the model
+ * The routes and usage figures are illustrative, and each route is one OrcaCompass can return for that job: the model
  * meets the job's needs in the bundled evidence snapshot. Both hard jobs ask for high effort,
  * and only the enemy AI gets Opus: it is rated `high` on all three needs, which Sonnet misses
  * on the agentic axis. The physics engine needs `mid` there, so the cheaper Sonnet covers it.
@@ -41,6 +45,18 @@ const BOX = { x: 76, width: 362 }
 /** Worker boxes on screen. Job `i` lands in slot `i % SLOTS`. */
 const SLOTS = 3
 
+/** One meter per subscription, side by side over the worker boxes: reported usage in percent. */
+const METER = { width: 114, gap: 10, y: 230, height: 8, reserve: 7 }
+const meters = [
+  { agent: 'claude', used: 35 },
+  { agent: 'codex', used: 51 },
+  { agent: 'cursor', used: 12 },
+].map((meter, i) => ({
+  ...meter,
+  x: BOX.x + i * (METER.width + METER.gap),
+  fill: (meter.used / 100) * METER.width,
+}))
+
 /** In the order they are routed. The CSS timing below is written for exactly six. */
 const workers = [
   { job: 'Build the physics engine', agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' },
@@ -50,7 +66,8 @@ const workers = [
   { job: 'Add keyboard controls', agent: 'cursor', model: 'grok-4.7-medium', effort: null },
   { job: 'Save the high scores', agent: 'codex', model: 'gpt-6.1-terra', effort: 'low' },
 ].map((worker, i) => {
-  const y = 251 + (i % SLOTS) * 58
+  const y = 307 + (i % SLOTS) * 58
+  const meter = meters.find((m) => m.agent === worker.agent)!
   const pick = worker.effort ? `${worker.model} · ${worker.effort}` : worker.model
   const route = `${worker.agent} · ${pick}`
   return {
@@ -58,6 +75,8 @@ const workers = [
     y,
     pick,
     pickWidth: pick.length * 11.5 * MONO,
+    /** Where this worker's reserved quota sits: at the end of its subscription's used part. */
+    reserveX: meter.x + meter.fill,
     route,
     routeWidth: route.length * 11 * MONO,
     /** From the orchestrator down the trunk and into this worker's box. */
@@ -80,13 +99,15 @@ const say = {
 const label =
   `You tell the orchestrator: ${say.job.text} ${say.split.text} ${say.pick.text} ` +
   'For each job it asks OrcaCompass, gets back an agent, model and effort, and launches an Orca ' +
-  `worker with them. Illustrative routes: ${workers
+  'worker with them. OrcaCompass weighs how much of each subscription is used and reserves quota ' +
+  `for every worker. Illustrative usage: ${meters.map((m) => `${m.agent} ${m.used}% used`).join(', ')}. ` +
+  `Illustrative routes: ${workers
     .map((w) => `${w.job} runs on ${w.agent} with ${w.model}${w.effort ? ` at ${w.effort} effort` : ''}`)
     .join('; ')}.`
 </script>
 
 <template>
-  <svg class="flow" viewBox="0 0 440 412" role="img" :aria-label="label" focusable="false">
+  <svg class="flow" viewBox="0 0 440 468" role="img" :aria-label="label" focusable="false">
     <defs>
       <clipPath id="flow-clip-orchestrator"><circle :cx="orchestrator.x" :cy="orchestrator.y" :r="orchestrator.r" /></clipPath>
       <clipPath id="flow-clip-compass"><circle :cx="compass.x" :cy="compass.y" :r="compass.r" /></clipPath>
@@ -133,9 +154,31 @@ const label =
     <image :href="compass.art" :x="compass.x - compass.r" :y="compass.y - compass.r" :width="compass.r * 2" :height="compass.r * 2" clip-path="url(#flow-clip-compass)" preserveAspectRatio="xMidYMid slice" />
     <circle class="flow__ring" :cx="compass.x" :cy="compass.y" :r="compass.r" />
 
+    <!-- Subscription usage: what is used, and what each routed worker reserves -->
+    <text class="flow__heading" :x="BOX.x" y="205">Subscription usage</text>
+    <rect class="flow__key" x="296" y="201" width="8" height="8" />
+    <text class="flow__command" x="438" y="205" text-anchor="end">reserved for a worker</text>
+    <g v-for="meter in meters" :key="`meter-${meter.agent}`">
+      <text class="flow__meter-name" :x="meter.x" y="220">{{ meter.agent }}</text>
+      <text class="flow__command" :x="meter.x + METER.width" y="220" text-anchor="end">{{ meter.used }}% used</text>
+      <rect class="flow__meter" :x="meter.x" :y="METER.y" :width="METER.width" :height="METER.height" rx="1" />
+      <rect class="flow__used" :x="meter.x" :y="METER.y" :width="meter.fill" :height="METER.height" rx="1" />
+    </g>
+    <rect
+      v-for="(worker, i) in workers"
+      :key="`reserve-${worker.job}`"
+      class="flow__reserve"
+      :class="{ 'flow__later': i >= SLOTS }"
+      :style="{ '--i': i }"
+      :x="worker.reserveX"
+      :y="METER.y"
+      :width="METER.reserve"
+      :height="METER.height"
+    />
+
     <!-- Workers -->
-    <text class="flow__heading flow__heading--split" :x="BOX.x" y="212">Orca workers</text>
-    <text class="flow__command" x="438" y="212" text-anchor="end">orca orchestration worker-start</text>
+    <text class="flow__heading flow__heading--split" :x="BOX.x" y="268">Orca workers</text>
+    <text class="flow__command" x="438" y="268" text-anchor="end">orca orchestration worker-start</text>
     <rect v-for="slot in slots" :key="`slot-${slot.job}`" class="flow__slot" :x="BOX.x" :y="slot.y - 25" :width="BOX.width" height="50" rx="2" />
     <g v-for="(worker, i) in workers" :key="`worker-${worker.job}`" class="flow__worker" :class="{ 'flow__later': i >= SLOTS }" :style="{ '--i': i }">
       <rect class="flow__box flow__box--split" :x="BOX.x" :y="worker.y - 25" :width="BOX.width" height="50" rx="2" />
@@ -146,7 +189,7 @@ const label =
       <path class="flow__check" :d="`M362,${worker.y} l3.5,3.5 l6,-7`" />
       <text class="flow__chip-text" x="377" :y="worker.y">started</text>
     </g>
-    <text class="flow__command" x="438" y="405" text-anchor="end">Illustrative routes</text>
+    <text class="flow__command" x="438" y="461" text-anchor="end">Illustrative routes and usage</text>
   </svg>
 </template>
 
@@ -195,6 +238,12 @@ const label =
 /* Jobs past the first three share a slot with an earlier one, so they wait their turn. */
 .flow__later { opacity: 0; }
 
+.flow .flow__meter-name { font: 700 11px var(--oc-font-mono); }
+.flow__meter { fill: none; stroke: var(--oc-color-text-subtle); stroke-width: 1.25; }
+.flow__used { fill: var(--oc-color-text-subtle); opacity: 0.6; }
+/* Gold like every pick, with an ink edge so it reads against the used part beside it. */
+.flow__reserve, .flow__key { fill: var(--oc-gold); stroke: var(--oc-color-text); stroke-width: 1.25; }
+
 .flow__slot { fill: none; stroke: var(--oc-color-text-subtle); stroke-width: 1.25; stroke-dasharray: 4 4; opacity: 0.55; }
 .flow .flow__job { font: 600 13.5px var(--oc-font-text); }
 .flow .flow__route { fill: var(--oc-ink); font: 11px var(--oc-font-mono); }
@@ -209,9 +258,10 @@ const label =
  * finished picture, which is what a reader who prefers reduced motion sees.
  */
 @media (prefers-reduced-motion: no-preference) {
-  .flow__trail, .flow__dot, .flow__ask, .flow__answer, .flow__worker {
+  .flow__trail, .flow__dot, .flow__ask, .flow__answer, .flow__worker, .flow__reserve {
     animation: var(--flow-loop) linear calc(var(--i) * var(--flow-step)) infinite backwards;
   }
+  .flow__reserve { animation-name: flow-reserve; }
   .flow__trail { animation-name: flow-trail; }
   .flow__ask { animation-name: flow-ask; }
   .flow__answer { animation-name: flow-answer; }
@@ -251,6 +301,11 @@ const label =
   0%, 10% { stroke-dashoffset: 1; opacity: 1; }
   14%, 46% { stroke-dashoffset: 0; opacity: 1; }
   50%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+/* Reserved as the answer arrives, given back when the worker leaves. */
+@keyframes flow-reserve {
+  0%, 7%, 50%, 100% { opacity: 0; }
+  9%, 46% { opacity: 1; }
 }
 @keyframes flow-worker {
   0%, 13%, 50%, 100% { opacity: 0; }
