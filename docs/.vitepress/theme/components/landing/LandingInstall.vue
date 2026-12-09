@@ -9,7 +9,7 @@ import HeroInstall from './hero/HeroInstall.vue'
 </script>
 
 <template>
-  <section id="install" class="landing-section" aria-labelledby="install-title">
+  <section id="install" class="landing-section landing-section--alt" aria-labelledby="install-title">
     <div class="oc-container">
       <SectionHeading id="install-title" title="Get started in three steps" />
       <aside class="install-requirements" aria-labelledby="install-requirements-title">

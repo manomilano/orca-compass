@@ -24,7 +24,7 @@ const groups = [
 </script>
 
 <template>
-  <section id="docs" class="landing-section landing-section--alt" aria-labelledby="docs-title">
+  <section id="docs" class="landing-section" aria-labelledby="docs-title">
     <div class="oc-container">
       <SectionHeading id="docs-title" title="Explore the docs" />
       <nav class="chart-index" aria-label="Documentation by task">

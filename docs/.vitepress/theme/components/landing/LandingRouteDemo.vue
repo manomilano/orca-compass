@@ -38,7 +38,7 @@ const readable = `advanced → claude · claude-sonnet-5-5 · medium (high confi
 </script>
 
 <template>
-  <section id="demo" class="landing-section landing-section--alt" aria-labelledby="demo-title">
+  <section id="demo" class="landing-section" aria-labelledby="demo-title">
     <div class="oc-container">
       <SectionHeading id="demo-title" title="Read a route and its reasons" lead="Illustrative routes show what your orchestrator receives and how it uses the result." />
       <!-- Always dark, like the route chart above: a screen set on the page. -->
