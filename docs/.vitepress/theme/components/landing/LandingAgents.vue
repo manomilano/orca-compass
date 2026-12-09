@@ -8,7 +8,7 @@ const crew = [
   { name: 'Codex', id: 'codex', status: 'Supported' },
   { name: 'Cursor', id: 'cursor', status: 'Supported' },
   { name: 'Grok Build', id: 'grok', status: 'Supported' },
-  { name: 'Antigravity', id: 'antigravity', status: 'Full support (Orca 1.4.288 or newer)' },
+  { name: 'Antigravity', id: 'antigravity', status: 'Supported (Orca 1.4.288 or newer)' },
   { name: 'Muse', id: 'muse', status: 'Basic support' },
   { name: 'OpenCode', id: 'opencode', status: 'Last resort by default' },
 ]
