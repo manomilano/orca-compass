@@ -83,6 +83,7 @@ export default defineConfig({
       .replace('content="Not Found"', 'content="Find your way back to OrcaCompass or search the user guide."');
   },
   themeConfig: {
+    siteUrl: hostname,
     packageVersion: JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version,
     siteTitle: 'OrcaCompass',
     logo: {

@@ -4,13 +4,17 @@
  * The button is a native <button>, so Enter and Space work; the result is
  * announced through a polite live region that is always in the DOM.
  * The `aside` slot sits at the end of the label row.
+ * With `prompt`, the text is a sentence to paste to an agent rather than a shell command.
  */
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
-const props = withDefaults(defineProps<{ command?: string; label?: string; update?: boolean }>(), {
+const props = withDefaults(defineProps<{ command?: string; label?: string; update?: boolean; prompt?: boolean }>(), {
   command: 'npx orcacompass install',
-  label: 'Install in your project',
+  label: 'Install',
 })
+
+/** What the copy button copies, as the screen reader hears it. */
+const kind = computed(() => (props.prompt ? 'Prompt' : props.update ? 'Update command' : 'Install command'))
 
 const copied = ref(false)
 const announcement = ref('')
@@ -55,8 +59,8 @@ async function copy() {
   announcement.value = ''
   setTimeout(() => {
     announcement.value = ok
-      ? (props.update ? 'Update command copied to the clipboard.' : 'Install command copied to the clipboard.')
-      : 'Copy failed. Select the command and copy it by hand.'
+      ? `${kind.value} copied to the clipboard.`
+      : 'Copy failed. Select the text and copy it by hand.'
   }, 30)
   resetTimer = setTimeout(() => {
     copied.value = false
@@ -74,8 +78,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
       <slot name="aside" />
     </div>
     <div class="install__frame">
-      <span class="install__prompt" aria-hidden="true">$</span>
-      <code class="install__command">{{ command }}</code>
+      <span v-if="!prompt" class="install__prompt" aria-hidden="true">$</span>
+      <code class="install__command" :class="{ 'install__command--text': prompt }">{{ command }}</code>
       <button
         type="button"
         class="install__copy"
@@ -94,7 +98,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
           <path v-else d="M2 8.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2" />
         </svg>
         <span class="install__copy-text">{{ copied ? 'Copied' : 'Copy' }}</span>
-        <span class="oc-sr-only"> {{ update ? 'update' : 'install' }} command</span>
+        <span class="oc-sr-only"> {{ kind.toLowerCase() }}</span>
       </button>
     </div>
     <p class="oc-sr-only" role="status" aria-live="polite" aria-atomic="true">{{ announcement }}</p>
@@ -165,6 +169,17 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   overflow-x: auto;
   white-space: nowrap;
   user-select: all;
+}
+
+/* A sentence for an agent wraps; a shell command stays on one line. */
+.install .install__command--text {
+  padding-block: var(--oc-space-3);
+  font-family: var(--oc-font-text);
+  font-size: var(--oc-text-sm);
+  line-height: 1.45;
+  overflow-x: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .install__copy {

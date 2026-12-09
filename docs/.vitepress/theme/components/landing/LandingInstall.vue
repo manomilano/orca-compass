@@ -13,9 +13,13 @@ import CommandBlock from './demo/CommandBlock.vue'
       </aside>
       <div class="install-main">
         <div class="install-step">
-          <h3><span>01 /</span> Install in your project</h3>
-          <CommandBlock command="npx orcacompass install" label="Project install" />
-          <p>Install the shared CLI and project Skill, keeping Project if asked for scope.</p>
+          <h3><span>01 /</span> Install</h3>
+          <CommandBlock command="npx orcacompass install" label="Install" />
+          <p>
+            Install the shared CLI and the Skill. When asked for scope, pick Global to use it in every project, or
+            keep Project for this one. You can also
+            <a :href="withBase('/getting-started.html#with-your-agent')">ask your agent to install it</a>.
+          </p>
         </div>
         <div class="install-step">
           <h3><span>02 /</span> Set your preferences</h3>

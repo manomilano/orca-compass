@@ -58,8 +58,35 @@ The CLI goes to npm's global folder; that prefix must be writable.
 Keep Orca's own orchestration skill installed alongside it: OrcaCompass only
 recommends a route; Orca's skill explains how to launch and supervise workers.
 
-To update, uninstall, install a user-wide Skill or build from source, see
+To use OrcaCompass in every project, choose Global when the installer asks
+for scope, or run `npx orcacompass install --global`.
+
+To update, uninstall or build from source, see
 [More install options](#other-options).
+
+### Install with your agent {#with-your-agent}
+
+Instead of running the command yourself, paste this to your coding agent:
+
+> Install OrcaCompass for me. Follow https://manomilano.github.io/orca-compass/getting-started.html#with-your-agent
+
+If you are the agent doing the install:
+
+1. Ask the user whether they want OrcaCompass in every project or only in
+   this one, unless they already said.
+2. Run the installer without prompts:
+
+   ```sh
+   npx orcacompass install --global --yes   # every project (user-wide Skill)
+   npx orcacompass install --yes            # this project only, from its root
+   ```
+
+   Add `--agent <name>`, for example `--agent claude-code`, to install the
+   Skill for specific agents only.
+3. Check the result with `orcacompass --version` and tell the user what was
+   installed.
+4. Offer the optional setup: with the Skill installed, the user can ask you
+   to "set up OrcaCompass".
 
 ## 2. First-time setup {#first-time-setup}
 

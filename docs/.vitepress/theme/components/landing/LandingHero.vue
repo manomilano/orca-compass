@@ -4,11 +4,16 @@
  * one request becomes routed workers. The diagram sits beside the text from 1024 px and
  * under it below that. The section follows the light or dark theme.
  */
+import { ref } from 'vue'
 import { useData, withBase } from 'vitepress'
 import HeroFlow from './hero/HeroFlow.vue'
 import HeroInstall from './hero/HeroInstall.vue'
 
 const { theme } = useData()
+
+/** The install box shows the shell command, or a sentence to paste to a coding agent. */
+const how = ref<'terminal' | 'agent'>('terminal')
+const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}getting-started.html#with-your-agent`
 </script>
 
 <template>
@@ -35,7 +40,26 @@ const { theme } = useData()
         </div>
 
         <div class="hero__steps">
-          <HeroInstall />
+          <HeroInstall
+            label="Install with"
+            :command="how === 'agent' ? agentPrompt : undefined"
+            :prompt="how === 'agent'"
+          >
+            <template #aside>
+              <div class="hero__how" role="group" aria-label="How to install">
+                <button type="button" class="hero__how-option" :aria-pressed="how === 'terminal'" @click="how = 'terminal'">
+                  Terminal
+                </button>
+                <button type="button" class="hero__how-option" :aria-pressed="how === 'agent'" @click="how = 'agent'">
+                  Your agent
+                </button>
+              </div>
+            </template>
+          </HeroInstall>
+          <p v-if="how === 'terminal'" class="hero__hint">
+            Pick <strong>Global</strong> when asked, to use it in every project.
+          </p>
+          <p v-else class="hero__hint">Paste this into Claude Code, Codex or any other coding agent.</p>
           <p class="hero__hint">
             Optional: run <code>orcacompass setup</code> to choose your agents, favorite models and
             bans, or ask your orchestrator to set it up.
@@ -109,6 +133,45 @@ const { theme } = useData()
   margin: 0;
   font-size: var(--oc-text-sm);
   color: var(--oc-color-text-muted);
+}
+
+/* Two-way switch on the install label row. */
+.hero__how {
+  display: flex;
+  border: var(--oc-border-strong) solid var(--oc-color-line);
+  border-radius: var(--oc-radius-sm);
+}
+
+.hero__how-option {
+  min-height: 28px;
+  padding: 0 var(--oc-space-3);
+  border: 0;
+  background: transparent;
+  color: var(--oc-color-text-muted);
+  font-family: var(--oc-font-mono);
+  font-size: var(--oc-text-xs);
+  font-weight: 700;
+  letter-spacing: var(--oc-tracking-caption);
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hero__how-option + .hero__how-option {
+  border-left: var(--oc-border-strong) solid var(--oc-color-line);
+}
+
+.hero__how-option:hover {
+  color: var(--oc-color-text);
+}
+
+.hero__how-option[aria-pressed='true'] {
+  background: var(--oc-color-text);
+  color: var(--oc-color-bg);
+}
+
+.hero__how-option:focus-visible {
+  outline-offset: 2px;
 }
 
 .hero__update {
