@@ -47,7 +47,7 @@ import HeroInstall from './hero/HeroInstall.vue'
         </li>
       </ol>
       <div class="install-more">
-        <CompassButton href="/getting-started#other-options" variant="secondary" arrow>Other install, update and uninstall options</CompassButton>
+        <CompassButton href="/getting-started#other-options" variant="secondary" arrow>More install options</CompassButton>
       </div>
     </div>
   </section>
