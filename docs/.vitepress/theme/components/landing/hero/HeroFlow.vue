@@ -12,11 +12,14 @@
  * is used. One bar per subscription, told apart by its maker's colour and nothing else. The
  * bars follow the real rule (docs/tiers-and-routing.md, "Ranking eligible routes"): a job goes
  * to the subscription with the most room, and a routed worker takes a share of it. So the bar
- * that was just picked grows, and the next job goes to another one. A share stays on its bar
- * after the worker is done, as used quota does. Only when all six jobs are routed does the
- * picture rest: the last workers finish, the three bars fall back together, and it starts
- * again. The windows are taken to be equally far along, which makes the shortest bar the one
- * with the most room. A share is drawn far larger than the 1.5 to 2.5 points a worker reserves.
+ * that was just picked grows, and the next job goes to whichever bar is then the shortest: the
+ * same one again when it still has the most room. The order is therefore uneven on purpose, as
+ * it is in use: the emptiest subscription takes three jobs and the fullest takes one. A share
+ * stays on its bar after the worker is done, as used quota does. Only when all six jobs are
+ * routed does the picture rest: the last workers finish, the three bars fall back together, and
+ * it starts again. The windows are taken to be equally far along, which makes the shortest bar
+ * the one with the most room. A share is larger for a costlier model at a higher effort, as the
+ * real buffer is, and is drawn far larger than the 0.5 to 3.5 points a worker reserves.
  *
  * Two colours carry the two halves of the request through the picture: blue for the split
  * into workers, gold for what OrcaCompass picks.
@@ -52,37 +55,54 @@ const BOX = { x: 76, width: 362 }
 /** Worker boxes on screen. Job `i` lands in slot `i % SLOTS`. */
 const SLOTS = 3
 
-/** One meter per subscription, side by side over the worker boxes: reported usage in percent. */
-const METER = { width: 114, gap: 10, y: 217, height: 10, hold: 14 }
 /**
- * Close enough that one share reorders them: the subscription picked longest ago is the
- * shortest bar when the next job is asked about.
+ * In the order they are routed, each with the share of its subscription it takes, in percent.
+ * The CSS timing below is written for exactly six, and for this order: the `flow-used-*`
+ * keyframes name the jobs each bar grows with.
  */
-const meters = [
-  { agent: 'claude', used: 30 },
-  { agent: 'codex', used: 35 },
-  { agent: 'cursor', used: 40 },
-].map((meter, i) => ({
-  ...meter,
-  x: BOX.x + i * (METER.width + METER.gap),
-  /** The bar at its longest, after both of its jobs, and the two shorter stages as shares of that. */
-  full: ((meter.used + 2 * METER.hold) / 100) * METER.width,
-  one: (meter.used + METER.hold) / (meter.used + 2 * METER.hold),
-  base: meter.used / (meter.used + 2 * METER.hold),
-}))
+const jobs = [
+  { job: 'Build the physics engine', agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', share: 28 },
+  { job: 'Design the levels', agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium', share: 18 },
+  { job: 'Add the start screen', agent: 'codex', model: 'gpt-6.1-terra', effort: 'low', share: 10 },
+  { job: 'Write the enemy AI', agent: 'claude', model: 'claude-opus-5-5', effort: 'high', share: 30 },
+  { job: 'Save the high scores', agent: 'codex', model: 'gpt-6.1-terra', effort: 'low', share: 10 },
+  { job: 'Add keyboard controls', agent: 'cursor', model: 'grok-4.7-medium', effort: null, share: 18 },
+]
 
+/** One meter per subscription, side by side over the worker boxes: reported usage in percent. */
+const METER = { width: 114, gap: 10, y: 217, height: 10 }
 /**
- * In the order they are routed. The CSS timing below is written for exactly six, and for each
- * subscription taking every third job: meter `n` grows with jobs `n` and `n + 3`.
+ * Each bar's usage before the first job and after each job routed to it. The starting figures
+ * are set so that every job above goes to the shortest bar of its moment; an edit that breaks
+ * the rule fails the build instead of drawing a picture the router would not.
  */
-const workers = [
-  { job: 'Build the physics engine', agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' },
-  { job: 'Design the levels', agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' },
-  { job: 'Add the start screen', agent: 'cursor', model: 'grok-4.7-low', effort: null },
-  { job: 'Write the enemy AI', agent: 'claude', model: 'claude-opus-5-5', effort: 'high' },
-  { job: 'Save the high scores', agent: 'codex', model: 'gpt-6.1-terra', effort: 'low' },
-  { job: 'Add keyboard controls', agent: 'cursor', model: 'grok-4.7-medium', effort: null },
-].map((worker, i) => {
+const levels: Record<string, number[]> = { claude: [10], codex: [15], cursor: [48] }
+const atRest: Record<string, number> = {}
+jobs.forEach(({ job, agent, share }, i) => {
+  const now = (name: string) => levels[name][levels[name].length - 1]
+  const roomiest = Object.keys(levels).reduce((a, b) => (now(b) < now(a) ? b : a))
+  if (roomiest !== agent) throw new Error(`HeroFlow: "${job}" would go to ${roomiest}, not ${agent}`)
+  levels[agent].push(now(agent) + share)
+  /** The finished picture shows the first three workers, so the bars rest where those leave them. */
+  if (i === SLOTS - 1) for (const name of Object.keys(levels)) atRest[name] = now(name)
+})
+const meters = Object.entries(levels).map(([agent, steps], i) => {
+  const most = steps[steps.length - 1]
+  return {
+    agent,
+    used: steps[0],
+    x: BOX.x + i * (METER.width + METER.gap),
+    /** The bar at its longest, after its last job. */
+    full: (most / 100) * METER.width,
+    /** Each earlier stage as a share of that: `--s0` before any job, `--s1` after the first, and so on. */
+    stages: {
+      '--rest': atRest[agent] / most,
+      ...Object.fromEntries(steps.map((step, n) => [`--s${n}`, step / most])),
+    },
+  }
+})
+
+const workers = jobs.map((worker, i) => {
   const y = 289 + (i % SLOTS) * 58
   const pick = worker.effort ? `${worker.model} · ${worker.effort}` : worker.model
   const route = `${worker.agent} · ${pick}`
@@ -122,7 +142,7 @@ const label =
   `You tell the orchestrator: ${say.job.text} ${say.split.text} ${say.pick.text} ` +
   'For each job it asks OrcaCompass, gets back an agent, model and effort, and launches an Orca ' +
   'worker with them. Each job goes to the subscription with the most room and takes a share of ' +
-  'it, so the next job goes to another subscription. ' +
+  'it, so the emptiest subscription gets the most jobs. ' +
   `Illustrative usage: ${meters.map((m) => `${m.agent} ${m.used}% used`).join(', ')}. ` +
   `Illustrative routes: ${workers
     .map((w) => `${w.job} runs on ${w.agent} with ${w.model}${w.effort ? ` at ${w.effort} effort` : ''}`)
@@ -179,13 +199,13 @@ const label =
 
     <!-- Usage limits: one bar per subscription, in its maker's colour -->
     <text class="flow__heading" :x="BOX.x" y="205">Usage limits</text>
-    <g v-for="(meter, n) in meters" :key="`meter-${meter.agent}`">
+    <g v-for="meter in meters" :key="`meter-${meter.agent}`">
       <rect class="flow__meter" :x="meter.x" :y="METER.y" :width="METER.width" :height="METER.height" rx="1" />
-      <!-- Drawn at its longest and scaled down, so one bar can grow twice and fall back once -->
+      <!-- Drawn at its longest and scaled down, so one bar can grow job by job and fall back once -->
       <rect
         class="flow__used"
-        :class="[`flow__used--${meter.agent}`, `flow__used--${n}`]"
-        :style="{ '--one': meter.one, '--base': meter.base }"
+        :class="`flow__used--${meter.agent}`"
+        :style="meter.stages"
         :x="meter.x"
         :y="METER.y"
         :width="meter.full"
@@ -269,14 +289,14 @@ const label =
 
 .flow__meter { fill: none; stroke: var(--oc-color-text-subtle); stroke-width: 1.25; }
 /* Fixed maker colours: Anthropic orange, OpenAI blue, Cursor black. The edge keeps black visible on a dark page. */
-/* Without motion the bars show one share each, for the three workers of the finished picture. */
+/* Without motion the bars show the shares of the three workers in the finished picture. */
 .flow__used {
   stroke: var(--oc-color-text-subtle);
   stroke-width: 1.25;
   vector-effect: non-scaling-stroke;
   transform-box: fill-box;
   transform-origin: left center;
-  transform: scaleX(var(--one));
+  transform: scaleX(var(--rest));
 }
 .flow__used--claude { fill: #d97757; }
 .flow__used--codex { fill: #2f6fed; }
@@ -310,9 +330,9 @@ const label =
   .flow__pulse { animation-name: flow-pulse; }
   /* On the loop's own clock, not a job's: the rest at the end is one moment for all of them. */
   .flow__curtain { animation: flow-curtain var(--flow-loop) linear infinite; }
-  .flow__used--0 { animation: flow-used-0 var(--flow-loop) linear infinite; }
-  .flow__used--1 { animation: flow-used-1 var(--flow-loop) linear infinite; }
-  .flow__used--2 { animation: flow-used-2 var(--flow-loop) linear infinite; }
+  .flow__used--claude { animation: flow-used-claude var(--flow-loop) linear infinite; }
+  .flow__used--codex { animation: flow-used-codex var(--flow-loop) linear infinite; }
+  .flow__used--cursor { animation: flow-used-cursor var(--flow-loop) linear infinite; }
   .flow__busy { animation: flow-busy 1.2s ease-in-out calc(var(--wave) * 0.12s) infinite; }
   @supports (offset-path: path('M0,0')) {
     .flow__dot--ask { animation-name: flow-dot-ask; }
@@ -379,23 +399,27 @@ const label =
  * A bar grows by one share as each of its two answers arrives (1.7 s into jobs n and n + 3)
  * and keeps both. All three fall back together in the rest, from 27 s to 28.8 s.
  */
-@keyframes flow-used-0 {
-  0%, 5.6% { transform: scaleX(var(--base)); }
-  7.6%, 45.6% { transform: scaleX(var(--one)); }
-  47.6%, 90% { transform: scaleX(1); }
-  96%, 100% { transform: scaleX(var(--base)); }
+/*
+ * A bar grows while its job's answer comes back: job k answers from 13.33k + 5.6% of the loop,
+ * for two points. Claude takes jobs 1 and 4, Codex jobs 2, 3 and 5, Cursor job 6.
+ */
+@keyframes flow-used-claude {
+  0%, 5.6% { transform: scaleX(var(--s0)); }
+  7.6%, 45.6% { transform: scaleX(var(--s1)); }
+  47.6%, 90% { transform: scaleX(var(--s2)); }
+  96%, 100% { transform: scaleX(var(--s0)); }
 }
-@keyframes flow-used-1 {
-  0%, 18.9% { transform: scaleX(var(--base)); }
-  20.9%, 58.9% { transform: scaleX(var(--one)); }
-  60.9%, 90% { transform: scaleX(1); }
-  96%, 100% { transform: scaleX(var(--base)); }
+@keyframes flow-used-codex {
+  0%, 18.9% { transform: scaleX(var(--s0)); }
+  20.9%, 32.3% { transform: scaleX(var(--s1)); }
+  34.3%, 58.9% { transform: scaleX(var(--s2)); }
+  60.9%, 90% { transform: scaleX(var(--s3)); }
+  96%, 100% { transform: scaleX(var(--s0)); }
 }
-@keyframes flow-used-2 {
-  0%, 32.3% { transform: scaleX(var(--base)); }
-  34.3%, 72.3% { transform: scaleX(var(--one)); }
-  74.3%, 90% { transform: scaleX(1); }
-  96%, 100% { transform: scaleX(var(--base)); }
+@keyframes flow-used-cursor {
+  0%, 72.3% { transform: scaleX(var(--s0)); }
+  74.3%, 90% { transform: scaleX(var(--s1)); }
+  96%, 100% { transform: scaleX(var(--s0)); }
 }
 @keyframes flow-busy {
   0%, 100% { opacity: 0.2; }
