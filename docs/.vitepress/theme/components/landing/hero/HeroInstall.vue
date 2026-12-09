@@ -106,17 +106,24 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   max-width: 34rem;
 }
 
+/* The label wraps inside its own space, so the aside stays on the label's row at any width. */
 .install__head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--oc-space-1) var(--oc-space-3);
+  gap: var(--oc-space-3);
   margin-bottom: var(--oc-space-2);
 }
 
+.install__head > :deep(:not(.install__label)) {
+  flex: none;
+}
+
 .install__label {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
+  text-wrap: balance;
   font-family: var(--oc-font-mono);
   font-size: var(--oc-text-xs);
   font-weight: 700;
@@ -221,6 +228,13 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 .install--update .install__copy:hover,
 .install--update .install__copy--done {
   background: var(--oc-color-surface);
+}
+
+/* On the narrowest phones, tighter tracking keeps the label to two lines beside the aside. */
+@container (max-width: 20rem) {
+  .install--update .install__label {
+    letter-spacing: 0.06em;
+  }
 }
 
 /* Keep the whole command visible on the narrowest phones. */

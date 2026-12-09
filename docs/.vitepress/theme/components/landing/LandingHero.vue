@@ -43,7 +43,10 @@ const { theme } = useData()
           <section id="hero-update" class="hero__update" aria-label="Update OrcaCompass">
             <HeroInstall update label="Already installed? Stay up to date" command="npx orcacompass@latest update">
               <template #aside>
-                <p class="hero__version">Latest release <strong>{{ theme.packageVersion }}</strong></p>
+                <p class="hero__version">
+                  <span>Latest<span class="hero__version-more"> release</span></span>
+                  <strong>{{ theme.packageVersion }}</strong>
+                </p>
               </template>
             </HeroInstall>
             <p class="hero__hint">
@@ -96,6 +99,8 @@ const { theme } = useData()
 /* The install command, then one line on the optional setup step. */
 .hero__steps {
   display: grid;
+  /* A long command scrolls inside its box instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--oc-space-3);
   max-width: 34rem;
 }
@@ -108,13 +113,17 @@ const { theme } = useData()
 
 .hero__update {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--oc-space-2);
   min-width: 0;
   margin-top: var(--oc-space-3);
+  container-type: inline-size;
 }
 
 /* The release number as a caption box, in the fixed colours of every caption box. */
 .hero__version {
+  display: flex;
+  gap: 0.5em;
   margin: 0;
   padding: 1px var(--oc-space-2);
   border: var(--oc-border-strong) solid var(--oc-ink);
@@ -132,6 +141,13 @@ const { theme } = useData()
 .hero__version strong {
   font-family: var(--oc-font-mono);
   letter-spacing: 0;
+}
+
+/* Below the full width of the command box, the tag keeps only "Latest" and the number. */
+@container (max-width: 33rem) {
+  .hero__version-more {
+    display: none;
+  }
 }
 
 .hero__update a {
