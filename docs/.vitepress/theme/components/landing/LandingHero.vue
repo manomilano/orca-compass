@@ -27,8 +27,9 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
           title="Pick the right model for every job."
         >
           <template #lead>
-            OrcaCompass helps your orchestrator in Orca pick an agent, model and reasoning effort for
-            each worker: strong enough for the job, from the subscription with the most room left.
+            When Orca assigns a task, OrcaCompass recommends the agent, model and reasoning effort for
+            the job. It uses regularly updated model benchmarks to match each task's complexity and
+            factors in the quota left on each subscription.
           </template>
         </SectionHeading>
 

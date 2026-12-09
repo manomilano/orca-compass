@@ -150,7 +150,7 @@ const label =
 </script>
 
 <template>
-  <svg class="flow" viewBox="0 0 440 462" role="img" :aria-label="label" focusable="false">
+  <svg class="flow" viewBox="0 0 440 468" role="img" :aria-label="label" focusable="false">
     <defs>
       <clipPath id="flow-clip-orchestrator"><circle :cx="orchestrator.x" :cy="orchestrator.y" :r="orchestrator.r" /></clipPath>
       <clipPath id="flow-clip-compass"><circle :cx="compass.x" :cy="compass.y" :r="compass.r" /></clipPath>
@@ -168,7 +168,7 @@ const label =
     <text class="flow__marked" :x="say.pick.x" :y="say.pick.y" :textLength="say.pick.width">{{ say.pick.text }}</text>
 
     <!-- Everything under the request, moved down as one so the request stands apart from it -->
-    <g transform="translate(0 12)">
+    <g transform="translate(0 18)">
       <!-- Fixed lines: the two lanes to OrcaCompass, the trunk to the workers -->
       <path class="flow__line" :d="ASK" />
       <path class="flow__line" :d="ANSWER" />
