@@ -78,7 +78,7 @@ const readable = `advanced → claude · claude-sonnet-5-5 · medium (high confi
           <div class="demo-panel__code">
             <p class="demo-context">Launch with the returned arguments, then verify using the receipt’s dispatch ID.</p>
             <CommandBlock command='orca orchestration worker-start --spec "&lt;actual task&gt;" --agent claude --model claude-sonnet-5-5 --effort medium' label="Launch with the returned arguments" />
-            <CommandBlock command="orcacompass verify --dispatch ctx_example" label="Check the launched worker" output="started: claude · claude-sonnet-5-5 — working for 8s with no refusal&#10;next:&#10;  1. nothing: wait for worker_done as usual" output-label="Illustrative output · example dispatch ID" />
+            <CommandBlock command="orcacompass verify --dispatch ctx_example --reservation rsv_3f9a1c2b7d10" label="Check the launched worker" output="started: claude · claude-sonnet-5-5 — working for 8s with no refusal&#10;next:&#10;  1. nothing: wait for worker_done as usual&#10;reservation rsv_3f9a1c2b7d10: pending → running" output-label="Illustrative output · example dispatch ID" />
           </div>
           <ol class="demo-notes">
             <li><strong>The orchestrator launches</strong><p>OrcaCompass recommends; Orca launches.</p></li>
