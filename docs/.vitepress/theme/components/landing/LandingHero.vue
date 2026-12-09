@@ -22,9 +22,14 @@ const { theme } = useData()
           title="Pick the right model for every job."
         >
           <template #lead>
-            When Orca assigns a task, OrcaCompass recommends the agent, model and reasoning effort for
-            the job. It uses regularly updated model benchmarks to match each task's complexity and
-            factors in the quota left on each subscription.
+            <span class="hero__lead-line">
+              When Orca assigns a task, OrcaCompass recommends the agent, model and reasoning effort
+              for the job.
+            </span>
+            <span class="hero__lead-line">
+              It uses regularly updated model benchmarks to match each task's complexity and factors
+              in the quota left on each subscription.
+            </span>
           </template>
         </SectionHeading>
 
@@ -84,6 +89,20 @@ const { theme } = useData()
 
 .hero__copy :deep(.oc-heading) {
   margin-bottom: 0;
+}
+
+/* Two sentences, one size under the usual lead: each starts its own line and breaks evenly. */
+.hero__copy :deep(.oc-heading--h1 .oc-heading__lead) {
+  font-size: var(--oc-text-md);
+}
+
+.hero__lead-line {
+  display: block;
+  text-wrap: pretty;
+}
+
+.hero__lead-line + .hero__lead-line {
+  margin-top: var(--oc-space-2);
 }
 
 /* The install command, then one line on the optional setup step. */
