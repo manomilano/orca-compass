@@ -219,6 +219,36 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   flex: none;
 }
 
+/*
+ * The main command is the inverse of the page in both themes, like the pressed option above it:
+ * dark on the light page, light on the dark one. The update command below stays page-coloured.
+ */
+.dark .install:not(.install--update) .install__frame {
+  background: var(--oc-foam);
+  color: var(--oc-ink);
+}
+
+/* Gold is for fills; on the light box the prompt takes a darker gold that reads as text. */
+.dark .install:not(.install--update) .install__prompt {
+  color: #8a5a00;
+}
+
+.dark .install:not(.install--update) .install__copy {
+  border-left-color: var(--oc-ink);
+  background: var(--oc-mist);
+  color: var(--oc-ink);
+}
+
+.dark .install:not(.install--update) .install__copy:hover {
+  background: var(--oc-paper);
+}
+
+.dark .install:not(.install--update) .install__copy--done,
+.dark .install:not(.install--update) .install__copy--done:hover {
+  background: var(--oc-ink);
+  color: var(--oc-foam);
+}
+
 /* The update command is secondary to the main install action. */
 .install--update .install__frame {
   background: var(--oc-color-bg);
