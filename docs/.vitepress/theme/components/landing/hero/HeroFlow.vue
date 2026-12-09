@@ -5,7 +5,8 @@
  * It follows the Skill's own order (skills/orcacompass/SKILL.md, "Route, then launch"), once
  * per worker: the orchestrator asks OrcaCompass about a job (`orcacompass route`), OrcaCompass
  * answers with an agent, model and effort, the orchestrator launches the worker with them
- * (`orca orchestration worker-start`), and `orcacompass verify` reports `started`.
+ * (`orca orchestration worker-start`). Each launched worker shows a small grid of squares that
+ * ripples while it runs.
  *
  * Between the two sits what OrcaCompass weighs besides the job: how much of each subscription
  * is used. One bar per subscription, told apart by its maker's colour and nothing else. The
@@ -106,6 +107,14 @@ const workers = [
     launch: `M${orchestrator.x},${orchestrator.y + orchestrator.r} V${y - 8} Q${orchestrator.x},${y} ${orchestrator.x + 8},${y} H${BOX.x}`,
   }
 })
+/** The running mark in a worker's box: a three by three grid of squares, lit in a wave from one corner. */
+const BUSY = { x: 357, size: 3.4, pitch: 4.8 }
+const squares = Array.from({ length: 9 }, (_, n) => {
+  const column = n % 3
+  const row = Math.floor(n / 3)
+  return { dx: column * BUSY.pitch, dy: (row - 1) * BUSY.pitch - BUSY.size / 2, wave: column + row }
+})
+
 /** One entry per slot, for the parts drawn once per box. */
 const slots = workers.slice(0, SLOTS)
 
@@ -207,9 +216,18 @@ const label =
       <text class="flow__job" :x="BOX.x + 14" :y="worker.y - 10">{{ worker.job }}</text>
       <rect class="flow__mark flow__mark--pick" :x="BOX.x + 10" :y="worker.y + 2" :width="worker.routeWidth + 8" height="17" rx="2" />
       <text class="flow__route" :x="BOX.x + 14" :y="worker.y + 10.5" :textLength="worker.routeWidth">{{ worker.route }}</text>
-      <rect class="flow__chip" x="354" :y="worker.y - 11" width="74" height="22" rx="2" />
-      <path class="flow__check" :d="`M362,${worker.y} l3.5,3.5 l6,-7`" />
-      <text class="flow__chip-text" x="377" :y="worker.y">started</text>
+      <rect
+        v-for="(square, n) in squares"
+        :key="n"
+        class="flow__busy"
+        :style="{ '--wave': square.wave }"
+        :x="BUSY.x + square.dx"
+        :y="worker.y + square.dy"
+        :width="BUSY.size"
+        :height="BUSY.size"
+        rx="0.6"
+      />
+      <text class="flow__state" x="377" :y="worker.y">running</text>
     </g>
     <text class="flow__command" x="438" y="443" text-anchor="end">Illustrative routes and usage</text>
   </svg>
@@ -271,9 +289,9 @@ const label =
 .flow__slot { fill: none; stroke: var(--oc-color-text-subtle); stroke-width: 1.25; stroke-dasharray: 4 4; opacity: 0.55; }
 .flow .flow__job { font: 600 13.5px var(--oc-font-text); }
 .flow .flow__route { fill: var(--oc-ink); font: 11px var(--oc-font-mono); }
-.flow__chip { fill: none; stroke: var(--oc-color-text-subtle); stroke-width: 1.25; }
-.flow__check { fill: none; stroke: var(--oc-color-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.flow .flow__chip-text { font: 700 11px var(--oc-font-mono); }
+/* Without motion the wave is frozen: brightest in one corner, fading to the opposite one. */
+.flow__busy { fill: var(--flow-pick); opacity: calc(1 - var(--wave) * 0.18); }
+.flow .flow__state { font: 700 11px var(--oc-font-mono); }
 
 /*
  * Each job runs the same 24 s loop, starting one 4 s step after the job before it. In its
@@ -292,6 +310,7 @@ const label =
   .flow__answer { animation-name: flow-answer; }
   .flow__worker { animation-name: flow-worker; }
   .flow__pulse { animation: flow-pulse var(--flow-step) ease-out infinite; }
+  .flow__busy { animation: flow-busy 1.2s ease-in-out calc(var(--wave) * 0.12s) infinite; }
   @supports (offset-path: path('M0,0')) {
     .flow__dot--ask { animation-name: flow-dot-ask; }
     .flow__dot--answer { animation-name: flow-dot-answer; }
@@ -349,6 +368,10 @@ const label =
 @keyframes flow-worker {
   0%, 13%, 50%, 100% { opacity: 0; }
   15%, 46% { opacity: 1; }
+}
+@keyframes flow-busy {
+  0%, 100% { opacity: 0.2; }
+  40% { opacity: 1; }
 }
 /* OrcaCompass weighs the job between the question and the answer. */
 @keyframes flow-pulse {
