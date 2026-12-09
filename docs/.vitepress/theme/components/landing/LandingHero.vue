@@ -38,7 +38,7 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
             :command="how === 'agent' ? agentPrompt : undefined"
             :prompt="how === 'agent'"
           >
-            <template #aside>
+            <template #options>
               <div class="hero__how" role="group" aria-label="How to install">
                 <button type="button" class="hero__how-option" :aria-pressed="how === 'terminal'" @click="how = 'terminal'">
                   Terminal
@@ -122,22 +122,21 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   color: var(--oc-color-text-muted);
 }
 
-/* Two-way switch on the install label row. It is the one control there, so it alone is raised. */
+/* Both methods sit inside the gold tab attached to the command they change. */
 .hero__how {
   display: flex;
-  overflow: hidden;
-  border: var(--oc-border-strong) solid var(--oc-color-line);
-  border-radius: var(--oc-radius-md);
-  background: var(--oc-color-surface);
-  box-shadow: 3px 3px 0 var(--oc-color-shadow);
+  gap: 2px;
+  padding-inline-start: var(--oc-space-2);
+  border-inline-start: 1px solid currentColor;
 }
 
 .hero__how-option {
-  min-height: 30px;
+  min-height: 32px;
   padding: 0 var(--oc-space-3);
   border: 0;
   background: transparent;
-  color: var(--oc-color-text-muted);
+  color: var(--oc-ink);
+  border-radius: var(--oc-radius-sm);
   font-family: var(--oc-font-text);
   font-size: var(--oc-text-sm);
   font-weight: 700;
@@ -146,21 +145,18 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   cursor: pointer;
 }
 
-.hero__how-option + .hero__how-option {
-  border-left: var(--oc-border-strong) solid var(--oc-color-line);
-}
-
 .hero__how-option:hover {
-  color: var(--oc-color-text);
+  text-decoration: underline;
 }
 
 .hero__how-option[aria-pressed='true'] {
-  background: var(--oc-color-text);
-  color: var(--oc-color-bg);
+  background: var(--oc-ink);
+  color: var(--oc-foam);
 }
 
 .hero__how-option:focus-visible {
-  outline-offset: 2px;
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
 }
 
 .hero__update {

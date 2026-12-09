@@ -74,7 +74,10 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 <template>
   <div class="install" :class="{ 'install--update': update }">
     <div class="install__head">
-      <p class="install__label">{{ label }}</p>
+      <div class="install__label" :class="{ 'install__label--options': $slots.options }">
+        {{ label }}
+        <slot name="options" />
+      </div>
       <slot name="aside" />
     </div>
     <div class="install__frame">
@@ -149,6 +152,11 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   line-height: 1.2;
   letter-spacing: 0.01em;
   text-wrap: balance;
+}
+
+.install__head > .install__label--options {
+  gap: var(--oc-space-2);
+  padding: 3px 3px 3px var(--oc-space-3);
 }
 
 .install__frame {
