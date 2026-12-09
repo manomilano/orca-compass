@@ -101,10 +101,6 @@ const { theme } = useData()
   text-wrap: pretty;
 }
 
-.hero__lead-line + .hero__lead-line {
-  margin-top: var(--oc-space-2);
-}
-
 /* The install command, then one line on the optional setup step. */
 .hero__steps {
   display: grid;
