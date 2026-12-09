@@ -27,7 +27,7 @@ const groups = [
 <template>
   <section id="docs" class="landing-section landing-section--alt" aria-labelledby="docs-title">
     <div class="oc-container">
-      <SectionHeading id="docs-title" title="Start with the docs" />
+      <SectionHeading id="docs-title" title="Explore the docs" />
       <nav class="chart-index" aria-label="Documentation by task">
         <section v-for="group in groups" :key="group.title" class="chart-index__group" :aria-labelledby="`docs-${group.title.toLowerCase().replace(/\s+/g, '-')}`">
           <header class="chart-index__heading">

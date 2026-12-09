@@ -3,6 +3,10 @@
  * Landing page composition. Each section is self-contained: it owns its
  * <section class="landing-section" id="..."> root and everything inside.
  * Keep the section ids stable; other pages may link to #install etc.
+ *
+ * The order follows a first visit: what it is, which agents it works with, how a route is made
+ * and read, how to install, then where to read more. The agents and docs sections trade places
+ * without breaking the alternating bands, since both are tinted (`landing-section--alt`).
  */
 import LandingAgents from './LandingAgents.vue'
 import LandingCommunity from './LandingCommunity.vue'
@@ -18,11 +22,11 @@ import LandingWorkflow from './LandingWorkflow.vue'
   <div class="landing">
     <LandingHero />
     <LandingStory />
-    <LandingDocsMap />
+    <LandingAgents />
     <LandingWorkflow />
     <LandingRouteDemo />
     <LandingInstall />
-    <LandingAgents />
+    <LandingDocsMap />
     <LandingCommunity />
   </div>
 </template>
