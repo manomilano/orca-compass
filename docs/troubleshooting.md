@@ -153,7 +153,7 @@ a newer reading for another account clears it. Usage is never replaced by 0%.
 Without any snapshot, routing still works, but every route has low confidence,
 carries a warning and cannot be ranked by quota.
 
-Other causes of low confidence: Orca reports no usage for that agent (for **Antigravity**, update Orca and turn on Antigravity usage in Orca: Orca 1.4.280 and 1.4.281 report none, see `stablyai/orca#50137`; until then its models stay usable via `prefer`, `--agent antigravity` or the low-confidence fallback, without quota calculations), the
+Other causes of low confidence: Orca reports no usage for that agent (for **Antigravity**, update Orca and keep Antigravity usage on in Orca: Orca 1.4.280 to 1.4.286 report none (`stablyai/orca#50137`), 1.4.287 has it switched off, and from 1.4.288 it is on by default; until then its models stay usable via `prefer`, `--agent antigravity` or the low-confidence fallback, without quota calculations), the
 snapshot is older than four times `usageStaleMinutes` (2 hours by default), or
 a window's reset time passed since the snapshot was taken. `orca account list --json`
 asks Orca to refresh cached usage when stale (`refreshStaleUsage: true`) and
