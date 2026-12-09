@@ -133,9 +133,10 @@ documentation alone does not deploy the website.
 | Path | Responsibility |
 | --- | --- |
 | `src/cli.ts`, `src/setup.ts`, `src/install.ts`, `src/verify.ts` | CLI commands, setup, installation, and launch verification |
+| `src/update.ts`, `src/automatic-update.ts`, `src/auto-install.ts`, `src/skill-refresh.ts`, `src/update-journal.ts` | Background update checks, notices, opt-in automatic installation, recovery journal, and user Skill refresh |
 | `src/evidence/` | Evidence snapshot loading, scoring, bands, and refresh |
 | `src/placements/` | Agent discovery, model profiles, and cached model tier placement |
-| `src/routing/` | Usage and Orca settings, routing, effort, and rejection handling |
+| `src/routing/` | Usage and Orca settings, quota and reservations, routing, effort, and rejection handling |
 | `src/system/`, `src/types.ts`, `src/config.ts`, `src/paths.ts` | Process execution, shared types, configuration, and paths |
 | `tests/` | Tests, synthetic fixtures, and helpers |
 | `data/`, `scripts/` | Bundled metadata snapshots and maintenance scripts |
@@ -241,7 +242,8 @@ Anyone can contribute; only the maintainer releases. A release is never a side
 effect of merging or of pushing a tag.
 
 1. A pull request raises `version` in `package.json` and `package-lock.json`,
-   updates `tests/version.test.ts`, and adds a `## <version>` section to
+   updates `tests/version.test.ts` and the `--skill` version stamp in
+   `skills/orcacompass/SKILL.md`, and adds a `## <version>` section to
    `CHANGELOG.md`. Releases raise the patch number (0.2.1, then 0.2.2); a
    minor or major step is the maintainer's decision.
 2. After the merge, the maintainer runs the **Release** workflow on `main`

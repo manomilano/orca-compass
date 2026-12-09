@@ -375,3 +375,8 @@ needed); live model listings have 30 s each and usage has 20 s. These limits
 apply to individual operations, not the total call. See
 [The first call is slow](troubleshooting.md#the-first-call-is-slow) for how
 the concurrent operations affect waiting time.
+
+After printing output, most commands also check `update.json` and, when updates
+are not `off` and `update.checkIntervalHours` have passed, start a detached
+background lookup for a newer release without blocking the command; see
+[The update check](commands.md#the-update-check).

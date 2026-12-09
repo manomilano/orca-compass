@@ -15,7 +15,7 @@ const links = [
 </script>
 
 <template>
-  <section id="community" class="landing-section" aria-labelledby="community-title">
+  <section id="community" class="landing-section landing-section--alt" aria-labelledby="community-title">
     <div class="oc-container">
       <ComicPanel tag="figure" flush class="community__art">
         <picture>
@@ -37,13 +37,6 @@ const links = [
           <a :href="withBase('/community.html')">Community and support</a>
         </nav>
       </div>
-      <RouteLine glow />
-      <div class="community__actions">
-        <CompassButton href="#install" arrow>Install OrcaCompass</CompassButton>
-        <CompassButton href="https://github.com/manomilano/orca-compass" variant="secondary">
-          View on GitHub<span class="oc-sr-only"> (external site)</span>
-        </CompassButton>
-      </div>
     </div>
   </section>
 </template>
@@ -51,14 +44,12 @@ const links = [
 <style scoped>
 .community__art.oc-panel { margin-bottom: var(--oc-space-7); }
 .community__art img { display: block; width: 100%; height: auto; }
-.community__closing { display: grid; gap: var(--oc-space-6); margin-bottom: var(--oc-space-7); }
+.community__closing { display: grid; gap: var(--oc-space-6); }
 .community__links { display: flex; flex-direction: column; align-self: start; border-top: var(--oc-border-strong) solid var(--oc-color-line); }
 .community__links a { display: flex; align-items: center; justify-content: space-between; gap: var(--oc-space-3); min-height: 44px; padding-block: var(--oc-space-3); border-bottom: var(--oc-border-hair) solid var(--oc-color-rule); color: var(--oc-color-link); text-decoration: underline; text-underline-offset: 3px; }
 .community__links a:hover { color: var(--oc-color-link-hover); }
 .community__external { display: inline-flex; flex: none; }
 .community__external :deep(svg) { width: 18px; height: 18px; }
-.community__actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--oc-space-5); padding-top: var(--oc-space-6); }
-.community__actions :deep(.oc-button__label) { display: inline-flex; align-items: center; gap: 0.45em; }
 @media (min-width: 960px) {
   .community__closing { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--oc-space-8); }
 }

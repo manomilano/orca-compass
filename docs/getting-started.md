@@ -58,8 +58,35 @@ The CLI goes to npm's global folder; that prefix must be writable.
 Keep Orca's own orchestration skill installed alongside it: OrcaCompass only
 recommends a route; Orca's skill explains how to launch and supervise workers.
 
-To update, uninstall, install a user-wide Skill or build from source, see
+To use OrcaCompass in every project, choose Global when the installer asks
+for scope, or run `npx orcacompass install --global`.
+
+To update, uninstall or build from source, see
 [More install options](#other-options).
+
+### Install with your agent {#with-your-agent}
+
+Instead of running the command yourself, paste this to your coding agent:
+
+> Install OrcaCompass for me. Follow https://manomilano.github.io/orca-compass/getting-started.html#with-your-agent
+
+If you are the agent doing the install:
+
+1. Ask the user whether they want OrcaCompass in every project or only in
+   this one, unless they already said.
+2. Run the installer without prompts:
+
+   ```sh
+   npx orcacompass install --global --yes   # every project (user-wide Skill)
+   npx orcacompass install --yes            # this project only, from its root
+   ```
+
+   Add `--agent <name>`, for example `--agent claude-code`, to install the
+   Skill for specific agents only.
+3. Check the result with `orcacompass --version` and tell the user what was
+   installed.
+4. Offer the optional setup: with the Skill installed, the user can ask you
+   to "set up OrcaCompass".
 
 ## 2. First-time setup {#first-time-setup}
 
@@ -221,6 +248,19 @@ project root. If the Skill is newer, use the CLI update command in the notice.
 With automatic updates enabled, a verified CLI upgrade also refreshes existing
 user-level copies that still match the previous release. Edited copies and
 project copies stay under your control.
+
+Release notices are on by default (`notify` mode): at most once a day, a
+background check asks npm for the latest stable release and your orchestrator
+relays the notice. Run `orcacompass update --check` to look immediately without
+installing anything, or `orcacompass update-mode off` (or set
+`ORCACOMPASS_UPDATE=off`) to stop checks and notices. To opt in to unattended
+CLI updates on a regular global npm installation, inspect eligibility and read
+the warning with `orcacompass auto-update --json`, then confirm with
+`orcacompass auto-update enable` (`orcacompass auto-update disable` returns to
+notices). See [`update`](commands.md#update),
+[`update-mode`](commands.md#update-mode),
+[`auto-update`](commands.md#auto-update) and
+[Updates](configuration.md#updates).
 
 ### Uninstall
 

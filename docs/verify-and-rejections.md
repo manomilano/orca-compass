@@ -212,4 +212,4 @@ $ orcacompass verify --dispatch d-7f3a --json
 Text output has the same content: the verdict line
 (`<status>: <agent> · <model> — <detail>`), `agent said: …` for a rejection,
 the last terminal lines prefixed with `|` (for `stalled`, `failed` and
-`unknown`), then a numbered `next:` list.
+`unknown`), then a numbered `next:` list and the reservation line.

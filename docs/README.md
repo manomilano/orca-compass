@@ -50,7 +50,7 @@ To build, test or change OrcaCompass itself, see
 | **Effort** | The reasoning level passed to the agent: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | **Route** | One recommendation: agent, model, effort, plus `launchArgs` for `orca orchestration worker-start` |
 | **Usage pool** | A rate-limit window Orca reports for an agent: `session`, `weekly`, `monthly`, `fableWeekly`, or a named bucket |
-| **Quota bucket** | One limit enforced on its own: a provider, an account and a usage window. Routes are ranked by the capacity their most restrictive bucket has left |
+| **Quota bucket** | One limit enforced on its own: a provider, an account and a usage window. Routes are ranked by the pace score of their most restrictive bucket (window time elapsed minus reported and reserved usage) |
 | **Reservation** | The percentage points a routed worker holds on each bucket it draws on, until Orca's usage covers it. Rebuilt from the worker records on every refresh, never accumulated |
 | **Effective / prospective usage** | Reported usage plus reservations; plus this worker's own buffer. The risk thresholds apply to the prospective usage |
 | **Preference (pin)** | Your favorite route for a tier; used while its prospective usage stays below `preferRiskLimit` |

@@ -90,14 +90,9 @@ export default defineConfig({
       dark: { src: '/brand/mark-on-dark.svg', width: 32, height: 32, alt: '' },
     },
     nav: [
-      { text: 'Get started', link: '/getting-started' },
       { text: 'Docs', link: '/guide' },
-      { text: 'Reference', items: [
-        { text: 'Commands', link: '/commands' },
-        { text: 'Configuration', link: '/configuration' },
-        { text: 'Tiers and routing', link: '/tiers-and-routing' },
-        { text: 'Troubleshooting', link: '/troubleshooting' },
-      ] },
+      { text: 'Commands', link: '/commands' },
+      { text: 'Troubleshooting', link: '/troubleshooting' },
     ],
     socialLinks: [
       { icon: 'github', link: 'https://github.com/manomilano/orca-compass', ariaLabel: 'OrcaCompass on GitHub' },

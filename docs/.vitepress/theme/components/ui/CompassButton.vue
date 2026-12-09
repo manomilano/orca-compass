@@ -102,13 +102,22 @@ const resolvedHref = computed(() => {
   transform: translate(2px, 2px);
 }
 
+/* Same frame, shadow and lift as the primary; only the fill differs. */
 .oc-button--secondary {
-  background-color: transparent;
+  background-color: var(--oc-color-surface);
   color: var(--oc-color-text);
+  box-shadow: 3px 3px 0 var(--oc-color-shadow);
 }
 
 .oc-button--secondary:hover {
   background-color: var(--oc-color-bg-soft);
+  box-shadow: 5px 5px 0 var(--oc-color-shadow);
+  transform: translate(-2px, -2px);
+}
+
+.oc-button--secondary:active {
+  box-shadow: 1px 1px 0 var(--oc-color-shadow);
+  transform: translate(2px, 2px);
 }
 
 .oc-button__arrow {

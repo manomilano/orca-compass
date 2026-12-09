@@ -111,6 +111,52 @@
   }
 }
 
+/*
+ * The default theme pins the top bar only from 960 px and lets it scroll away below that. Here it
+ * stays at the top at every width, so the menu and the "Get started" button are always in reach. On a
+ * docs page the bar with "Menu" and "On this page" then sticks under it instead of over it.
+ */
+@media (max-width: 959.98px) {
+  .Layout .VPNav.VPNav {
+    position: sticky;
+  }
+
+  .Layout .VPLocalNav.VPLocalNav {
+    top: calc(var(--vp-nav-height) + var(--vp-layout-top-height, 0px));
+    padding-top: 0;
+  }
+
+  /* With no menu and no outline that bar holds only "Return to top"; the pinned bar makes it a second one for nothing. */
+  .Layout .VPLocalNav.VPLocalNav.fixed {
+    display: none;
+  }
+}
+
+/*
+ * Between 768 px and 960 px the bar cannot hold the page links beside the search, the theme
+ * switch, the repository link and the "Get started" button. The links move behind the three lines
+ * there, as they do on a phone; the default theme would keep them in the bar from 768 px.
+ * The menu then lists only the links, since the switch and the repository link stay in the bar.
+ */
+@media (min-width: 768px) and (max-width: 959.98px) {
+  .VPNav .VPNavBar .VPNavBarMenu {
+    display: none;
+  }
+
+  .VPNav .VPNavBar .VPNavBarHamburger {
+    display: flex;
+  }
+
+  .VPNav .VPNavScreen.VPNavScreen {
+    display: block;
+  }
+
+  .VPNav .VPNavScreen .appearance,
+  .VPNav .VPNavScreen .social-links {
+    display: none;
+  }
+}
+
 /* A smaller name and mark below the full desktop width, so the bar holds every control. */
 @media (min-width: 768px) and (max-width: 1279.98px) {
   .VPNavBarTitle .title {
@@ -221,7 +267,7 @@
 
 /*
  * The landing page (docs/index.md, layout: page) renders LandingPage.vue,
- * which wraps the eight sections in .landing. Every section root is
+ * which wraps the seven sections in .landing. Every section root is
  * <section class="landing-section" id="..."> and owns everything inside it.
  */
 .landing {

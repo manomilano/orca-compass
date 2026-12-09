@@ -178,7 +178,7 @@ export async function checkSite(options) {
       checks.version.checked++;
       const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
       const block = source.match(/<section\b[^>]*\bid="hero-update"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
-      if (!block.includes(`Current version: ${version}</strong>`) ||
+      if (!block.includes(`>${version}</strong>`) ||
           !/>npx orcacompass@latest update<\/code>/.test(block)) {
         issue('version', file, '#hero-update', `Expected current version ${version} next to the update command`);
       }

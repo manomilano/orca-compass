@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * Three-panel graphic-novel strip, then the plain-words version of the problem.
- * Panels stack on phones and sit side by side from 900 px.
+ * Three-panel graphic-novel strip, then the agents the routes lead to, closed by the plain-words
+ * version of the strip. Panels stack on phones and sit side by side from 900 px.
  */
+import LandingAgents from './LandingAgents.vue'
 import StoryPanel from './story/StoryPanel.vue'
 </script>
 
@@ -33,13 +34,12 @@ import StoryPanel from './story/StoryPanel.vue'
         </StoryPanel>
       </ol>
 
-      <div class="story__after">
-        <RouteLine class="story__route" />
-        <p>
-          OrcaCompass picks a model that can do the job and still has usage left; Orca launches
-          the worker on it.
+      <LandingAgents class="story__agents">
+        <p class="story__after">
+          OrcaCompass uses regularly updated model benchmarks to match each task's complexity and
+          factors in the quota left on each subscription.
         </p>
-      </div>
+      </LandingAgents>
     </div>
   </section>
 </template>
@@ -55,21 +55,17 @@ import StoryPanel from './story/StoryPanel.vue'
   list-style: none;
 }
 
-/* Wide enough for the closing sentence to sit on one line on a desktop screen. */
+/* The closing sentence, under the agent list and over its links. */
 .story__after {
-  margin: clamp(var(--oc-space-6), 4vw, var(--oc-space-7)) auto 0;
-}
-
-.story__route {
-  margin-bottom: var(--oc-space-5);
-}
-
-.story__after p {
-  margin: 0;
+  margin: var(--oc-space-5) 0 0;
   font-size: var(--oc-text-md);
   line-height: var(--oc-leading-body);
   color: var(--oc-color-text-muted);
   text-wrap: pretty;
+}
+
+.story__agents {
+  margin-top: var(--oc-space-6);
 }
 
 @media (min-width: 900px) {
@@ -79,10 +75,6 @@ import StoryPanel from './story/StoryPanel.vue'
     /* Room for the panel shadows at the edge of the grid. */
     padding-right: 5px;
     padding-bottom: 5px;
-  }
-
-  .story__after {
-    margin-inline: 0;
   }
 }
 </style>

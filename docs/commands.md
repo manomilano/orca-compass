@@ -92,7 +92,8 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `setup --complete` | An empty config if absent; table caches when stale |
 | `setup --skip` | An empty config if absent; table caches when stale |
 | `install`, `update` | Agents' skills folders; a global npm package |
-| `auto-update`, `auto-update enable\|disable` | Eligibility in `update.json` and temporary `.orcacompass-write-*` probes under the global prefix. Enable/disable also write the consent receipt and update mode. |
+| `auto-update`, `auto-update enable` | Eligibility in `update.json` and temporary `.orcacompass-write-*` probes under the global prefix; `enable` also writes the consent receipt and `update.mode` |
+| `auto-update disable` | Revokes the consent receipt, clears obsolete failed or downgrade-pause notices in `update.json`, and changes `auto` to `notify` in the config |
 | Automatic worker | The waiter and install locks in the same profile, account install locks, a recovery journal, private `install-*` staging folders, the global package and matching user Skills. See [Updates](configuration.md#updates) for paths. |
 | `update --check` | `update.json` in the cache folder |
 | `update-mode notify`, `update-mode off` | `update.mode` in the config (list writes nothing) |
@@ -680,7 +681,7 @@ attempt, it claims the attempt and starts a background process that runs
 folder, killed after 20 seconds, and records the answer. The command itself
 neither waits for it nor contacts the network. A failed lookup still counts as
 the attempt: the next one is a full interval later. `install`, `update`,
-`uninstall`, `--help` and `--version` start no check.
+`auto-update`, `uninstall`, `--help` and `--version` start no check.
 
 The cache folder is resolved to an absolute path once, by the command, and
 given to the background process, which uses that folder for its state, its

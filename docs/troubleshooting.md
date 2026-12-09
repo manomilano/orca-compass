@@ -64,8 +64,9 @@ cancelled or could not remove every copy. The shared CLI was retained. Fix
 the reported problem and retry `uninstall --global`.
 
 **`The Skill was removed, but CLI removal failed (…)`**: npm could not remove
-the global package; its own output above says why. Run
-`npm uninstall -g orcacompass`. Your config and cache are preserved.
+the global package; its own output above says why. Turn automatic updates off
+first if enabled, then run `npm uninstall -g orcacompass`. Your config and
+cache are preserved.
 
 **`Cannot check the installed CLI …`**: npm could not read its global package
 metadata. Run `npm ls --global --depth=0 --json orcacompass` to inspect the
@@ -79,6 +80,25 @@ on Windows, or its `bin` subfolder on macOS/Linux, to PATH and open a new termin
 Ask your orchestrator to "set up OrcaCompass" in chat instead (it reads
 `orcacompass setup --json`), or set things one at a time with `agents`,
 `prefer` and `ban`. See [First-time setup](getting-started.md#first-time-setup).
+
+## Updates
+
+**A command failed once during an automatic update.** When `update.mode` is
+`auto`, a command started while npm is replacing the global package files can
+fail once. Repeat the command after the swap. If `orcacompass` stopped starting,
+repair it with `npm install -g orcacompass@latest`.
+
+**Skill and CLI version mismatch.** If a notice says the loaded Skill is older
+than the CLI, refresh it with `orcacompass install --global --yes --skill-only`
+(user-level Skill) or `orcacompass install --yes --skill-only` from the project
+root (project Skill). If the CLI is older than the Skill, run the update command
+in the notice (`orcacompass update --global --yes` or `orcacompass update --yes`).
+
+**Update checks failing or unwanted.** Run `orcacompass status` to see the last
+check error or automatic-update state, or `orcacompass update --check` to test
+the npm lookup now. `orcacompass update-mode off` (or `ORCACOMPASS_UPDATE=off`)
+stops checks and notices; `orcacompass auto-update disable` returns automatic
+mode to notices. See [Updates](configuration.md#updates).
 
 ## An agent is not used
 
@@ -133,7 +153,7 @@ a newer reading for another account clears it. Usage is never replaced by 0%.
 Without any snapshot, routing still works, but every route has low confidence,
 carries a warning and cannot be ranked by quota.
 
-Other causes of low confidence: Orca reports no usage for that agent (notably **Antigravity on Orca 1.4.280+**, where Orca retired the standalone Antigravity usage meter in `stablyai/orca#50137` — Antigravity models remain discovered and usable via `prefer`, `--agent antigravity`, or automatic low-confidence fallback, without quota calculations until supported reporting returns), the
+Other causes of low confidence: Orca reports no usage for that agent (for **Antigravity**, update Orca to 1.4.288 or newer: Orca 1.4.280 to 1.4.286 report none (`stablyai/orca#50137`), 1.4.287 has it switched off, and from 1.4.288 it is on by default; until then its models stay usable via `prefer`, `--agent antigravity` or the low-confidence fallback, without quota calculations), the
 snapshot is older than four times `usageStaleMinutes` (2 hours by default), or
 a window's reset time passed since the snapshot was taken. `orca account list --json`
 asks Orca to refresh cached usage when stale (`refreshStaleUsage: true`) and
@@ -254,9 +274,13 @@ command that reads the config exits 2 until it is valid. When a value has the
 wrong type the message names the key, such as `usageStaleMinutes must be a
 non-negative number`.
 
-Unknown keys are ignored without a warning (retired `scoreWeight`, `classWeight` and
-`modelsDevTtlHours` have specific migration warnings), so a setting that has no effect is
-often a typo, such as `denyAgent` for `denyAgents`. Check the spelling against
+Unknown keys are ignored without a warning (retired `scoreWeight`, `classWeight`,
+`modelsDevTtlHours`, `thresholds`, `usageRiskLimit`, `handoutMinutes` and
+`handoutPercent` have specific migration warnings), so a setting that has no effect is
+often a typo, such as `denyAgent` for `denyAgents`. Invalid values in the
+`update` section produce a warning instead of exit code 2 (an invalid `mode` or
+non-object section falls back to `off`, an invalid `checkIntervalHours` to `24`,
+and an invalid `minReleaseAgeHours` to `72`). Check the spelling against
 [Configuration](configuration.md#keys-and-defaults).
 
 ## A window flashes on Windows
@@ -279,7 +303,8 @@ timeout (manifest, then snapshot when needed); each live listing has 30 s and
 Orca usage has 20 s. These are individual limits, not a total call budget. That
 happens on the first call, during `orcacompass refresh`, and when the table
 becomes stale. A routing request with a fresh table only runs `orca account list`
-for live usage. `status` and `tiers` say when the table was built.
+for live usage (plus `orca orchestration worker-list` when reconciling active
+reservations). `status` and `tiers` say when the table was built.
 
 Deleting the cache also forgets worker reservations and saved model refusals,
 as well as discovery and evidence data. See

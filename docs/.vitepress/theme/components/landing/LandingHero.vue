@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Landing hero: the headline, actions and install command, with an animated diagram of how
+ * Landing hero: the headline, the install and update commands, and an animated diagram of how
  * one request becomes routed workers. The diagram sits beside the text from 1024 px and
  * under it below that. The section follows the light or dark theme.
  */
@@ -22,33 +22,31 @@ const { theme } = useData()
           title="Pick the right model for every job."
         >
           <template #lead>
-            OrcaCompass recommends an agent, model and reasoning effort for each coding job in Orca,
-            using model evidence and remaining subscription usage.
+            When Orca assigns a task, OrcaCompass recommends the agent, model and reasoning effort for
+            the job.
           </template>
         </SectionHeading>
 
-        <div class="hero__actions">
-          <CompassButton href="#install" arrow>Install OrcaCompass</CompassButton>
-          <CompassButton href="/guide" variant="secondary">
-            Read the docs
-          </CompassButton>
-        </div>
-
         <div class="hero__steps">
-          <HeroInstall />
+          <HeroInstall label="Install" />
           <p class="hero__hint">
+            <strong>To use it in every project, pick Global when asked.</strong> (Or just ask your
+            agent to do it.)<br />
             Optional: run <code>orcacompass setup</code> to choose your agents, favorite models and
             bans, or ask your orchestrator to set it up.
           </p>
           <section id="hero-update" class="hero__update" aria-label="Update OrcaCompass">
-            <p class="hero__hint"><strong>Current version: {{ theme.packageVersion }}</strong></p>
-            <HeroInstall
-              update
-              label="Already installed? Make sure you are up to date:"
-              command="npx orcacompass@latest update"
-            />
+            <HeroInstall update label="Already installed? Stay up to date" command="npx orcacompass@latest update">
+              <template #aside>
+                <p class="hero__version">
+                  <span>Latest<span class="hero__version-more"> release</span></span>
+                  <strong>{{ theme.packageVersion }}</strong>
+                </p>
+              </template>
+            </HeroInstall>
             <p class="hero__hint">
-              <a :href="withBase('/getting-started.html#update')">Update the user-wide Skill (--global)</a>
+              Add <code>--global</code> for a user-wide Skill. (Or just ask your agent to do it.)
+              <a :href="withBase('/getting-started.html#update')">Update guide</a>
             </p>
           </section>
         </div>
@@ -87,15 +85,16 @@ const { theme } = useData()
   margin-bottom: 0;
 }
 
-.hero__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--oc-space-3);
+/* One size under the usual lead, so the sentence takes two even lines beside the diagram. */
+.hero__copy :deep(.oc-heading--h1 .oc-heading__lead) {
+  font-size: var(--oc-text-md);
 }
 
 /* The install command, then one line on the optional setup step. */
 .hero__steps {
   display: grid;
+  /* A long command scrolls inside its box instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--oc-space-3);
   max-width: 34rem;
 }
@@ -108,13 +107,40 @@ const { theme } = useData()
 
 .hero__update {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--oc-space-2);
   min-width: 0;
-  padding-top: var(--oc-space-3);
-  border-top: 1px solid var(--oc-color-rule);
+  margin-top: var(--oc-space-3);
+  container-type: inline-size;
 }
 
-.hero__update a {
+/* The release number, quiet beside the label: plain text with no frame or fill. */
+.hero__version {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  margin: 0;
+  color: var(--oc-color-text-muted);
+  font-family: var(--oc-font-text);
+  font-size: var(--oc-text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hero__version strong {
+  color: var(--oc-color-text);
+  font-family: var(--oc-font-mono);
+  font-weight: 700;
+}
+
+/* Below the full width of the command box, the tag keeps only "Latest" and the number. */
+@container (max-width: 33rem) {
+  .hero__version-more {
+    display: none;
+  }
+}
+
+.hero__hint a {
   color: var(--oc-color-link);
   text-decoration: underline;
 }
@@ -122,6 +148,13 @@ const { theme } = useData()
 /* Capped so the diagram's text stays near body size on wide screens. */
 .hero__flow {
   max-width: 30rem;
+}
+
+/* On phones the release number tightens to stay on the label's row. */
+@media (max-width: 479px) {
+  .hero__version {
+    font-size: var(--oc-text-xs);
+  }
 }
 
 @media (min-width: 1024px) {

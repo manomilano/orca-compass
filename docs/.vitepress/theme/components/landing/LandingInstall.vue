@@ -1,34 +1,54 @@
 <script setup lang="ts">
+/**
+ * Landing section "install": the three first steps as stops on one route, each beside the
+ * command to copy. The command boxes are the hero's, so a command looks the same wherever the
+ * page shows one.
+ */
 import { withBase } from 'vitepress'
-import CommandBlock from './demo/CommandBlock.vue'
+import HeroInstall from './hero/HeroInstall.vue'
 </script>
 
 <template>
-  <section id="install" class="landing-section" aria-labelledby="install-title">
+  <section id="install" class="landing-section landing-section--alt" aria-labelledby="install-title">
     <div class="oc-container">
-      <SectionHeading id="install-title" title="Install and take your first route" />
+      <SectionHeading id="install-title" title="Get started in three steps" />
       <aside class="install-requirements" aria-labelledby="install-requirements-title">
         <h3 id="install-requirements-title" class="oc-sr-only">Before you begin</h3>
         <p>Use Node.js 24 (recommended), signed-in agent CLIs and running Orca; <a :href="withBase('/getting-started.html#requirements')">check requirements</a>.</p>
       </aside>
-      <div class="install-main">
-        <div class="install-step">
-          <h3><span>01 /</span> Install in your project</h3>
-          <CommandBlock command="npx orcacompass install" label="Project install" />
-          <p>Install the shared CLI and project Skill, keeping Project if asked for scope.</p>
-        </div>
-        <div class="install-step">
-          <h3><span>02 /</span> Set your preferences</h3>
-          <CommandBlock command="orcacompass setup" label="Setup preferences" />
-          <p>Choose agents, favorites and bans, then confirm the settings.</p>
-        </div>
-        <div class="install-step">
-          <h3><span>03 /</span> Read your first route</h3>
-          <CommandBlock command="orcacompass route --tier daily --json" label="First route" />
-          <p>Request an everyday route for your orchestrator to launch with the returned arguments.</p>
-        </div>
+      <ol class="steps">
+        <li class="step">
+          <span class="step__number" aria-hidden="true">1</span>
+          <div class="step__text">
+            <h3>Install</h3>
+            <p>
+              Installs the shared CLI and the Skill. To use it in every project, pick Global when asked, or
+              keep Project for this one. You can also
+              <a :href="withBase('/getting-started.html#with-your-agent')">ask your agent to install it</a>.
+            </p>
+          </div>
+          <HeroInstall class="step__command" label="" />
+        </li>
+        <li class="step">
+          <span class="step__number" aria-hidden="true">2</span>
+          <div class="step__text">
+            <h3>Set your preferences <span class="step__tag">optional</span></h3>
+            <p>Choose agents, favorites and bans, then confirm the settings.</p>
+          </div>
+          <HeroInstall class="step__command" label="" name="Setup command" command="orcacompass setup" />
+        </li>
+        <li class="step">
+          <span class="step__number" aria-hidden="true">3</span>
+          <div class="step__text">
+            <h3>Read your first route</h3>
+            <p>Request an everyday route for your orchestrator to launch with the returned arguments.</p>
+          </div>
+          <HeroInstall class="step__command" label="" name="Route command" command="orcacompass route --tier daily --json" />
+        </li>
+      </ol>
+      <div class="install-more">
+        <CompassButton href="/getting-started#other-options" variant="secondary" arrow>More install options</CompassButton>
       </div>
-      <p class="install-more"><a :href="withBase('/getting-started.html#other-options')">Other install, update and uninstall options</a></p>
     </div>
   </section>
 </template>
@@ -41,15 +61,90 @@ import CommandBlock from './demo/CommandBlock.vue'
 
 .install-requirements { margin-bottom: var(--oc-space-5); }
 p { margin: 0; color: var(--oc-color-text-muted); }
-a { color: var(--oc-color-link); text-decoration: underline; text-underline-offset: 3px; }
-a:hover { color: var(--oc-color-link-hover); }
-.install-main { display: grid; gap: var(--oc-space-5); }
-.install-step { display: grid; align-content: start; gap: var(--oc-space-4); min-width: 0; border-top: var(--oc-border-hair) solid var(--oc-color-line); padding-top: var(--oc-space-5); }
+p a { color: var(--oc-color-link); text-decoration: underline; text-underline-offset: 3px; }
+p a:hover { color: var(--oc-color-link-hover); }
+
+/* One framed panel, like the agent list above: the steps are rows in it. */
+.steps {
+  --step-mark: 44px;
+  --step-gap: var(--oc-space-6);
+  display: grid;
+  gap: var(--step-gap);
+  margin: 0;
+  padding: var(--oc-space-4) var(--oc-space-3);
+  border: var(--oc-border-strong) solid var(--oc-color-line);
+  background: var(--oc-color-surface);
+  list-style: none;
+}
+
+/* The number, then the words, then the command: under the words on a phone, beside them from 960 px. */
+.step {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--step-mark) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--oc-space-3) var(--oc-space-4);
+}
+
+/* The route from one number down to the next. */
+.step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: var(--step-mark);
+  bottom: calc(var(--step-gap) * -1);
+  left: calc(var(--step-mark) / 2 - 1.5px);
+  border-left: 3px dotted var(--oc-color-route);
+}
+
+/* A caption box in the fixed colours of every caption box. */
+.step__number {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--step-mark);
+  height: var(--step-mark);
+  border: var(--oc-border-strong) solid var(--oc-ink);
+  border-radius: var(--oc-radius-sm);
+  background: var(--oc-gold);
+  color: var(--oc-ink);
+  font-family: var(--oc-font-display);
+  font-size: 1.75rem;
+  line-height: 1;
+}
+
+.step__text { display: grid; gap: var(--oc-space-1); min-width: 0; }
 h3 { margin: 0; font-size: var(--oc-text-lg); line-height: var(--oc-leading-snug); font-weight: 700; }
-h3 span { color: var(--oc-color-eyebrow); font: var(--oc-text-sm) var(--oc-font-mono); }
+
+.step__tag {
+  margin-left: var(--oc-space-2);
+  color: var(--oc-color-text-muted);
+  font: 400 var(--oc-text-sm) var(--oc-font-mono);
+  vertical-align: middle;
+}
+
+/* Full width under the words on a phone, over the route line, so the command has room. */
+.step__command { position: relative; z-index: 1; grid-column: 1 / -1; }
+/*
+ * One size down from the hero's, so the longest of the three commands shows whole beside its words.
+ * It keeps that size on a phone, where the hero's command shrinks: here it has the full row. The
+ * doubled class makes that hold whatever order the two components' styles load in.
+ */
+.step__command.step__command :deep(.install__command) { font-size: var(--oc-text-sm); }
+
 .install-more { margin-top: var(--oc-space-5); }
-.install-more a { display: inline-block; min-height: 44px; align-content: center; }
+
+/* On the narrowest phones the panel thins, so the install command shows whole. */
+@media (max-width: 359px) {
+  .steps { padding-inline: var(--oc-space-2); }
+}
+
+@media (min-width: 480px) {
+  .steps { padding: var(--oc-space-5); }
+}
+
 @media (min-width: 960px) {
-  .install-main { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .steps { padding: var(--oc-space-6); }
+  .step { grid-template-columns: var(--step-mark) minmax(0, 1fr) minmax(0, 28rem); column-gap: var(--oc-space-5); }
+  .step__command { grid-column: 3; }
 }
 </style>
