@@ -8,7 +8,12 @@
  * (`orca orchestration worker-start`), and `orcacompass verify` reports `started`.
  *
  * Between the two sits what OrcaCompass weighs besides the job: how much of each subscription
- * is used. One bar per subscription, told apart by its maker's colour and nothing else.
+ * is used. One bar per subscription, told apart by its maker's colour and nothing else. The
+ * bars follow the real rule (docs/tiers-and-routing.md, "Ranking eligible routes"): a job goes
+ * to the subscription with the most room, and a routed worker holds a share of it for as long
+ * as it runs. So the bar that was just picked grows, and the next job goes to another one. The
+ * windows are taken to be equally far along, which makes the shortest bar the one with the
+ * most room. The held share is drawn far larger than the 1.5 to 2.5 points a worker reserves.
  *
  * Two colours carry the two halves of the request through the picture: blue for the split
  * into workers, gold for what OrcaCompass picks.
@@ -45,32 +50,44 @@ const BOX = { x: 76, width: 362 }
 const SLOTS = 3
 
 /** One meter per subscription, side by side over the worker boxes: reported usage in percent. */
-const METER = { width: 114, gap: 10, y: 217, height: 10 }
+const METER = { width: 114, gap: 10, y: 217, height: 10, hold: 14 }
+/**
+ * Close enough that one held share reorders them: whichever subscription has no worker of its
+ * own is the shortest bar when the next job is asked about.
+ */
 const meters = [
-  { agent: 'claude', used: 35 },
-  { agent: 'codex', used: 51 },
-  { agent: 'cursor', used: 12 },
+  { agent: 'claude', used: 30 },
+  { agent: 'codex', used: 35 },
+  { agent: 'cursor', used: 40 },
 ].map((meter, i) => ({
   ...meter,
   x: BOX.x + i * (METER.width + METER.gap),
   fill: (meter.used / 100) * METER.width,
+  /** The bar while one of its workers runs, and how much of that is the reported part. */
+  held: ((meter.used + METER.hold) / 100) * METER.width,
+  from: meter.used / (meter.used + METER.hold),
 }))
 
-/** In the order they are routed. The CSS timing below is written for exactly six. */
+/**
+ * In the order they are routed. The CSS timing below is written for exactly six. Each
+ * subscription takes every third job, so it never holds two shares at once.
+ */
 const workers = [
   { job: 'Build the physics engine', agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' },
   { job: 'Design the levels', agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' },
   { job: 'Add the start screen', agent: 'cursor', model: 'grok-4.7-low', effort: null },
   { job: 'Write the enemy AI', agent: 'claude', model: 'claude-opus-5-5', effort: 'high' },
-  { job: 'Add keyboard controls', agent: 'cursor', model: 'grok-4.7-medium', effort: null },
   { job: 'Save the high scores', agent: 'codex', model: 'gpt-6.1-terra', effort: 'low' },
+  { job: 'Add keyboard controls', agent: 'cursor', model: 'grok-4.7-medium', effort: null },
 ].map((worker, i) => {
   const y = 289 + (i % SLOTS) * 58
+  const meter = meters.find((m) => m.agent === worker.agent)!
   const pick = worker.effort ? `${worker.model} · ${worker.effort}` : worker.model
   const route = `${worker.agent} · ${pick}`
   return {
     ...worker,
     y,
+    meter,
     pick,
     pickWidth: pick.length * 11.5 * MONO,
     route,
@@ -95,7 +112,8 @@ const say = {
 const label =
   `You tell the orchestrator: ${say.job.text} ${say.split.text} ${say.pick.text} ` +
   'For each job it asks OrcaCompass, gets back an agent, model and effort, and launches an Orca ' +
-  'worker with them. OrcaCompass weighs how much of each subscription is used. ' +
+  'worker with them. Each job goes to the subscription with the most room, and a running worker ' +
+  'holds a share of it, so the next job goes to another subscription. ' +
   `Illustrative usage: ${meters.map((m) => `${m.agent} ${m.used}% used`).join(', ')}. ` +
   `Illustrative routes: ${workers
     .map((w) => `${w.job} runs on ${w.agent} with ${w.model}${w.effort ? ` at ${w.effort} effort` : ''}`)
@@ -156,6 +174,19 @@ const label =
       <rect class="flow__meter" :x="meter.x" :y="METER.y" :width="METER.width" :height="METER.height" rx="1" />
       <rect class="flow__used" :class="`flow__used--${meter.agent}`" :x="meter.x" :y="METER.y" :width="meter.fill" :height="METER.height" rx="1" />
     </g>
+    <!-- The same bar, longer, for as long as a worker routed to that subscription runs -->
+    <rect
+      v-for="(worker, i) in workers"
+      :key="`hold-${worker.job}`"
+      class="flow__used flow__hold"
+      :class="[`flow__used--${worker.agent}`, { 'flow__later': i >= SLOTS }]"
+      :style="{ '--i': i, '--from': worker.meter.from }"
+      :x="worker.meter.x"
+      :y="METER.y"
+      :width="worker.meter.held"
+      :height="METER.height"
+      rx="1"
+    />
 
     <!-- Workers -->
     <text class="flow__heading flow__heading--split" :x="BOX.x" y="250">Orca workers</text>
@@ -225,6 +256,7 @@ const label =
 .flow__used--claude { fill: #d97757; }
 .flow__used--codex { fill: #2f6fed; }
 .flow__used--cursor { fill: #0b0b0b; }
+.flow__hold { transform-box: fill-box; transform-origin: left center; vector-effect: non-scaling-stroke; }
 
 .flow__slot { fill: none; stroke: var(--oc-color-text-subtle); stroke-width: 1.25; stroke-dasharray: 4 4; opacity: 0.55; }
 .flow .flow__job { font: 600 13.5px var(--oc-font-text); }
@@ -240,9 +272,10 @@ const label =
  * finished picture, which is what a reader who prefers reduced motion sees.
  */
 @media (prefers-reduced-motion: no-preference) {
-  .flow__trail, .flow__dot, .flow__ask, .flow__answer, .flow__worker {
+  .flow__trail, .flow__dot, .flow__ask, .flow__answer, .flow__worker, .flow__hold {
     animation: var(--flow-loop) linear calc(var(--i) * var(--flow-step)) infinite backwards;
   }
+  .flow__hold { animation-name: flow-hold; }
   .flow__trail { animation-name: flow-trail; }
   .flow__ask { animation-name: flow-ask; }
   .flow__answer { animation-name: flow-answer; }
@@ -282,6 +315,14 @@ const label =
   0%, 10% { stroke-dashoffset: 1; opacity: 1; }
   14%, 46% { stroke-dashoffset: 0; opacity: 1; }
   50%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+/* The bar grows as the answer arrives and shrinks back just before the worker leaves. */
+@keyframes flow-hold {
+  0%, 7% { opacity: 0; transform: scaleX(var(--from)); }
+  7.1% { opacity: 1; transform: scaleX(var(--from)); }
+  9.5%, 46% { opacity: 1; transform: scaleX(1); }
+  49.5% { opacity: 1; transform: scaleX(var(--from)); }
+  50%, 100% { opacity: 0; transform: scaleX(var(--from)); }
 }
 @keyframes flow-worker {
   0%, 13%, 50%, 100% { opacity: 0; }
