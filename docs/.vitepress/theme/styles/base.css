@@ -112,6 +112,27 @@
 }
 
 /*
+ * The default theme pins the top bar only from 960 px and lets it scroll away below that. Here it
+ * stays at the top at every width, so the menu and the install button are always in reach. On a
+ * docs page the bar with "Menu" and "On this page" then sticks under it instead of over it.
+ */
+@media (max-width: 959.98px) {
+  .Layout .VPNav.VPNav {
+    position: sticky;
+  }
+
+  .Layout .VPLocalNav.VPLocalNav {
+    top: calc(var(--vp-nav-height) + var(--vp-layout-top-height, 0px));
+    padding-top: 0;
+  }
+
+  /* With no menu and no outline that bar holds only "Return to top"; the pinned bar makes it a second one for nothing. */
+  .Layout .VPLocalNav.VPLocalNav.fixed {
+    display: none;
+  }
+}
+
+/*
  * Between 768 px and 960 px the bar cannot hold the page links beside the search, the theme
  * switch, the repository link and the install button. The links move behind the three lines
  * there, as they do on a phone; the default theme would keep them in the bar from 768 px.
