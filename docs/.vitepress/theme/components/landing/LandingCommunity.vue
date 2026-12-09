@@ -37,7 +37,6 @@ const links = [
           <a :href="withBase('/community.html')">Community and support</a>
         </nav>
       </div>
-      <RouteLine glow />
     </div>
   </section>
 </template>
@@ -45,7 +44,7 @@ const links = [
 <style scoped>
 .community__art.oc-panel { margin-bottom: var(--oc-space-7); }
 .community__art img { display: block; width: 100%; height: auto; }
-.community__closing { display: grid; gap: var(--oc-space-6); margin-bottom: var(--oc-space-7); }
+.community__closing { display: grid; gap: var(--oc-space-6); }
 .community__links { display: flex; flex-direction: column; align-self: start; border-top: var(--oc-border-strong) solid var(--oc-color-line); }
 .community__links a { display: flex; align-items: center; justify-content: space-between; gap: var(--oc-space-3); min-height: 44px; padding-block: var(--oc-space-3); border-bottom: var(--oc-border-hair) solid var(--oc-color-rule); color: var(--oc-color-link); text-decoration: underline; text-underline-offset: 3px; }
 .community__links a:hover { color: var(--oc-color-link-hover); }
