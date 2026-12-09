@@ -41,7 +41,7 @@ Read the table as follows:
 | `claude-agent-teams` | `orca claude-teams` (not on Windows or WSL) | not checked | ✅ | Not supported |
 | `codex` | `codex` | ✅ | ✅ | Supported: routed |
 | `cursor` | `cursor-agent` | ✅ (effort is part of the model id) | ✅ | Supported: routed; also carries xAI, Google, Meta and other models through Cursor |
-| `antigravity` | `agy` | ✅ | ✅ | Basic support: routed without quota tracking on Orca 1.4.280+ (pending Orca/Antigravity update; see below) |
+| `antigravity` | `agy` | ✅ | ✅ | Supported: routed with quota tracking. Keep Orca up to date and turn on Antigravity usage in Orca (Orca 1.4.280 and 1.4.281 report none) |
 | `muse` | `muse --trust-workspace` | ✅ | ✅ (flag) | Orca accepts any `--model`; neither Muse nor Orca lists Muse models, so OrcaCompass routes a built-in list |
 | `grok` | `grok` | ✅ (since 1.4.246; passed as `-m` / `--reasoning-effort`) | ❌ | Supported: routed. OrcaCompass reads Grok's models (`$GROK_HOME/models_cache.json`, default `~/.grok`, then `grok models`), tiers them and knows their effort limits. Orca does not auto-trust folders for Grok, so a worker in a folder Grok has not trusted stops at its trust prompt. xAI models also route through Cursor |
 | `hermes` | `hermes --tui` | — | — | Not supported: Orca passes no model to Hermes |
