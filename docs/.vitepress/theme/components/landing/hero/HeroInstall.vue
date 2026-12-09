@@ -113,20 +113,21 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 /* The label wraps inside its own space, so the aside stays on the label's row at any width. */
 .install__head {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--oc-space-3);
-  /* Room for the label's offset shadow above the command box. */
-  margin-bottom: calc(var(--oc-space-2) + 3px);
 }
 
+/* The aside floats above the command box; the label sits on it. */
 .install__head > :deep(:not(.install__label)) {
   flex: none;
+  margin-bottom: var(--oc-space-2);
 }
 
 /*
- * The label is a plate in the frame, fill and shadow of the primary button: gold for the install,
- * paper for the update. It is a heading, not a control, so it has no hover or pressed state.
+ * The label is a tab on the command box's top edge, as the "You say" caption is on the request
+ * in the diagram: gold for the install, paper for the update. Joined to the box, flat and
+ * square, it reads as the box's name and not as a button.
  */
 .install__label {
   flex: 0 1 auto;
@@ -134,13 +135,13 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   align-items: center;
   box-sizing: border-box;
   min-width: 0;
-  min-height: 34px;
+  min-height: 30px;
   margin: 0;
   padding: 0.3em 0.9em;
-  border: var(--oc-border-strong) solid var(--oc-ink);
-  border-radius: var(--oc-radius-md);
+  border: var(--oc-border-strong) solid var(--oc-color-line);
+  border-bottom: 0;
+  border-radius: var(--oc-radius-sm) var(--oc-radius-sm) 0 0;
   background: var(--oc-gold);
-  box-shadow: 3px 3px 0 var(--oc-color-shadow);
   color: var(--oc-ink);
   font-family: var(--oc-font-text);
   font-size: var(--oc-text-sm);
@@ -155,7 +156,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   align-items: stretch;
   min-width: 0;
   border: var(--oc-border-strong) solid var(--oc-color-line);
-  border-radius: var(--oc-radius-sm);
+  /* Square where the label joins it. */
+  border-radius: 0 var(--oc-radius-sm) var(--oc-radius-sm) var(--oc-radius-sm);
   background: var(--oc-abyss-deep);
   color: var(--oc-foam);
 }
@@ -244,6 +246,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 }
 
 .install--update .install__label {
+  border: 1px solid var(--oc-ink);
+  border-bottom: 0;
   background: var(--oc-paper);
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The one action in the navigation: a gold button to the install steps on the home page. It is
+ * The one action in the navigation: a gold button to the three first steps on the home page. It is
  * there on every page, so the hero and the docs need no install button of their own.
  *
  * From 768 px it sits in the top bar. Below that the bar has no room for it, so it leads the
@@ -25,7 +25,7 @@ function closeMenu() {
     :class="{ 'nav-install--screen': screen }"
     :href="withBase('/#install')"
     @click="screen && closeMenu()"
-  >{{ screen ? 'Install OrcaCompass' : 'Install' }}</a>
+  >Get started</a>
 </template>
 
 <style scoped>

@@ -6,7 +6,7 @@ import CommandBlock from './demo/CommandBlock.vue'
 <template>
   <section id="install" class="landing-section" aria-labelledby="install-title">
     <div class="oc-container">
-      <SectionHeading id="install-title" title="Install and take your first route" />
+      <SectionHeading id="install-title" title="Get started in three steps" />
       <aside class="install-requirements" aria-labelledby="install-requirements-title">
         <h3 id="install-requirements-title" class="oc-sr-only">Before you begin</h3>
         <p>Use Node.js 24 (recommended), signed-in agent CLIs and running Orca; <a :href="withBase('/getting-started.html#requirements')">check requirements</a>.</p>
