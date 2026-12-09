@@ -38,12 +38,6 @@ const links = [
         </nav>
       </div>
       <RouteLine glow />
-      <div class="community__actions">
-        <CompassButton href="#install" arrow>Install OrcaCompass</CompassButton>
-        <CompassButton href="https://github.com/manomilano/orca-compass" variant="secondary">
-          View on GitHub<span class="oc-sr-only"> (external site)</span>
-        </CompassButton>
-      </div>
     </div>
   </section>
 </template>
@@ -57,8 +51,6 @@ const links = [
 .community__links a:hover { color: var(--oc-color-link-hover); }
 .community__external { display: inline-flex; flex: none; }
 .community__external :deep(svg) { width: 18px; height: 18px; }
-.community__actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--oc-space-5); padding-top: var(--oc-space-6); }
-.community__actions :deep(.oc-button__label) { display: inline-flex; align-items: center; gap: 0.45em; }
 @media (min-width: 960px) {
   .community__closing { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--oc-space-8); }
 }
