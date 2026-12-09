@@ -35,8 +35,8 @@ import StoryPanel from './story/StoryPanel.vue'
       </ol>
 
       <p class="story__after">
-        OrcaCompass picks a model that can do the job and still has usage left; Orca launches
-        the worker on it.
+        OrcaCompass uses regularly updated model benchmarks to match each task's complexity and
+        factors in the quota left on each subscription.
       </p>
 
       <LandingAgents class="story__agents" />
