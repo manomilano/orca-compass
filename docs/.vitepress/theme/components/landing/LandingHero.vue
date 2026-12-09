@@ -31,7 +31,7 @@ const { theme } = useData()
         <div class="hero__steps">
           <HeroInstall label="Install" />
           <p class="hero__hint">
-            Pick <strong>Global</strong> when asked, to use it in every project. (or just ask your
+            To use it in every project, pick <strong>Global</strong> when asked. (or just ask your
             agent to do it)<br />
             Optional: run <code>orcacompass setup</code> to choose your agents, favorite models and
             bans, or ask your orchestrator to set it up.
