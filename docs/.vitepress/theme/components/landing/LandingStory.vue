@@ -34,12 +34,12 @@ import StoryPanel from './story/StoryPanel.vue'
         </StoryPanel>
       </ol>
 
-      <p class="story__after">
-        OrcaCompass uses regularly updated model benchmarks to match each task's complexity and
-        factors in the quota left on each subscription.
-      </p>
-
-      <LandingAgents class="story__agents" />
+      <LandingAgents class="story__agents">
+        <p class="story__after">
+          OrcaCompass uses regularly updated model benchmarks to match each task's complexity and
+          factors in the quota left on each subscription.
+        </p>
+      </LandingAgents>
     </div>
   </section>
 </template>
@@ -55,10 +55,9 @@ import StoryPanel from './story/StoryPanel.vue'
   list-style: none;
 }
 
-/* The closing sentence, under the strip and as wide as it. */
+/* The closing sentence, under the agent list and over its links. */
 .story__after {
-  max-width: 36rem;
-  margin: var(--oc-space-6) auto 0;
+  margin: var(--oc-space-5) 0 0;
   font-size: var(--oc-text-md);
   line-height: var(--oc-leading-body);
   color: var(--oc-color-text-muted);
@@ -76,11 +75,6 @@ import StoryPanel from './story/StoryPanel.vue'
     /* Room for the panel shadows at the edge of the grid. */
     padding-right: 5px;
     padding-bottom: 5px;
-  }
-
-  .story__after {
-    max-width: none;
-    margin-inline: 0;
   }
 }
 </style>

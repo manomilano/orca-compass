@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * The agents OrcaCompass routes to, as one framed list. It closes the story section: the comic
- * ends with every worker on a route, and this says to which agents those routes lead.
+ * ends with every worker on a route, and this says to which agents those routes lead. The
+ * default slot sits between the list and its links, for the section's closing sentence.
  */
 import { withBase } from 'vitepress'
 import agentsIcon from '../../../../public/brand/icons/agents.svg?raw'
@@ -32,6 +33,7 @@ const crew = [
         </li>
       </ul>
     </div>
+    <slot />
     <p class="agents__footer">
       See <a :href="withBase('/models-and-agents.html')">model discovery and usage windows</a>
       and <a :href="withBase('/orca-agents.html')">Orca agent support</a>.
@@ -51,7 +53,7 @@ const crew = [
 .manifest__entry { display: flex; flex-direction: column; gap: var(--oc-space-1); padding: var(--oc-space-4); min-width: 0; border-bottom: var(--oc-border-hair) solid var(--oc-color-rule); }
 .manifest__entry h4 { margin: 0; font-size: var(--oc-text-base); font-weight: 700; line-height: var(--oc-leading-snug); overflow-wrap: anywhere; }
 .manifest__status { margin: 0; font-size: var(--oc-text-sm); line-height: var(--oc-leading-snug); color: var(--oc-color-text-muted); }
-.agents__footer { margin: var(--oc-space-5) 0 0; color: var(--oc-color-text-muted); }
+.agents__footer { margin: var(--oc-space-3) 0 0; color: var(--oc-color-text-muted); }
 .agents__footer a { color: var(--oc-color-link); text-decoration: underline; text-underline-offset: 3px; }
 .agents__footer a:hover { color: var(--oc-color-link-hover); }
 @media (min-width: 768px) {
