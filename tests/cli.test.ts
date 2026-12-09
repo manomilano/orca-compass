@@ -261,7 +261,7 @@ describe('route', () => {
     expect(d.reasons.join('\n')).toContain(`from ${demand} effort demand (balanced policy)`);
   });
 
-  it.each(['medium', 'min', 'xhigh', 'frontier', 'bogus', ''])('rejects --demand "%s" and names the four demands', async (given) => {
+  it.each(['medium', 'min', 'xhigh', 'frontier', 'bogus', '', '   '])('rejects --demand "%s" and names the four demands', async (given) => {
     expect(await main(['route', '--tier', 'daily', '--demand', given], io, deps)).toBe(1);
     expect(err()).toContain(`unknown demand "${given}" (expected low, mid, high, top)`);
     expect(err()).not.toMatch(/moderate|exceptional/);

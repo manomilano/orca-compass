@@ -38,7 +38,7 @@ describe('effort', () => {
     expect(parseDemand(' EXCEPTIONAL ')).toBe('top');
   });
 
-  it.each(['', 'medium', 'min', 'xhigh', 'max', 'frontier', 'bogus', 'mid,high'])('rejects "%s" as a demand', (value) => {
+  it.each(['', '   ', 'medium', 'min', 'xhigh', 'max', 'frontier', 'bogus', 'mid,high'])('rejects "%s" as a demand', (value) => {
     expect(parseDemand(value)).toBeUndefined();
   });
 });

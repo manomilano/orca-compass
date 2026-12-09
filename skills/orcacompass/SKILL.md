@@ -199,6 +199,11 @@ Ask the user before relaxing or removing their explicit effort requirement.
    `--skill` and its value. Tell the user once that their CLI predates this stamped Skill.
    Omit the flag for the rest of this conversation.
 
+   If it exits 1 with `unknown demand` listing `moderate` and `exceptional`
+   and empty stdout, the CLI predates this Skill: retry once with `moderate`
+   for `mid` or `exceptional` for `top`. Tell the user once to run
+   `orcacompass update`. Use those names for the rest of this conversation.
+
    `--demand` takes `low`, `mid`, `high` or `top`. Restrict agents
    with repeated `--agent <id>` or `--exclude-agent <id>`. Use `--effort <e>` only
    for an effort the user asked for. Capability needs and effort are never

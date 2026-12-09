@@ -6,6 +6,7 @@
  * demand separately"). Keep them identical: when the Skill changes, change
  * these strings in the same commit. Level names follow `src/routing/needs.ts`
  * (NEEDS) and the `--demand` values of `orcacompass route`.
+ * `tests/skill.test.ts` fails when any of this differs.
  */
 
 export type NeedLevel = 'min' | 'low' | 'mid' | 'high' | 'top'

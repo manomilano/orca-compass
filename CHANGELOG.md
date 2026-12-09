@@ -13,8 +13,9 @@
   `mid` and `--demand exceptional` as `top`, in any letter case, so a Skill or
   script written for 0.2.8 keeps routing. The output reports `mid` or `top`.
 - **Update the Skill together with the CLI.** The 0.2.9 Skill passes `mid`
-  and `top`, which releases up to 0.2.8 reject with `unknown demand`.
-  `orcacompass update` installs the CLI and its matching Skill.
+  and `top`, which releases up to 0.2.8 reject with `unknown demand`. The
+  Skill then retries once with the earlier name and tells you to run
+  `orcacompass update`, which installs the CLI and its matching Skill.
 
 ## 0.2.8
 

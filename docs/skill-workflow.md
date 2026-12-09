@@ -108,7 +108,7 @@ Options the orchestrator may add:
 
 | Flag | When |
 | --- | --- |
-| `--demand <d>` | Always, when the demand was rated; without it the tier's default effort applies |
+| `--demand <d>` | Always, when the demand was rated; without it the tier's default effort applies. If an older CLI exits 1 with `unknown demand` listing `moderate` and `exceptional` and empty stdout, the orchestrator retries once with `moderate` for `mid` or `exceptional` for `top`, tells the user once to run `orcacompass update`, and uses those names for the rest of the conversation |
 | `--tier-reason <text>` | The coordinator's short explanation of the tier, kept in the tool exchange and explained in chat only on request. Returned as `tierReason` and in `reasons`. Existing callers can omit it |
 | `--skill <version>` | The version stamped in the Skill the agent loaded, passed on every route so OrcaCompass can report Skill/CLI mismatches. If an older CLI exits 1 with `Unknown option '--skill'` and empty stdout, the orchestrator retries once without `--skill`, tells the user once, and omits it for the rest of the conversation |
 | `--agent <id>` (repeatable) | The user restricted the job to some agents. Also lifts OpenCode's last-resort status for this route |
