@@ -3,19 +3,17 @@
  * One-line shell command with a copy button.
  * The button is a native <button>, so Enter and Space work; the result is
  * announced through a polite live region that is always in the DOM.
- * The `options` slot holds tabs beside the label, joined to the box like it.
  * The `aside` slot sits at the end of the label row.
- * With `prompt`, the text is a sentence to paste to an agent rather than a shell command.
  */
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-const props = withDefaults(defineProps<{ command?: string; label?: string; update?: boolean; prompt?: boolean }>(), {
+const props = withDefaults(defineProps<{ command?: string; label?: string; update?: boolean }>(), {
   command: 'npx orcacompass install',
   label: 'Install',
 })
 
 /** What the copy button copies, as the screen reader hears it. */
-const kind = computed(() => (props.prompt ? 'Prompt' : props.update ? 'Update command' : 'Install command'))
+const kind = computed(() => (props.update ? 'Update command' : 'Install command'))
 
 const copied = ref(false)
 const announcement = ref('')
@@ -76,12 +74,11 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   <div class="install" :class="{ 'install--update': update }">
     <div class="install__head">
       <p class="install__label">{{ label }}</p>
-      <div v-if="$slots.options" class="install__options"><slot name="options" /></div>
       <slot name="aside" />
     </div>
     <div class="install__frame">
-      <span v-if="!prompt" class="install__prompt" aria-hidden="true">$</span>
-      <code class="install__command" :class="{ 'install__command--text': prompt }">{{ command }}</code>
+      <span class="install__prompt" aria-hidden="true">$</span>
+      <code class="install__command">{{ command }}</code>
       <button
         type="button"
         class="install__copy"
@@ -112,24 +109,18 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   max-width: 34rem;
 }
 
-/* The label wraps inside its own space, so the rest stays on the label's row at any width. */
+/* The label wraps inside its own space, so the aside stays on the label's row at any width. */
 .install__head {
   display: flex;
   align-items: flex-end;
-  gap: var(--oc-space-2);
+  justify-content: space-between;
+  gap: var(--oc-space-3);
 }
 
-/* The options are tabs on the box, beside the label. */
-.install__options {
-  flex: none;
-  display: flex;
-}
-
-/* The aside floats above the far end of the command box. */
-.install__head > :deep(:not(.install__label):not(.install__options)) {
+/* The aside floats above the far end of the command box; the label sits on it. */
+.install__head > :deep(:not(.install__label)) {
   flex: none;
   margin-bottom: var(--oc-space-2);
-  margin-left: auto;
 }
 
 /*
@@ -193,17 +184,6 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   overflow-x: auto;
   white-space: nowrap;
   user-select: all;
-}
-
-/* A sentence for an agent wraps; a shell command stays on one line. */
-.install .install__command--text {
-  padding-block: var(--oc-space-3);
-  font-family: var(--oc-font-text);
-  font-size: var(--oc-text-sm);
-  line-height: 1.45;
-  overflow-x: visible;
-  overflow-wrap: anywhere;
-  white-space: normal;
 }
 
 .install__copy {

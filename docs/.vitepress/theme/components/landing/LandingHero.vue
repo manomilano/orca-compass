@@ -4,16 +4,11 @@
  * one request becomes routed workers. The diagram sits beside the text from 1024 px and
  * under it below that. The section follows the light or dark theme.
  */
-import { ref } from 'vue'
 import { useData, withBase } from 'vitepress'
 import HeroFlow from './hero/HeroFlow.vue'
 import HeroInstall from './hero/HeroInstall.vue'
 
 const { theme } = useData()
-
-/** The install box shows the shell command, or a sentence to paste to a coding agent. */
-const how = ref<'terminal' | 'agent'>('terminal')
-const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}getting-started.html#with-your-agent`
 </script>
 
 <template>
@@ -34,26 +29,13 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
         </SectionHeading>
 
         <div class="hero__steps">
-          <HeroInstall
-            label="Install with"
-            :command="how === 'agent' ? agentPrompt : undefined"
-            :prompt="how === 'agent'"
-          >
-            <template #options>
-              <div class="hero__how" role="group" aria-label="How to install">
-                <button type="button" class="hero__how-option" :aria-pressed="how === 'terminal'" @click="how = 'terminal'">
-                  Terminal
-                </button>
-                <button type="button" class="hero__how-option" :aria-pressed="how === 'agent'" @click="how = 'agent'">
-                  Your agent
-                </button>
-              </div>
-            </template>
-          </HeroInstall>
-          <p v-if="how === 'terminal'" class="hero__hint">
+          <HeroInstall label="Install" />
+          <p class="hero__hint">
+            (or just <a :href="withBase('/getting-started.html#with-your-agent')">ask your agent</a> to do it)
+          </p>
+          <p class="hero__hint">
             Pick <strong>Global</strong> when asked, to use it in every project.
           </p>
-          <p v-else class="hero__hint">Paste this into Claude Code, Codex or any other coding agent.</p>
           <p class="hero__hint">
             Optional: run <code>orcacompass setup</code> to choose your agents, favorite models and
             bans, or ask your orchestrator to set it up.
@@ -67,6 +49,7 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
                 </p>
               </template>
             </HeroInstall>
+            <p class="hero__hint">(or just ask your agent to do it)</p>
             <p class="hero__hint">
               Add <code>--global</code> for a user-wide Skill.
               <a :href="withBase('/getting-started.html#update')">Update guide</a>
@@ -123,49 +106,6 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   color: var(--oc-color-text-muted);
 }
 
-/*
- * The two methods are tabs on the command box, as on a code sample with several variants. The
- * chosen one takes the box's own colours and so runs into it; the other stays pale.
- */
-.hero__how {
-  display: flex;
-}
-
-.hero__how-option {
-  box-sizing: border-box;
-  min-height: 30px;
-  padding: 0 var(--oc-space-3);
-  border: var(--oc-border-strong) solid var(--oc-color-line);
-  border-bottom: 0;
-  border-radius: var(--oc-radius-sm) var(--oc-radius-sm) 0 0;
-  background: var(--oc-color-surface);
-  color: var(--oc-color-text-muted);
-  font-family: var(--oc-font-text);
-  font-size: var(--oc-text-sm);
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-/* The two share the frame line between them. */
-.hero__how-option + .hero__how-option {
-  margin-left: calc(var(--oc-border-strong) * -1);
-}
-
-.hero__how-option:hover {
-  color: var(--oc-color-text);
-}
-
-.hero__how-option[aria-pressed='true'] {
-  background: var(--oc-abyss-deep);
-  color: var(--oc-foam);
-}
-
-.hero__how-option:focus-visible {
-  outline-offset: -4px;
-}
-
 .hero__update {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -201,7 +141,7 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   }
 }
 
-.hero__update a {
+.hero__hint a {
   color: var(--oc-color-link);
   text-decoration: underline;
 }
@@ -211,13 +151,8 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   max-width: 30rem;
 }
 
-/* On phones the label, the switch and the release number tighten to stay on one row. */
+/* On phones the release number tightens to stay on the label's row. */
 @media (max-width: 479px) {
-  .hero__how-option {
-    padding-inline: var(--oc-space-2);
-    font-size: var(--oc-text-xs);
-  }
-
   .hero__version {
     font-size: var(--oc-text-xs);
   }
