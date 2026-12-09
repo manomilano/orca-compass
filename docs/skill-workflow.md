@@ -110,6 +110,7 @@ Options the orchestrator may add:
 | --- | --- |
 | `--demand <d>` | Always, when the demand was rated; without it the tier's default effort applies |
 | `--tier-reason <text>` | The coordinator's short explanation of the tier, kept in the tool exchange and explained in chat only on request. Returned as `tierReason` and in `reasons`. Existing callers can omit it |
+| `--skill <version>` | The version stamped in the Skill the agent loaded, passed on every route so OrcaCompass can report Skill/CLI mismatches. If an older CLI exits 1 with `Unknown option '--skill'` and empty stdout, the orchestrator retries once without `--skill`, tells the user once, and omits it for the rest of the conversation |
 | `--agent <id>` (repeatable) | The user restricted the job to some agents. Also lifts OpenCode's last-resort status for this route |
 | `--exclude-agent <id>` (repeatable) | The user excluded an agent for this job |
 | `--effort <e>` | Only when the user asked for a specific effort. Never snapped: routes that cannot apply it exactly are left out |
@@ -231,8 +232,8 @@ closed when Orca reports it finished.
 | warning `… is a last-resort agent …` | The route costs money per token or runs on this machine; tell the user before launching several workers on it |
 | `status: "decide"` | Nothing was picked and there are no `launchArgs`. Read `options` and choose, asking the user when the choice is theirs: **WAIT** (`options.wait`; `until` in epoch ms only when a reset time is reported, never invent one), **USE** a route at high usage by adding its `use` flag to the same call (an entry with `preferred: true` is the user's preference for the tier, held back by `preferRiskLimit`; `lastResort: true` marks a last-resort agent offered when nothing else can take the job or alongside elevated-risk options), or **LOWER** the requirements: route again with a lower `--need` or `--demand`, or take a listed route as it is with its `use` flag |
 | `status: "none"` | Say no recommendation was available. Use Orca's defaults only where they respect the user's explicit constraints, and keep any explicit agent or model choice. If no route can apply an explicit effort, report the available levels and ask before launching with another effort or none |
-| command missing | Say OrcaCompass was absent. Use the same default fallback only if it respects the user's explicit constraints; otherwise ask first |
-| exit 1 | Usage or runtime error: fix the command or report it |
+| command missing | Say OrcaCompass was absent. If it stopped starting, give `npm install -g orcacompass@latest` as the repair and run it only if asked. Use the same default fallback only if it respects the user's explicit constraints; otherwise ask first |
+| exit 1 | Usage or runtime error, including a route whose quota could not be reserved (nothing on stdout, nothing routed): fix the command or report it |
 | exit 2 | `config error: <path>: <message>`: report and resolve before retrying |
 | low confidence | Usage unknown: not reported, more than 4x `usageStaleMinutes` old, or a window reset since the snapshot. Do not invent percentages |
 | medium confidence | Usage moderately stale (the reason says "usage 45m old"), or the last valid snapshot standing in because Orca could not be read |
@@ -284,3 +285,32 @@ to forget them. `orcacompass refresh` refetches metadata and rebuilds the table;
 `orcacompass ranking` inspects evidence and `orcacompass tiers --axis coding`
 shows evidence bands. Keep only the short classification explanation in
 `--tier-reason`; put the full task and repository contents in the worker launch.
+
+## New releases
+
+After launching the current worker, the orchestrator relays each `update`
+message from `route` or `setup` at most once per conversation. Without a
+`message`, it says nothing about updates; when asked about update state, it
+reads `orcacompass status`.
+
+- `available`: report `update.current`, `update.latest` and the update command.
+- `installed`: relay the message once.
+- `failed`: relay the repair instruction or manual update command once.
+- `paused`: report once that automatic updates paused after a downgrade, and
+  leave the installed version in place.
+- `update.skill` (`skill-older` or `cli-older`): relay its message once and
+  give its `command.global` or `command.project` for the loaded copy; refresh
+  the Skill only when asked.
+
+The orchestrator offers `update.command.global` by default, and
+`update.command.project` from the project root only for a project Skill in a
+project the user works in by choice. It runs a manual update only at the user's
+request after the current run's workers finish. `orcacompass update-mode off`
+stops the notices.
+
+The orchestrator never enables automatic updates on its own. When asked, it
+shows the warning from `orcacompass auto-update --json` and runs
+`orcacompass auto-update enable --accept-risk` only after the user agrees (or
+lets the user answer the terminal prompt directly, without typing the answer
+for them). See [`update-mode`](commands.md#update-mode) and
+[`auto-update`](commands.md#auto-update).

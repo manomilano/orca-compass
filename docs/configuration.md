@@ -6,8 +6,9 @@ description: Where OrcaCompass keeps its config and cache, every config key with
 
 Look up settings and cache locations, config keys and defaults, and the data
 OrcaCompass reads from your machine. No config file is required:
-`orcacompass setup`, `agents`, `prefer` and `ban` write the common keys for you,
-and the rest are edited by hand. Code: `src/config.ts`, `src/paths.ts`.
+`orcacompass setup`, `agents`, `prefer`, `ban`, `update-mode` and `auto-update`
+write the common keys for you, and the rest are edited by hand. Code:
+`src/config.ts`, `src/paths.ts`.
 
 ## Where things live
 

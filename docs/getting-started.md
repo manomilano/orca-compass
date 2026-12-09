@@ -249,6 +249,19 @@ With automatic updates enabled, a verified CLI upgrade also refreshes existing
 user-level copies that still match the previous release. Edited copies and
 project copies stay under your control.
 
+Release notices are on by default (`notify` mode): at most once a day, a
+background check asks npm for the latest stable release and your orchestrator
+relays the notice. Run `orcacompass update --check` to look immediately without
+installing anything, or `orcacompass update-mode off` (or set
+`ORCACOMPASS_UPDATE=off`) to stop checks and notices. To opt in to unattended
+CLI updates on a regular global npm installation, inspect eligibility and read
+the warning with `orcacompass auto-update --json`, then confirm with
+`orcacompass auto-update enable` (`orcacompass auto-update disable` returns to
+notices). See [`update`](commands.md#update),
+[`update-mode`](commands.md#update-mode),
+[`auto-update`](commands.md#auto-update) and
+[Updates](configuration.md#updates).
+
 ### Uninstall
 
 Local uninstall keeps the shared CLI because other projects may use it.

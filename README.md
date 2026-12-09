@@ -63,7 +63,7 @@ orcacompass tiers                  # cost-tier view
 ## Install
 
 Use **Node.js 24** for the simplest setup. The published CLI also runs on
-Node.js 20+, but reading Orca's agent switches requires Node.js 22.13+ without
+Node.js 20+, but reading Orca's agent switches and model catalog requires Node.js 22.13+ without
 extra flags; otherwise those switches are reported as `unknown`.
 You also need the agent CLIs you want to route to installed and signed in,
 and Orca running for live usage data.
@@ -97,7 +97,7 @@ About once a day OrcaCompass asks npm, in the background, whether a newer
 release is out; your orchestrator then tells you and gives you the update
 command. To opt in to unattended CLI updates on a regular global npm installation,
 read the warning with `orcacompass auto-update --json`, then run
-`orcacompass auto-update enable`. `orcacompass update --check` looks now,
+`orcacompass auto-update enable` (`auto-update disable` returns to notices). `orcacompass update --check` looks now,
 and `orcacompass update-mode off` (or `ORCACOMPASS_UPDATE=off`) stops it.
 
 ### Alternative: install the CLI, then the Skill

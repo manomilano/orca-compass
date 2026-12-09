@@ -42,3 +42,9 @@ For current routing behavior and supported agents, see [How it works](how-it-wor
   labels and does not verify every provider's retention policy.
 - **Unknown config keys are ignored.** Check spelling when an option has no
   effect; see [Configuration](configuration.md).
+- **Automatic updates are narrow and can interrupt a concurrent command.**
+  Unattended CLI updates are opt-in (`orcacompass auto-update enable`) and only
+  apply to regular global npm installations without a mirror, proxy or custom
+  CA. A command starting during npm's file swap can fail once and works when
+  repeated. The swap is tested with Node.js 24; Node.js 20 and version managers
+  such as `nvm`, `fnm`, `mise` and `asdf` have not been tested.
