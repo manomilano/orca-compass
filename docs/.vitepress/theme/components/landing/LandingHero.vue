@@ -31,12 +31,8 @@ const { theme } = useData()
         <div class="hero__steps">
           <HeroInstall label="Install" />
           <p class="hero__hint">
-            (or just <a :href="withBase('/getting-started.html#with-your-agent')">ask your agent</a> to do it)
-          </p>
-          <p class="hero__hint">
-            Pick <strong>Global</strong> when asked, to use it in every project.
-          </p>
-          <p class="hero__hint">
+            Pick <strong>Global</strong> when asked, to use it in every project. (or just ask your
+            agent to do it)<br />
             Optional: run <code>orcacompass setup</code> to choose your agents, favorite models and
             bans, or ask your orchestrator to set it up.
           </p>
@@ -49,9 +45,8 @@ const { theme } = useData()
                 </p>
               </template>
             </HeroInstall>
-            <p class="hero__hint">(or just ask your agent to do it)</p>
             <p class="hero__hint">
-              Add <code>--global</code> for a user-wide Skill.
+              Add <code>--global</code> for a user-wide Skill. (or just ask your agent to do it)
               <a :href="withBase('/getting-started.html#update')">Update guide</a>
             </p>
           </section>
