@@ -168,8 +168,8 @@ const label =
     <image :href="compass.art" :x="compass.x - compass.r" :y="compass.y - compass.r" :width="compass.r * 2" :height="compass.r * 2" clip-path="url(#flow-clip-compass)" preserveAspectRatio="xMidYMid slice" />
     <circle class="flow__ring" :cx="compass.x" :cy="compass.y" :r="compass.r" />
 
-    <!-- Subscription usage: one bar per subscription, in its maker's colour -->
-    <text class="flow__heading" :x="BOX.x" y="205">Subscription usage</text>
+    <!-- Usage limits: one bar per subscription, in its maker's colour -->
+    <text class="flow__heading" :x="BOX.x" y="205">Usage limits</text>
     <g v-for="meter in meters" :key="`meter-${meter.agent}`">
       <rect class="flow__meter" :x="meter.x" :y="METER.y" :width="METER.width" :height="METER.height" rx="1" />
       <rect class="flow__used" :class="`flow__used--${meter.agent}`" :x="meter.x" :y="METER.y" :width="meter.fill" :height="METER.height" rx="1" />
