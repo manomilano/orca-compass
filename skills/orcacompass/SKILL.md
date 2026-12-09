@@ -49,7 +49,7 @@ terminal; it asks the same questions.
    when every answer kept the defaults. This creates the config if absent,
    marking setup complete so it is not offered again. Tell the user, in
    plain words, which agents are used, the favorites and limit, and the bans,
-   then one example route per tier (`orcacompass route --tier <tier> --skill 0.2.8`; mention
+   then one example route per tier (`orcacompass route --tier <tier> --skill 0.2.9`; mention
    any warning), and the config file path (`configPath`).
 
 Use the commands above to write the config; never edit the file yourself.
@@ -191,7 +191,7 @@ Ask the user before relaxing or removing their explicit effort requirement.
 2. Make one route call per worker:
 
    ```sh
-   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --skill 0.2.8 --json
+   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --skill 0.2.9 --json
    ```
 
    Pass this Skill's version from the template on every route. If it exits 1
