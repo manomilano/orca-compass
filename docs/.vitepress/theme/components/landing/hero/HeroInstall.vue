@@ -220,44 +220,17 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 }
 
 /*
- * The main command is the inverse of the page in both themes, like the pressed option above it:
- * dark on the light page, light on the dark one. The update command below stays page-coloured.
+ * The update command is secondary to the main install action. Both boxes keep their colours in
+ * either theme, dark for the install and light for the update, so the two stay apart on a dark page.
  */
-.dark .install:not(.install--update) .install__frame {
-  background: var(--oc-foam);
-  color: var(--oc-ink);
-}
-
-/* Gold is for fills; on the light box the prompt takes a darker gold that reads as text. */
-.dark .install:not(.install--update) .install__prompt {
-  color: #8a5a00;
-}
-
-.dark .install:not(.install--update) .install__copy {
-  border-left-color: var(--oc-ink);
-  background: var(--oc-mist);
-  color: var(--oc-ink);
-}
-
-.dark .install:not(.install--update) .install__copy:hover {
-  background: var(--oc-paper);
-}
-
-.dark .install:not(.install--update) .install__copy--done,
-.dark .install:not(.install--update) .install__copy--done:hover {
-  background: var(--oc-ink);
-  color: var(--oc-foam);
-}
-
-/* The update command is secondary to the main install action. */
 .install--update .install__frame {
-  background: var(--oc-color-bg);
-  color: var(--oc-color-text);
-  border: 1px solid var(--oc-color-line);
+  background: var(--oc-paper);
+  color: var(--oc-ink);
+  border: 1px solid var(--oc-ink);
 }
 
 .install--update .install__prompt {
-  color: var(--oc-color-text-muted);
+  color: var(--oc-slate);
 }
 
 .install--update .install__command {
@@ -265,14 +238,14 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 }
 
 .install--update .install__copy {
-  background: var(--oc-color-bg-soft);
-  color: var(--oc-color-text);
-  border-left: 1px solid var(--oc-color-line);
+  background: var(--oc-mist);
+  color: var(--oc-ink);
+  border-left: 1px solid var(--oc-ink);
 }
 
 .install--update .install__copy:hover,
 .install--update .install__copy--done {
-  background: var(--oc-color-surface);
+  background: #ffffff;
 }
 
 /* On the narrowest phones, tighter tracking keeps the label to two lines beside the aside. */
