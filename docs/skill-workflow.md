@@ -82,10 +82,10 @@ tier for `top`; use `--need`.
 
 Rate effort demand independently, by how much reasoning a correct solution
 needs and how hard an incorrect one is to detect with the job's checks: `low`
-for a known approach with mechanical decisions, `moderate` for a mostly clear
+for a known approach with mechanical decisions, `mid` for a mostly clear
 approach with local decisions or routine investigation, `high` when finding or
 validating the approach takes substantial investigation or competing
-constraints, and `exceptional` for unusually deep reasoning beyond a normal
+constraints, and `top` for unusually deep reasoning beyond a normal
 `high` attempt. Between adjacent levels, prefer the lower unless deeper
 reasoning would materially help. After a failure, reassess before raising the
 demand or the need. A rename across fifty files can be `low`; a subtle race in
@@ -101,14 +101,14 @@ Full need, tier and demand tables:
 One call per worker:
 
 ```sh
-orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --tier-reason "Multi-file change with tests and routine judgement." --json
+orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --json
 ```
 
 Options the orchestrator may add:
 
 | Flag | When |
 | --- | --- |
-| `--demand <d>` | Always, when the demand was rated; without it the tier's default effort applies |
+| `--demand <d>` | Always, when the demand was rated; without it the tier's default effort applies. If an older CLI exits 1 with `unknown demand` listing `moderate` and `exceptional` and empty stdout, the orchestrator retries once with `moderate` for `mid` or `exceptional` for `top`, tells the user once to run `orcacompass update`, and uses those names for the rest of the conversation |
 | `--tier-reason <text>` | The coordinator's short explanation of the tier, kept in the tool exchange and explained in chat only on request. Returned as `tierReason` and in `reasons`. Existing callers can omit it |
 | `--skill <version>` | The version stamped in the Skill the agent loaded, passed on every route so OrcaCompass can report Skill/CLI mismatches. If an older CLI exits 1 with `Unknown option '--skill'` and empty stdout, the orchestrator retries once without `--skill`, tells the user once, and omits it for the rest of the conversation |
 | `--agent <id>` (repeatable) | The user restricted the job to some agents. Also lifts OpenCode's last-resort status for this route |

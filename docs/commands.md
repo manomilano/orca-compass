@@ -221,7 +221,7 @@ orcacompass route --need coding=high,agentic=mid,reasoning=low --demand high --a
 | `--tier <t>` | Shorthand for equal needs: `light`, `daily`, `advanced`, `frontier`; mutually exclusive with `--need` |
 | `--tier-reason <text>` | Optional nonempty explanation from the coordinator, returned in JSON and text. The Skill keeps routine classification in the tool exchange and explains it in chat on request |
 | `--skill <version>` | Optional SemVer stamp (up to 256 characters) from the Skill the agent loaded. A mismatch can add an update notice. Missing or invalid stamps and equal versions produce no Skill notice. Routing and reservations work the same way. |
-| `--demand <d>` | `low`, `moderate`, `high`, `exceptional`; mapped to an effort through `effortPolicy`. Only models that can apply that effort, or the next higher one they offer, are eligible |
+| `--demand <d>` | `low`, `mid`, `high`, `top` (the earlier names `moderate` and `exceptional` are accepted for `mid` and `top`); mapped to an effort through `effortPolicy`. Only models that can apply that effort, or the next higher one they offer, are eligible |
 | `--effort <e>` | Exact effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (`extra-high` is accepted for `xhigh`). Never snapped; routes that cannot apply it are left out |
 | `--agent <id>` | Repeatable. Only these agents. Lifts a last-resort agent's status |
 | `--exclude-agent <id>` | Repeatable. Not these agents |

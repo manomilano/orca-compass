@@ -59,7 +59,7 @@ const readable = `advanced → claude · claude-sonnet-5-5 · medium (high confi
           </ol>
         </div>
         <div id="demo-panel-1" class="demo-panel" :role="ready ? 'tabpanel' : undefined" aria-labelledby="demo-tab-1" :hidden="ready && active !== 1" :tabindex="ready ? 0 : undefined">
-          <CommandBlock command="orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --json" label="Rate the three needs" :output="needs" output-label="Illustrative JSON excerpt" />
+          <CommandBlock command="orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --json" label="Rate the three needs" :output="needs" output-label="Illustrative JSON excerpt" />
           <ol class="demo-notes">
             <li><strong>Three separate needs</strong><p><code>--tier</code> is shorthand for equal needs on all three axes.</p></li>
             <li><strong>Effort follows demand</strong><p>Effort demand maps to supported effort through your effort policy.</p></li>

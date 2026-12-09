@@ -21,7 +21,7 @@ import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
   applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setBans, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
 } from './config.js';
-import { parseEffort } from './routing/effort.js';
+import { parseDemand, parseEffort } from './routing/effort.js';
 import { activeRejections } from './routing/rejection.js';
 import { agentNotFamily, agentSkipReason, banMatches, enabledInOrca, formatLaunch, isPreferredRoute, launchIds, rejectedText, route } from './routing/router.js';
 import {
@@ -88,7 +88,7 @@ commands:
   auto-update [enable|disable] [--accept-risk] [--json]  inspect or configure unattended CLI updates
   uninstall [same options as install]  remove the selected Skill; --global also removes the shared CLI
   route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]...
-        [--exclude-agent <id>]... [--demand <low|moderate|high|exceptional>]
+        [--exclude-agent <id>]... [--demand <low|mid|high|top>]
         [--effort <effort>] [--use <agent>/<model>] [--dry-run] [--tier-reason <reason>] [--skill <version>] [--json]
                                        pick a route and reserve its quota; --use takes one route as it is,
                                        --dry-run reserves nothing
@@ -232,8 +232,8 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   }
   let demand: Demand | undefined;
   if (v.demand !== undefined) {
-    demand = v.demand.toLowerCase() as Demand;
-    if (!DEMANDS.includes(demand)) throw new UsageError(`unknown demand "${v.demand}" (expected ${DEMANDS.join(', ')})`);
+    demand = parseDemand(v.demand);
+    if (!demand) throw new UsageError(`unknown demand "${v.demand}" (expected ${DEMANDS.join(', ')})`);
   }
   // An unknown id is not an error: the route goes on and a warning suggests the id that was probably meant.
   const unknownAgents: string[] = [];

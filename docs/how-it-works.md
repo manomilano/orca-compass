@@ -74,7 +74,7 @@ The orchestrator rates the capability the job needs on three axes and the
 effort demand (how much the worker should think):
 
 ```sh
-orcacompass route --need coding=mid,agentic=mid,reasoning=low --demand moderate --json
+orcacompass route --need coding=mid,agentic=mid,reasoning=low --demand mid --json
 ```
 
 Each level is a minimum score on that axis. `min` has no minimum.
@@ -233,7 +233,7 @@ of the newly reported usage, so it cannot pile up; see
 
 ## 6. Effort follows the demand
 
-The demand `moderate` maps to `medium`, an effort Sol supports, passed as
+The demand `mid` maps to `medium`, an effort Sol supports, passed as
 `--effort medium`. Agents that encode effort in the model id get it there
 instead. See [Reasoning effort](effort.md).
 
@@ -248,7 +248,7 @@ advanced → codex · gpt-6.1-sol · medium (high confidence)
   needs coding=mid agentic=mid reasoning=low; eligible routes: 7 across all cost tiers
   cost: standard ($4.00/M blended, maker price)
   coding 79.8 measured, agentic 75.5 measured, reasoning 88.7 measured
-  effort: medium from moderate effort demand (balanced policy), passed as --effort
+  effort: medium from mid effort demand (balanced policy), passed as --effort
   selection: quota bucket codex weekly has pace score +61.43 (71.43% of the window elapsed - 10% effective usage; bucket 1 of 4 with an eligible route); most economical eligible route in it below the 85% caution threshold
   next best: codex gpt-6-astra (weekly 12.5% prospective, available, weekly pace score +61.43, $20.00/M blended)
   skipped: …

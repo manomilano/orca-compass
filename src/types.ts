@@ -37,8 +37,8 @@ export function readCostTier(v: unknown): CostTier | undefined {
 
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 /** How much reasoning a job needs, separate from how capable a model it needs (the tier). */
-export type Demand = 'low' | 'moderate' | 'high' | 'exceptional';
-export const DEMANDS: readonly Demand[] = ['low', 'moderate', 'high', 'exceptional'];
+export type Demand = 'low' | 'mid' | 'high' | 'top';
+export const DEMANDS: readonly Demand[] = ['low', 'mid', 'high', 'top'];
 /** How an effort demand maps to effort: `balanced` is the default. */
 export type EffortPolicy = 'efficient' | 'balanced' | 'quality';
 export const EFFORT_POLICIES: readonly EffortPolicy[] = ['efficient', 'balanced', 'quality'];

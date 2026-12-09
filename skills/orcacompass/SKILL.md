@@ -49,7 +49,7 @@ terminal; it asks the same questions.
    when every answer kept the defaults. This creates the config if absent,
    marking setup complete so it is not offered again. Tell the user, in
    plain words, which agents are used, the favorites and limit, and the bans,
-   then one example route per tier (`orcacompass route --tier <tier> --skill 0.2.8`; mention
+   then one example route per tier (`orcacompass route --tier <tier> --skill 0.2.9`; mention
    any warning), and the config file path (`configPath`).
 
 Use the commands above to write the config; never edit the file yourself.
@@ -144,16 +144,16 @@ incorrect one with the checks available for this job?**
 | Demand | The job | Typical work |
 | --- | --- | --- |
 | `low` | The approach is known, decisions are mechanical, and little independent reasoning or verification is needed. | Rename, formatting, routine dependency bump, boilerplate, a straightforward step of a written plan. |
-| `moderate` | The approach is mostly clear but requires local decisions, analysis, or routine investigation. | A feature following an existing pattern, a bug whose cause is localized by the error, tests for known behaviour. |
+| `mid` | The approach is mostly clear but requires local decisions, analysis, or routine investigation. | A feature following an existing pattern, a bug whose cause is localized by the error, tests for known behaviour. |
 | `high` | Finding or validating the right approach requires substantial investigation, non-obvious deductions, or resolving competing constraints. | An unexplained bug with no repro, a subtle race, a migration plan with real trade-offs, a refactor with an invariant that is hard to preserve or verify. |
-| `exceptional` | The job requires unusually deep reasoning, extensive exploration of competing explanations or solutions, or resolving complex interacting uncertainties beyond a normal `high` attempt. | Tracing intermittent corruption across services with conflicting evidence, designing a novel security boundary with subtle failure modes. |
+| `top` | The job requires unusually deep reasoning, extensive exploration of competing explanations or solutions, or resolving complex interacting uncertainties beyond a normal `high` attempt. | Tracing intermittent corruption across services with conflicting evidence, designing a novel security boundary with subtle failure modes. |
 
 Between two levels:
 
 - When unsure between adjacent levels, prefer the lower unless deeper
   reasoning would materially improve the solution or its validation. Default
-  to `moderate` only when the task description is too sparse for a more precise
-  rating. Most jobs are `low` or `moderate`; `exceptional` is rare.
+  to `mid` only when the task description is too sparse for a more precise
+  rating. Most jobs are `low` or `mid`; `top` is rare.
 - Good tests reduce verification uncertainty, not necessarily the reasoning
   needed to find a solution. Lower demand only if the work itself justifies it;
   hard-to-detect errors may warrant deeper reasoning and stronger checks.
@@ -191,7 +191,7 @@ Ask the user before relaxing or removing their explicit effort requirement.
 2. Make one route call per worker:
 
    ```sh
-   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand moderate --tier-reason "Multi-file change with tests and routine judgement." --skill 0.2.8 --json
+   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --skill 0.2.9 --json
    ```
 
    Pass this Skill's version from the template on every route. If it exits 1
@@ -199,7 +199,12 @@ Ask the user before relaxing or removing their explicit effort requirement.
    `--skill` and its value. Tell the user once that their CLI predates this stamped Skill.
    Omit the flag for the rest of this conversation.
 
-   `--demand` takes `low`, `moderate`, `high` or `exceptional`. Restrict agents
+   If it exits 1 with `unknown demand` listing `moderate` and `exceptional`
+   and empty stdout, the CLI predates this Skill: retry once with `moderate`
+   for `mid` or `exceptional` for `top`. Tell the user once to run
+   `orcacompass update`. Use those names for the rest of this conversation.
+
+   `--demand` takes `low`, `mid`, `high` or `top`. Restrict agents
    with repeated `--agent <id>` or `--exclude-agent <id>`. Use `--effort <e>` only
    for an effort the user asked for. Capability needs and effort are never
    lowered automatically; a cheaper cost tier that covers the needs is always

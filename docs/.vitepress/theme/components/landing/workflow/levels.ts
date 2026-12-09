@@ -6,14 +6,15 @@
  * demand separately"). Keep them identical: when the Skill changes, change
  * these strings in the same commit. Level names follow `src/routing/needs.ts`
  * (NEEDS) and the `--demand` values of `orcacompass route`.
+ * `tests/skill.test.ts` fails when any of this differs.
  */
 
 export type NeedLevel = 'min' | 'low' | 'mid' | 'high' | 'top'
-export type Demand = 'low' | 'moderate' | 'high' | 'exceptional'
+export type Demand = 'low' | 'mid' | 'high' | 'top'
 export type AxisId = 'coding' | 'agentic' | 'reasoning'
 
 export const NEED_LEVELS: readonly NeedLevel[] = ['min', 'low', 'mid', 'high', 'top']
-export const DEMANDS: readonly Demand[] = ['low', 'moderate', 'high', 'exceptional']
+export const DEMANDS: readonly Demand[] = ['low', 'mid', 'high', 'top']
 
 export interface AxisInfo {
   id: AxisId
@@ -66,14 +67,14 @@ export const AXES: readonly AxisInfo[] = [
 /** The Skill's "The job" column for each effort demand. */
 export const DEMAND_SIGNALS: Record<Demand, string> = {
   low: 'The approach is known, decisions are mechanical, and little independent reasoning or verification is needed.',
-  moderate: 'The approach is mostly clear but requires local decisions, analysis, or routine investigation.',
+  mid: 'The approach is mostly clear but requires local decisions, analysis, or routine investigation.',
   high: 'Finding or validating the right approach requires substantial investigation, non-obvious deductions, or resolving competing constraints.',
-  exceptional: 'The job requires unusually deep reasoning, extensive exploration of competing explanations or solutions, or resolving complex interacting uncertainties beyond a normal high attempt.',
+  top: 'The job requires unusually deep reasoning, extensive exploration of competing explanations or solutions, or resolving complex interacting uncertainties beyond a normal high attempt.',
 }
 
 /** Server-rendered default: the Skill's own example rating. */
 export const DEFAULT_NEEDS: Record<AxisId, NeedLevel> = { coding: 'mid', agentic: 'low', reasoning: 'low' }
-export const DEFAULT_DEMAND: Demand = 'moderate'
+export const DEFAULT_DEMAND: Demand = 'mid'
 
 /** The exact `orcacompass route` call a rating produces. */
 export function routeCommand(needs: Record<AxisId, NeedLevel>, demand: Demand): string {

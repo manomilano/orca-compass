@@ -29,10 +29,10 @@ Only `status: "ok"` carries a route. Read `warnings`, `reasons`, `confidence`,
 
 **Situation:** update an existing form's validation message and its regression
 test. The steps and expected result are clear, with a few local choices. Use
-`daily` (equal `low` needs on all three axes) and `moderate` effort demand:
+`daily` (equal `low` needs on all three axes) and `mid` effort demand:
 
 ```sh
-orcacompass route --tier daily --demand moderate --tier-reason "Familiar validation change with a regression test." --json
+orcacompass route --tier daily --demand mid --tier-reason "Familiar validation change with a regression test." --json
 ```
 
 **Illustrative response excerpt** (… other decision fields):
@@ -122,7 +122,7 @@ request. See [rating work](skill-workflow.md#rate-the-work) and
 **Situation:** the user permits only Claude Code and Codex for this change:
 
 ```sh
-orcacompass route --tier daily --demand moderate --agent claude --agent codex --json
+orcacompass route --tier daily --demand mid --agent claude --agent codex --json
 ```
 
 **Illustrative response excerpt** (… other fields and skipped entries):
@@ -139,7 +139,7 @@ orcacompass route --tier daily --demand moderate --agent claude --agent codex --
 excludes Cursor, use exclusion instead:
 
 ```sh
-orcacompass route --tier daily --demand moderate --exclude-agent cursor --json
+orcacompass route --tier daily --demand mid --exclude-agent cursor --json
 ```
 
 **Illustrative response excerpt** (… other decision fields and skipped entries):
@@ -223,7 +223,7 @@ Haiku model. These commands change saved preferences for later jobs:
 ```sh
 orcacompass prefer daily codex
 orcacompass ban claude-haiku
-orcacompass route --tier daily --demand moderate --json
+orcacompass route --tier daily --demand mid --json
 ```
 
 **Illustrative response excerpt from the later route** (… other fields and
@@ -251,7 +251,7 @@ matching models. See [`prefer`](commands.md#prefer) and
 route call for this worker:
 
 ```sh
-orcacompass route --need coding=mid,agentic=mid,reasoning=low --demand moderate --json
+orcacompass route --need coding=mid,agentic=mid,reasoning=low --demand mid --json
 ```
 
 **Illustrative response excerpt** (… other decision fields):
@@ -316,7 +316,7 @@ orca orchestration worker-release --dispatch ctx_export_1 --json
 Only after cleanup succeeds, route again with the same flags:
 
 ```sh
-orcacompass route --need coding=mid,agentic=mid,reasoning=low --demand moderate --json
+orcacompass route --need coding=mid,agentic=mid,reasoning=low --demand mid --json
 ```
 
 **Illustrative replacement response excerpt** (… other fields and skipped entries):
@@ -378,7 +378,7 @@ Other verification outcomes need different actions:
 conditions. These are independent outcomes of this command:
 
 ```sh
-orcacompass route --tier daily --demand moderate --json
+orcacompass route --tier daily --demand mid --json
 ```
 
 **Illustrative `none` response excerpt** (… other decision fields):

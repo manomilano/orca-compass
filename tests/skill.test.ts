@@ -2,8 +2,13 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as site from '../docs/.vitepress/theme/components/landing/workflow/levels.js';
 import { main, type MainDeps } from '../src/cli.js';
+import { AXES } from '../src/evidence/snapshot.js';
+import { parseDemand } from '../src/routing/effort.js';
+import { NEEDS, parseNeeds } from '../src/routing/needs.js';
 import type { Runner } from '../src/system/run.js';
+import { DEMANDS } from '../src/types.js';
 import { fakeDeps, NOW, runner } from './helpers/fakes.js';
 
 // The Skill is the product's interface to coordinator agents: an agent runs exactly what it says and
@@ -31,6 +36,8 @@ const NOT_RUN_AS_WRITTEN: Record<string, RegExp> = {
   'orcacompass auto-update enable --accept-risk': /Git checkout|Outside a global npm package folder/,
   'orcacompass unban': /^use "unban /,
   'orcacompass setup': /asks its questions in a terminal/,
+  // The Skill gives this to the user for their own terminal; the agent never runs it.
+  'orcacompass update': /asks questions in a terminal/,
 };
 
 /** Splits a command line into arguments, honoring double quotes, and fills in the placeholders. */
@@ -41,6 +48,15 @@ function argv(command: string): string[] {
     expect(word, `unknown placeholder in \`${command}\``).not.toMatch(/^[<[]/);
     return [word];
   });
+}
+
+/** Level to its text in the first table under a heading, as the landing page shows it: without inline code marks. */
+function levelTable(heading: string): Record<string, string> {
+  const start = skill.indexOf(`\n${heading}\n`);
+  expect(start, `SKILL.md no longer has the heading "${heading}"`).toBeGreaterThanOrEqual(0);
+  const section = skill.slice(start + heading.length + 2).split(/\n#{2,3} /)[0]!;
+  const rows = [...section.matchAll(/^\| `([a-z]+)` \| ([^|\n]+) \|/gm)];
+  return Object.fromEntries(rows.map((row) => [row[1]!, row[2]!.trim().replaceAll('`', '')]));
 }
 
 // `verify` asks Orca about a worker; this one accepted its model.
@@ -94,6 +110,32 @@ describe('SKILL.md', () => {
     expect(skill).toMatch(/exits 1\s+with `Unknown option '--skill'` and empty stdout, retry once without\s+`--skill` and its value/);
   });
 
+  it('explains the retry with the earlier demand names for a CLI that rejects mid and top', () => {
+    const text = skill.replace(/\s+/g, ' ');
+    // Releases up to 0.2.8 answer: unknown demand "mid" (expected low, moderate, high, exceptional).
+    expect(text).toContain('exits 1 with `unknown demand` listing `moderate` and `exceptional` and empty stdout');
+    expect(text).toContain('retry once with `moderate` for `mid` or `exceptional` for `top`');
+    expect(text).toContain('Tell the user once to run `orcacompass update`');
+    expect(text).toContain('Use those names for the rest of this conversation');
+    // This CLI must take the names the Skill falls back to, for the rest of that conversation.
+    expect(parseDemand('moderate')).toBe('mid');
+    expect(parseDemand('exceptional')).toBe('top');
+  });
+
+  it('has the level definitions and the example rating that the landing page copies', () => {
+    expect(site.NEED_LEVELS).toEqual(NEEDS);
+    expect(site.DEMANDS).toEqual(DEMANDS);
+    expect(site.AXES.map((axis) => axis.id)).toEqual(AXES);
+    for (const axis of site.AXES) expect(levelTable(`### ${axis.name}: ${axis.measures}`), axis.id).toEqual(axis.definitions);
+    expect(levelTable('## Rate the effort demand separately')).toEqual(site.DEMAND_SIGNALS);
+
+    const examples = commands.filter((command) => command.startsWith('orcacompass route --need '));
+    expect(examples).toHaveLength(1);
+    const example = argv(examples[0]!);
+    expect(parseNeeds(example[example.indexOf('--need') + 1]!)).toEqual(site.DEFAULT_NEEDS);
+    expect(example[example.indexOf('--demand') + 1]).toBe(site.DEFAULT_DEMAND);
+  });
+
   it('has the front matter agents load it by', () => {
     const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
     expect(/^name: (.+)$/m.exec(front)?.[1]).toBe('orcacompass');
@@ -145,7 +187,7 @@ describe('SKILL.md', () => {
   const named = (field: string) => expect(spans.some((s) => new RegExp(`\\b${field}\\b`).test(s)), `SKILL.md no longer names ${field}`).toBe(true);
 
   it('reads fields the route output has', async () => {
-    const d = await runJson(['route', '--need', 'coding=mid,agentic=low,reasoning=low', '--demand', 'moderate', '--tier-reason', 'Multi-file change with tests.', '--json']);
+    const d = await runJson(['route', '--need', 'coding=mid,agentic=low,reasoning=low', '--demand', 'mid', '--tier-reason', 'Multi-file change with tests.', '--json']);
     expect(d.status).toBe('ok');
     for (const field of ['status', 'reasons', 'warnings', 'confidence', 'downgraded', 'upgraded', 'launchArgs', 'launch', 'route', 'effort', 'alternatives', 'quality', 'evidenceSource', 'catalogSource']) {
       named(field);
