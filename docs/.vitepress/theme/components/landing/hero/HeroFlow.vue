@@ -218,7 +218,6 @@ const label =
 
       <!-- Workers -->
       <text class="flow__heading flow__heading--split" :x="BOX.x" y="250">Orca workers</text>
-      <text class="flow__command" x="438" y="250" text-anchor="end">orca orchestration worker-start</text>
       <rect v-for="slot in slots" :key="`slot-${slot.job}`" class="flow__slot" :x="BOX.x" :y="slot.y - 25" :width="BOX.width" height="50" rx="2" />
       <g v-for="(worker, i) in workers" :key="`worker-${worker.job}`" :class="{ 'flow__curtain': i >= SLOTS }">
       <g class="flow__worker" :class="{ 'flow__later': i >= SLOTS, 'flow__worker--last': i >= SLOTS }" :style="{ '--i': i }">
