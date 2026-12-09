@@ -27,8 +27,8 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
           title="Pick the right model for every job."
         >
           <template #lead>
-            OrcaCompass recommends an agent, model and reasoning effort for each coding job in Orca,
-            using model evidence and remaining subscription usage.
+            For each Orca worker, OrcaCompass picks an agent, model and reasoning effort strong enough
+            for the job, from the subscription with the most room left.
           </template>
         </SectionHeading>
 
@@ -122,24 +122,26 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   color: var(--oc-color-text-muted);
 }
 
-/* Two-way switch on the install label row. */
+/* Two-way switch on the install label row, in the frame and shadow of the label beside it. */
 .hero__how {
   display: flex;
+  overflow: hidden;
   border: var(--oc-border-strong) solid var(--oc-color-line);
-  border-radius: var(--oc-radius-sm);
+  border-radius: var(--oc-radius-md);
+  background: var(--oc-color-surface);
+  box-shadow: 3px 3px 0 var(--oc-color-shadow);
 }
 
 .hero__how-option {
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 var(--oc-space-3);
   border: 0;
   background: transparent;
   color: var(--oc-color-text-muted);
-  font-family: var(--oc-font-mono);
-  font-size: var(--oc-text-xs);
+  font-family: var(--oc-font-text);
+  font-size: var(--oc-text-sm);
   font-weight: 700;
-  letter-spacing: var(--oc-tracking-caption);
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -170,27 +172,28 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
   container-type: inline-size;
 }
 
-/* The release number as a caption box, in the fixed colours of every caption box. */
+/* The release number, quiet beside the label: the label's shape with a thin rule and no fill. */
 .hero__version {
   display: flex;
-  gap: 0.5em;
+  align-items: center;
+  gap: 0.45em;
+  box-sizing: border-box;
+  min-height: 34px;
   margin: 0;
-  padding: 1px var(--oc-space-2);
-  border: var(--oc-border-strong) solid var(--oc-ink);
-  border-radius: var(--oc-radius-sm);
-  background: var(--oc-caption);
-  color: var(--oc-ink);
-  font-family: var(--oc-font-caption);
-  font-size: var(--oc-text-xs);
-  font-weight: 700;
-  letter-spacing: var(--oc-tracking-caption);
-  text-transform: uppercase;
+  padding: 0 var(--oc-space-3);
+  border: var(--oc-border-hair) solid var(--oc-color-text-subtle);
+  border-radius: var(--oc-radius-md);
+  color: var(--oc-color-text-muted);
+  font-family: var(--oc-font-text);
+  font-size: var(--oc-text-sm);
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .hero__version strong {
+  color: var(--oc-color-text);
   font-family: var(--oc-font-mono);
-  letter-spacing: 0;
+  font-weight: 700;
 }
 
 /* Below the full width of the command box, the tag keeps only "Latest" and the number. */
@@ -208,6 +211,19 @@ const agentPrompt = `Install OrcaCompass for me. Follow ${theme.value.siteUrl}ge
 /* Capped so the diagram's text stays near body size on wide screens. */
 .hero__flow {
   max-width: 30rem;
+}
+
+/* On phones the label, the switch and the release number tighten to stay on one row. */
+@media (max-width: 479px) {
+  .hero__how-option {
+    padding-inline: var(--oc-space-2);
+    font-size: var(--oc-text-xs);
+  }
+
+  .hero__version {
+    padding-inline: var(--oc-space-2);
+    font-size: var(--oc-text-xs);
+  }
 }
 
 @media (min-width: 1024px) {

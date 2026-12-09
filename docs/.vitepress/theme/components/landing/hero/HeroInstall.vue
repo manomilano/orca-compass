@@ -116,24 +116,38 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   align-items: center;
   justify-content: space-between;
   gap: var(--oc-space-3);
-  margin-bottom: var(--oc-space-2);
+  /* Room for the label's offset shadow above the command box. */
+  margin-bottom: calc(var(--oc-space-2) + 3px);
 }
 
 .install__head > :deep(:not(.install__label)) {
   flex: none;
 }
 
+/*
+ * The label is a plate in the frame, fill and shadow of the primary button: gold for the install,
+ * paper for the update. It is a heading, not a control, so it has no hover or pressed state.
+ */
 .install__label {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
   min-width: 0;
+  min-height: 34px;
   margin: 0;
-  text-wrap: balance;
-  font-family: var(--oc-font-mono);
-  font-size: var(--oc-text-xs);
+  padding: 0.3em 0.9em;
+  border: var(--oc-border-strong) solid var(--oc-ink);
+  border-radius: var(--oc-radius-md);
+  background: var(--oc-gold);
+  box-shadow: 3px 3px 0 var(--oc-color-shadow);
+  color: var(--oc-ink);
+  font-family: var(--oc-font-text);
+  font-size: var(--oc-text-sm);
   font-weight: 700;
-  letter-spacing: var(--oc-tracking-eyebrow);
-  text-transform: uppercase;
-  color: var(--oc-color-text-muted);
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
 }
 
 .install__frame {
@@ -229,6 +243,10 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   border: 1px solid var(--oc-ink);
 }
 
+.install--update .install__label {
+  background: var(--oc-paper);
+}
+
 .install--update .install__prompt {
   color: var(--oc-slate);
 }
@@ -248,13 +266,6 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   background: #ffffff;
 }
 
-/* On the narrowest phones, tighter tracking keeps the label to two lines beside the aside. */
-@container (max-width: 20rem) {
-  .install--update .install__label {
-    letter-spacing: 0.06em;
-  }
-}
-
 /* Keep the whole command visible on the narrowest phones. */
 @media (max-width: 479px) {
   .install__prompt {
@@ -270,6 +281,15 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   .install__copy {
     gap: var(--oc-space-1);
     padding-inline: var(--oc-space-3);
+  }
+
+  .install__head {
+    gap: var(--oc-space-2);
+  }
+
+  .install__label {
+    padding-inline: 0.7em;
+    font-size: var(--oc-text-xs);
   }
 }
 </style>
