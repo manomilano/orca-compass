@@ -10,10 +10,12 @@
  * Between the two sits what OrcaCompass weighs besides the job: how much of each subscription
  * is used. One bar per subscription, told apart by its maker's colour and nothing else. The
  * bars follow the real rule (docs/tiers-and-routing.md, "Ranking eligible routes"): a job goes
- * to the subscription with the most room, and a routed worker holds a share of it for as long
- * as it runs. So the bar that was just picked grows, and the next job goes to another one. The
- * windows are taken to be equally far along, which makes the shortest bar the one with the
- * most room. The held share is drawn far larger than the 1.5 to 2.5 points a worker reserves.
+ * to the subscription with the most room, and a routed worker takes a share of it. So the bar
+ * that was just picked grows, and the next job goes to another one. A share stays on its bar
+ * after the worker is done, as used quota does; a bar starts over only after its second job,
+ * when the loop comes round to it again. The windows are taken to be equally far along, which
+ * makes the shortest bar the one with the most room. A share is drawn far larger than the 1.5
+ * to 2.5 points a worker reserves.
  *
  * Two colours carry the two halves of the request through the picture: blue for the split
  * into workers, gold for what OrcaCompass picks.
@@ -52,8 +54,8 @@ const SLOTS = 3
 /** One meter per subscription, side by side over the worker boxes: reported usage in percent. */
 const METER = { width: 114, gap: 10, y: 217, height: 10, hold: 14 }
 /**
- * Close enough that one held share reorders them: whichever subscription has no worker of its
- * own is the shortest bar when the next job is asked about.
+ * Close enough that one share reorders them: the subscription picked longest ago is the
+ * shortest bar when the next job is asked about.
  */
 const meters = [
   { agent: 'claude', used: 30 },
@@ -63,14 +65,12 @@ const meters = [
   ...meter,
   x: BOX.x + i * (METER.width + METER.gap),
   fill: (meter.used / 100) * METER.width,
-  /** The bar while one of its workers runs, and how much of that is the reported part. */
-  held: ((meter.used + METER.hold) / 100) * METER.width,
-  from: meter.used / (meter.used + METER.hold),
 }))
 
 /**
  * In the order they are routed. The CSS timing below is written for exactly six. Each
- * subscription takes every third job, so it never holds two shares at once.
+ * subscription takes every third job: its first three places down, its second three places
+ * later.
  */
 const workers = [
   { job: 'Build the physics engine', agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' },
@@ -82,12 +82,22 @@ const workers = [
 ].map((worker, i) => {
   const y = 289 + (i % SLOTS) * 58
   const meter = meters.find((m) => m.agent === worker.agent)!
+  /** How many shares this subscription has taken once this job is routed: one, then two. */
+  const shares = Math.floor(i / SLOTS) + 1
+  const taken = meter.used + shares * METER.hold
   const pick = worker.effort ? `${worker.model} · ${worker.effort}` : worker.model
   const route = `${worker.agent} · ${pick}`
   return {
     ...worker,
     y,
-    meter,
+    /** The subscription's bar from this job on: its place, its length, and where it grows from and falls back to. */
+    bar: {
+      x: meter.x,
+      width: (taken / 100) * METER.width,
+      second: shares === 2,
+      from: (taken - METER.hold) / taken,
+      base: meter.used / taken,
+    },
     pick,
     pickWidth: pick.length * 11.5 * MONO,
     route,
@@ -112,8 +122,8 @@ const say = {
 const label =
   `You tell the orchestrator: ${say.job.text} ${say.split.text} ${say.pick.text} ` +
   'For each job it asks OrcaCompass, gets back an agent, model and effort, and launches an Orca ' +
-  'worker with them. Each job goes to the subscription with the most room, and a running worker ' +
-  'holds a share of it, so the next job goes to another subscription. ' +
+  'worker with them. Each job goes to the subscription with the most room and takes a share of ' +
+  'it, so the next job goes to another subscription. ' +
   `Illustrative usage: ${meters.map((m) => `${m.agent} ${m.used}% used`).join(', ')}. ` +
   `Illustrative routes: ${workers
     .map((w) => `${w.job} runs on ${w.agent} with ${w.model}${w.effort ? ` at ${w.effort} effort` : ''}`)
@@ -174,16 +184,16 @@ const label =
       <rect class="flow__meter" :x="meter.x" :y="METER.y" :width="METER.width" :height="METER.height" rx="1" />
       <rect class="flow__used" :class="`flow__used--${meter.agent}`" :x="meter.x" :y="METER.y" :width="meter.fill" :height="METER.height" rx="1" />
     </g>
-    <!-- The same bar, longer, for as long as a worker routed to that subscription runs -->
+    <!-- The same bar, longer by one share per job routed to that subscription -->
     <rect
       v-for="(worker, i) in workers"
       :key="`hold-${worker.job}`"
       class="flow__used flow__hold"
-      :class="[`flow__used--${worker.agent}`, { 'flow__later': i >= SLOTS }]"
-      :style="{ '--i': i, '--from': worker.meter.from }"
-      :x="worker.meter.x"
+      :class="[`flow__used--${worker.agent}`, { 'flow__hold--second': worker.bar.second, 'flow__later': i >= SLOTS }]"
+      :style="{ '--i': i, '--from': worker.bar.from, '--base': worker.bar.base }"
+      :x="worker.bar.x"
       :y="METER.y"
-      :width="worker.meter.held"
+      :width="worker.bar.width"
       :height="METER.height"
       rx="1"
     />
@@ -276,6 +286,7 @@ const label =
     animation: var(--flow-loop) linear calc(var(--i) * var(--flow-step)) infinite backwards;
   }
   .flow__hold { animation-name: flow-hold; }
+  .flow__hold--second { animation-name: flow-hold-second; }
   .flow__trail { animation-name: flow-trail; }
   .flow__ask { animation-name: flow-ask; }
   .flow__answer { animation-name: flow-answer; }
@@ -316,13 +327,24 @@ const label =
   14%, 46% { stroke-dashoffset: 0; opacity: 1; }
   50%, 100% { stroke-dashoffset: 0; opacity: 0; }
 }
-/* The bar grows as the answer arrives and shrinks back just before the worker leaves. */
+/*
+ * A bar grows by one share as each answer arrives and keeps it. It falls back to where it began
+ * only after its second job, half a loop after the first, just before the loop asks it again.
+ * The first share's bar lies under the second's and falls with it, so nothing shows through.
+ */
 @keyframes flow-hold {
   0%, 7% { opacity: 0; transform: scaleX(var(--from)); }
   7.1% { opacity: 1; transform: scaleX(var(--from)); }
+  9.5%, 96% { opacity: 1; transform: scaleX(1); }
+  99.5% { opacity: 1; transform: scaleX(var(--base)); }
+  100% { opacity: 0; transform: scaleX(var(--base)); }
+}
+@keyframes flow-hold-second {
+  0%, 7% { opacity: 0; transform: scaleX(var(--from)); }
+  7.1% { opacity: 1; transform: scaleX(var(--from)); }
   9.5%, 46% { opacity: 1; transform: scaleX(1); }
-  49.5% { opacity: 1; transform: scaleX(var(--from)); }
-  50%, 100% { opacity: 0; transform: scaleX(var(--from)); }
+  49.5% { opacity: 1; transform: scaleX(var(--base)); }
+  50%, 100% { opacity: 0; transform: scaleX(var(--base)); }
 }
 @keyframes flow-worker {
   0%, 13%, 50%, 100% { opacity: 0; }
