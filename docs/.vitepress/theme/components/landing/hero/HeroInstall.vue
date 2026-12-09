@@ -290,4 +290,23 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
     font-size: var(--oc-text-xs);
   }
 }
+
+/*
+ * Narrower still, the copy button shows its icon only (the word stays for screen readers) and the
+ * longer update command drops below the type scale to 12 px, which is what lets it show whole.
+ */
+@media (max-width: 359px) {
+  .install--update .install__command {
+    font-size: 0.75rem;
+  }
+
+  .install__copy-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 </style>

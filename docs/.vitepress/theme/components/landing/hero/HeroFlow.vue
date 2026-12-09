@@ -14,7 +14,7 @@
  * to the subscription with the most room, and a routed worker takes a share of it. So the bar
  * that was just picked grows, and the next job goes to whichever bar is then the shortest: the
  * same one again when it still has the most room. The order is therefore uneven on purpose, as
- * it is in use: the emptiest subscription takes three jobs and the fullest takes one. A share
+ * it is in use: the two subscriptions with room share five jobs and the fullest takes one. A share
  * stays on its bar after the worker is done, as used quota does. Only when all six jobs are
  * routed does the picture rest: the last workers finish, the three bars fall back together, and
  * it starts again. The windows are taken to be equally far along, which makes the shortest bar
@@ -142,7 +142,7 @@ const label =
   `You tell the orchestrator: ${say.job.text} ${say.split.text} ${say.pick.text} ` +
   'For each job it asks OrcaCompass, gets back an agent, model and effort, and launches an Orca ' +
   'worker with them. Each job goes to the subscription with the most room and takes a share of ' +
-  'it, so the emptiest subscription gets the most jobs. ' +
+  'it, so the order follows the usage and not a fixed rotation. ' +
   `Illustrative usage: ${meters.map((m) => `${m.agent} ${m.used}% used`).join(', ')}. ` +
   `Illustrative routes: ${workers
     .map((w) => `${w.job} runs on ${w.agent} with ${w.model}${w.effort ? ` at ${w.effort} effort` : ''}`)
@@ -239,7 +239,7 @@ const label =
         <text class="flow__state" x="377" :y="worker.y">running</text>
       </g>
       </g>
-      <text class="flow__command" x="438" y="443" text-anchor="end">Illustrative routes and usage</text>
+      <text class="flow__note" x="438" y="443" text-anchor="end">Illustrative routes and usage</text>
     </g>
   </svg>
 </template>
@@ -281,7 +281,7 @@ const label =
 
 .flow .flow__heading { fill: var(--oc-color-text-subtle); font: 700 11px var(--oc-font-mono); letter-spacing: 0.14em; text-transform: uppercase; }
 .flow .flow__heading--split { fill: var(--flow-split); }
-.flow .flow__command { fill: var(--oc-color-text-subtle); font: 10px var(--oc-font-mono); }
+.flow .flow__note { fill: var(--oc-color-text-subtle); font: 10px var(--oc-font-mono); }
 .flow .flow__ask { font: 600 12.5px var(--oc-font-text); opacity: 0; }
 .flow__answer { opacity: 0; }
 .flow .flow__pick { fill: var(--oc-ink); font: 700 11.5px var(--oc-font-mono); }
@@ -397,10 +397,6 @@ const label =
   40.1%, 88.3% { opacity: 1; }
   91.7%, 100% { opacity: 0; }
 }
-/*
- * A bar grows by one share as each of its two answers arrives (1.7 s into jobs n and n + 3)
- * and keeps both. All three fall back together in the rest, from 27 s to 28.8 s.
- */
 /*
  * A bar grows while its job's answer comes back: job k answers from 13.33k + 5.6% of the loop,
  * for two points. Claude takes jobs 1 and 4, Codex jobs 2, 3 and 5, Cursor job 6.

@@ -113,7 +113,7 @@
 
 /*
  * The default theme pins the top bar only from 960 px and lets it scroll away below that. Here it
- * stays at the top at every width, so the menu and the install button are always in reach. On a
+ * stays at the top at every width, so the menu and the "Get started" button are always in reach. On a
  * docs page the bar with "Menu" and "On this page" then sticks under it instead of over it.
  */
 @media (max-width: 959.98px) {
@@ -134,7 +134,7 @@
 
 /*
  * Between 768 px and 960 px the bar cannot hold the page links beside the search, the theme
- * switch, the repository link and the install button. The links move behind the three lines
+ * switch, the repository link and the "Get started" button. The links move behind the three lines
  * there, as they do on a phone; the default theme would keep them in the bar from 768 px.
  * The menu then lists only the links, since the switch and the repository link stay in the bar.
  */
@@ -267,7 +267,7 @@
 
 /*
  * The landing page (docs/index.md, layout: page) renders LandingPage.vue,
- * which wraps the eight sections in .landing. Every section root is
+ * which wraps the seven sections in .landing. Every section root is
  * <section class="landing-section" id="..."> and owns everything inside it.
  */
 .landing {

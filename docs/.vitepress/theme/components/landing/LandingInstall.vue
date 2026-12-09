@@ -124,15 +124,18 @@ h3 { margin: 0; font-size: var(--oc-text-lg); line-height: var(--oc-leading-snug
 
 /* Full width under the words on a phone, over the route line, so the command has room. */
 .step__command { position: relative; z-index: 1; grid-column: 1 / -1; }
-/* One size down from the hero's, so the longest of the three commands shows whole beside its words. */
-.step__command :deep(.install__command) { font-size: var(--oc-text-sm); }
+/*
+ * One size down from the hero's, so the longest of the three commands shows whole beside its words.
+ * It keeps that size on a phone, where the hero's command shrinks: here it has the full row. The
+ * doubled class makes that hold whatever order the two components' styles load in.
+ */
+.step__command.step__command :deep(.install__command) { font-size: var(--oc-text-sm); }
 
 .install-more { margin-top: var(--oc-space-5); }
 
-/* On the narrowest phones the panel thins and the copy button keeps its icon only, so the install command shows whole. */
+/* On the narrowest phones the panel thins, so the install command shows whole. */
 @media (max-width: 359px) {
   .steps { padding-inline: var(--oc-space-2); }
-  .step__command :deep(.install__copy-text) { display: none; }
 }
 
 @media (min-width: 480px) {

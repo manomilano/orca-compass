@@ -102,7 +102,7 @@ const resolvedHref = computed(() => {
   transform: translate(2px, 2px);
 }
 
-/* Same frame, shadow and lift as the primary, so the two sit as a pair; only the fill differs. */
+/* Same frame, shadow and lift as the primary; only the fill differs. */
 .oc-button--secondary {
   background-color: var(--oc-color-surface);
   color: var(--oc-color-text);

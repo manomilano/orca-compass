@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Three-panel graphic-novel strip, the plain-words version of it, then the agents the routes
- * lead to. Panels stack on phones and sit side by side from 900 px.
+ * Three-panel graphic-novel strip, then the agents the routes lead to, closed by the plain-words
+ * version of the strip. Panels stack on phones and sit side by side from 900 px.
  */
 import LandingAgents from './LandingAgents.vue'
 import StoryPanel from './story/StoryPanel.vue'

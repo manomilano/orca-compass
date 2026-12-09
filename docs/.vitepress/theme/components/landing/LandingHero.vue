@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Landing hero: the headline, actions and install command, with an animated diagram of how
+ * Landing hero: the headline, the install and update commands, and an animated diagram of how
  * one request becomes routed workers. The diagram sits beside the text from 1024 px and
  * under it below that. The section follows the light or dark theme.
  */
@@ -30,8 +30,8 @@ const { theme } = useData()
         <div class="hero__steps">
           <HeroInstall label="Install" />
           <p class="hero__hint">
-            <strong>To use it in every project, pick Global when asked.</strong> (or just ask your
-            agent to do it)<br />
+            <strong>To use it in every project, pick Global when asked.</strong> (Or just ask your
+            agent to do it.)<br />
             Optional: run <code>orcacompass setup</code> to choose your agents, favorite models and
             bans, or ask your orchestrator to set it up.
           </p>
@@ -45,7 +45,7 @@ const { theme } = useData()
               </template>
             </HeroInstall>
             <p class="hero__hint">
-              Add <code>--global</code> for a user-wide Skill. (or just ask your agent to do it)
+              Add <code>--global</code> for a user-wide Skill. (Or just ask your agent to do it.)
               <a :href="withBase('/getting-started.html#update')">Update guide</a>
             </p>
           </section>

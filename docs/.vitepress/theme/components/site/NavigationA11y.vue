@@ -59,7 +59,11 @@ function syncOverlays() {
         madeInert.add(region)
       }
     })
-    modal.querySelector<HTMLElement>(sidebarOpen ? '.oc-sidebar-close' : '.VPNavScreen a')?.focus({ preventScroll: true })
+    // The menu's first link is the "Get started" copy, which is hidden from 768 px.
+    const first = sidebarOpen
+      ? modal.querySelector<HTMLElement>('.oc-sidebar-close')
+      : Array.from(modal.querySelectorAll<HTMLElement>('.VPNavScreen a')).find((link) => link.getClientRects().length > 0)
+    first?.focus({ preventScroll: true })
   } else if (media?.matches && restoreFocus) opener?.focus({ preventScroll: true })
 }
 

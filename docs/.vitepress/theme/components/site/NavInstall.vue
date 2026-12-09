@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * The one action in the navigation: a gold button to the three first steps on the home page. It is
- * there on every page, so the hero and the docs need no install button of their own.
+ * there on every page, so the hero and the docs need no button of their own.
  *
  * From 768 px it sits in the top bar. Below that the bar has no room for it, so it leads the
  * menu behind the three lines instead (`screen`).
@@ -9,11 +9,15 @@
 import { withBase } from 'vitepress'
 
 defineProps<{
-  /** The copy inside the three-line menu: full width, and it closes the menu when followed. */
+  /** The copy inside the three-line menu: full width. */
   screen?: boolean
 }>()
 
-/** The home page does not change when only the anchor does, so the menu would stay open over it. */
+/**
+ * The home page does not change when only the anchor does, so an open menu would stay over it.
+ * Either copy can be followed with the menu open: between 768 px and 960 px the bar has both
+ * this button and the three lines.
+ */
 function closeMenu() {
   document.querySelector<HTMLElement>('.VPNavBarHamburger.active')?.click()
 }
@@ -24,7 +28,7 @@ function closeMenu() {
     class="nav-install"
     :class="{ 'nav-install--screen': screen }"
     :href="withBase('/#install')"
-    @click="screen && closeMenu()"
+    @click="closeMenu()"
   >Get started</a>
 </template>
 
