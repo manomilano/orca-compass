@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AXES } from '../evidence/snapshot.js';
+import { retryTransient } from '../system/filelock.js';
 import { AGENT_IDS, CLASSIFICATION_SOURCES, COST_TIERS, TIERS, type AgentId, type BuiltWith, type Config, type PlacementTable } from '../types.js';
 
 // The placement table: every model's profile, computed from the snapshot and reused until stale.
@@ -132,7 +133,8 @@ export function writeTable(table: PlacementTable, dir: string): string | undefin
   try {
     mkdirSync(dir, { recursive: true });
     writeFileSync(temporary, JSON.stringify(table, null, 2) + '\n');
-    renameSync(temporary, file);
+    // A reader (another command, a scanner) can hold the old table open for a moment on Windows.
+    retryTransient(() => renameSync(temporary, file));
     return undefined;
   } catch (e) {
     return (e as Error).message;

@@ -43,7 +43,7 @@ describe('DEFAULT_CONFIG', () => {
       evidenceTtlHours: 24,
       placementsTtlHours: 5,
       usageStaleMinutes: 30,
-      rejectionTtlHours: 168,
+      rejectionTtlHours: 1,
       excludeNoZdr: false,
       cursorAuto: true,
       preferRiskLimit: 90,
@@ -328,6 +328,19 @@ describe('loadConfig', () => {
     expect(loadConfig().placementsTtlHours).toBe(0);
     write('{"placementsTtlHours":-1}');
     expect(configErrorOf(() => loadConfig()).message).toBe(`${configPath()}: placementsTtlHours must be a non-negative number`);
+  });
+
+  it('skips a refused model for one hour by default; rejectionTtlHours takes a longer time, a fraction and 0', () => {
+    expect(DEFAULT_CONFIG.rejectionTtlHours).toBe(1);
+    expect(loadConfig().rejectionTtlHours).toBe(1);
+    for (const hours of [168, 24, 0.5, 0]) {
+      write(JSON.stringify({ rejectionTtlHours: hours }));
+      expect(loadConfig().rejectionTtlHours).toBe(hours);
+    }
+    for (const bad of ['-1', '"1"', 'null', '1e999']) {
+      write(`{"rejectionTtlHours":${bad}}`);
+      expect(configErrorOf(() => loadConfig()).message, bad).toBe(`${configPath()}: rejectionTtlHours must be a non-negative number`);
+    }
   });
 
   it('rejects wrongly typed known keys', () => {

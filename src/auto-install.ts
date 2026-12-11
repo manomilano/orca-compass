@@ -5,6 +5,8 @@ import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { retryTransient } from './system/filelock.js';
+import { accountRepository } from './system/install-lock.js';
 import type { Runner } from './system/run.js';
 import { PACKAGE_ROOT, installedVersion } from './install.js';
 import { clipMessage, readSmallFile } from './update.js';
@@ -142,7 +144,7 @@ export function consent(dir: string, enabled: boolean, fx: AutoEffects): void {
   const tmp = path + '.' + randomUUID();
   try {
     writeFileSync(tmp, fx.root, { flag: 'wx', mode: 0o600 });
-    renameSync(tmp, path);
+    retryTransient(() => renameSync(tmp, path));
   } finally {
     if (existsSync(tmp)) unlinkSync(tmp);
   }
@@ -222,6 +224,10 @@ export async function installation(dir: string, fx: AutoEffects, callerConfigs: 
       if (callerPolicy) return { eligible: false, reason: callerPolicy };
     }
     for (const path of [prefix, root, fx.root, ...(process.platform === 'win32' ? [] : [join(prefix, 'bin')])]) fx.writable(path);
+    // The installer's locks live in the account folder and are never written into a repository: say so here,
+    // where enabling and status can show it, instead of never installing without a word.
+    const repository = accountRepository(fx.consentHome());
+    if (repository) return { eligible: false, reason: `Account folder is inside a Git repository (${repository})` };
     return { eligible: true, npm, prefix };
   } catch (e) {
     return { eligible: false, reason: clipMessage(e instanceof Error ? e.message : String(e)), failure: true };

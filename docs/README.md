@@ -55,5 +55,5 @@ To build, test or change OrcaCompass itself, see
 | **Effective / prospective usage** | Reported usage plus reservations; plus this worker's own buffer. The risk thresholds apply to the prospective usage |
 | **Preference (pin)** | Your favorite route for a tier; used while its prospective usage stays below `preferRiskLimit` |
 | **Ban** | A model id or catalog family that is never routed |
-| **Rejection** | A model an agent refused at launch (found by `verify`); skipped for `rejectionTtlHours` |
+| **Rejection** | A model an agent refused at launch (found by `verify`); skipped for `rejectionTtlHours` (1 hour by default), or until you ask to unblock it |
 | **Last-resort agent** | An agent used only when nothing else can take the job (OpenCode by default) |

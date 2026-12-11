@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { AutoResult } from './update.js';
 import type { AutoEffects } from './auto-install.js';
 import { isStableVersion } from './semver.js';
+import { retryTransient } from './system/filelock.js';
 import { packageKey } from './system/install-lock.js';
 
 export interface Journal {
@@ -41,7 +42,7 @@ export function saveJournal(fx: AutoEffects, j: Journal): void {
     const fd = openSync(temp, 'wx', 0o600);
     try { writeFileSync(fd, JSON.stringify(j)); fsyncSync(fd); }
     finally { closeSync(fd); }
-    renameSync(temp, path);
+    retryTransient(() => renameSync(temp, path));
   } finally { if (existsSync(temp)) unlinkSync(temp); }
 }
 
@@ -62,8 +63,8 @@ export function closeJournal(fx: AutoEffects, j: Journal, keepBackup: boolean): 
     } else rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
   }
   const path = journalPath(fx);
-  if (keepBackup) renameSync(path, path + '.' + j.id + '.repair');
-  else unlinkSync(path);
+  if (keepBackup) retryTransient(() => renameSync(path, path + '.' + j.id + '.repair'));
+  else retryTransient(() => unlinkSync(path));
 }
 
 export function previousFile(j: Journal): string {

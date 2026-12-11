@@ -118,7 +118,7 @@ Source: `src/routing/environment.ts` and `src/placements/agents/*.ts`, `src/rout
    `src/routing/orca-settings.ts`), when Orca reports it `unavailable`, or when
    it is signed out.
 6. **Skip models the agent refused** at an earlier launch (`orcacompass verify`
-   saves them for `rejectionTtlHours`).
+   saves them for `rejectionTtlHours`, 1 hour by default).
 7. **Build `launchArgs`** (`resolve` in `src/routing/router.ts`):
    - `flag` models: `--agent <id> --model <id> [--effort <e>]`, effort resolved
      to the requested level, otherwise the next higher offered level

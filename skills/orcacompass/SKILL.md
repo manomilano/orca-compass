@@ -49,7 +49,8 @@ terminal; it asks the same questions.
    when every answer kept the defaults. This creates the config if absent,
    marking setup complete so it is not offered again. Tell the user, in
    plain words, which agents are used, the favorites and limit, and the bans,
-   then one example route per tier (`orcacompass route --tier <tier> --skill 0.2.9`; mention
+   then one example route per tier (`orcacompass route --tier <tier> --skill 0.3.0`; if
+   `--skill` is refused, the retry under "Route, then launch" applies; mention
    any warning), and the config file path (`configPath`).
 
 Use the commands above to write the config; never edit the file yourself.
@@ -77,6 +78,16 @@ Use the commands above to write the config; never edit the file yourself.
 - When the user says never to use a model or model family, run
   `orcacompass ban <model-or-family>...` (`orcacompass unban` lifts it). For a
   whole agent use `orcacompass agents disable <id>` instead.
+- When the user asks to unblock, retry or stop skipping a model an agent
+  refused at launch, run
+  `orcacompass rejected --clear --agent <agent> --model <model>` with the
+  `agent` and `model` of that `rejected` verdict (`orcacompass rejected`
+  lists every model still skipped). It forgets that one refusal and leaves
+  the others, so the next route can pick the model again; tell the user it
+  is unblocked. Run it only when the user asks: a retry that is refused
+  again costs a failed launch. `orcacompass rejected --clear` on its own
+  forgets every refusal; use it when the user asks for that, for example
+  after upgrading a plan or signing in to another account.
 - A route's `warnings` may say a preference was skipped, for example
   `preferred codex gpt-6.1-terra skipped: weekly would be 90.5% used with this
   worker (limit 90%); resets in 2d`. Tell the user that line: their preference
@@ -191,18 +202,22 @@ Ask the user before relaxing or removing their explicit effort requirement.
 2. Make one route call per worker:
 
    ```sh
-   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --skill 0.2.9 --json
+   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --skill 0.3.0 --json
    ```
 
    Pass this Skill's version from the template on every route. If it exits 1
    with `Unknown option '--skill'` and empty stdout, retry once without
-   `--skill` and its value. Tell the user once that their CLI predates this stamped Skill.
-   Omit the flag for the rest of this conversation.
+   `--skill` and its value. Omit the flag for the rest of this conversation.
 
    If it exits 1 with `unknown demand` listing `moderate` and `exceptional`
-   and empty stdout, the CLI predates this Skill: retry once with `moderate`
-   for `mid` or `exceptional` for `top`. Tell the user once to run
-   `orcacompass update`. Use those names for the rest of this conversation.
+   and empty stdout, retry once with `moderate` for `mid` or `exceptional`
+   for `top`. Use those names for the rest of this conversation.
+
+   Either refusal means the CLI is older than this Skill, and one CLI can give
+   both. Tell the user once to run `orcacompass update` in their own terminal:
+   one message per conversation, whichever refusals there were. An older CLI
+   prints no `update` command to pass on, and this one updates the CLI and
+   the Skill together on every release.
 
    `--demand` takes `low`, `mid`, `high` or `top`. Restrict agents
    with repeated `--agent <id>` or `--exclude-agent <id>`. Use `--effort <e>` only
@@ -284,25 +299,34 @@ Ask the user before relaxing or removing their explicit effort requirement.
    effective even when the agent cannot use it. Codex and Claude then print a
    refusal and idle without `worker_done` (Orca shows them as live, needing
    nothing); Cursor, Grok and Antigravity exit. `verify` reads the worker's
-   terminal (60 s total by default and at most, including the initial lookup;
-   `--wait <seconds>` can shorten it) and returns as soon as it has a verdict:
+   output, its terminal or, for a structured worker, its chat (60 s total by
+   default and at most, including the initial lookup; `--wait <seconds>` can
+   shorten it) and returns as soon as it has a verdict:
 
    - `started` or `reported`: the model works; wait for `worker_done` as usual.
-   - `rejected`: the agent refused the model (`message` has its words). The
-     model is now skipped by every route for `rejectionTtlHours` (default a
-     week). Run each `cleanup` argv in order (stop then release, or only release when
+   - `rejected`: the agent refused the model (`message` has its words). Every
+     route now skips that agent and model for `skippedForHours` hours
+     (`rejectionTtlHours` in the config, default 1): long enough that this
+     run never retries it, short enough that a passing fault clears by
+     itself. Run each `cleanup` argv in order (stop then release, or only release when
      the worker already exited), route again
      with the same flags, and start the replacement on the same Task with
      `worker-start --task <taskId> --retry-of <dispatchId>`, the same
-     placement and the new `launchArgs`. Tell the user which model was refused
-     and what replaced it.
+     placement and the new `launchArgs`. Then tell the user, in one message:
+     which agent and model was refused, why (`message`), what replaced it,
+     that it is skipped for `skippedForHours` hours, and that they can ask
+     you in chat to unblock or retry it sooner (the last step of `next` and
+     "Which providers to use" have the command; run it only when they ask).
+     If `skippedForHours` is 0 or absent, nothing was saved and the same
+     flags would route that model again: `next` then says to route with
+     `--exclude-agent <agent>`.
    - `unknown` with `unsent: true`: the agent is idle and the task never
-     reached its terminal. Do not reroute; read the terminal, keep waiting,
-     and run `verify` again once it is working.
+     reached its terminal or chat. Do not reroute; read the worker's output,
+     keep waiting, and run `verify` again once it is working.
    - `stalled`: the agent ended its turn without `worker_done` and no known
      refusal; read `tail`. If it is an error about its model, account or
      limits, stop it and route again with `--exclude-agent <agent>`; if it
-     asks a question, answer it in its terminal.
+     asks a question, answer it in its terminal or chat.
    - `failed`: the worker ended on its own; read `tail`, release it, and
      replace it as for `rejected`, excluding that agent for this job. Tell
      the user which agent failed to start, why, and how they can fix it,
@@ -422,7 +446,8 @@ Use `orcacompass status --json` to inspect discovery, pools, live reservations, 
 (each skipped agent carries its reason, such as `excluded by config` or
 `not enabled in Orca`, and banned models show as `banned by you`, models an
 agent refused at launch as `refused by <agent> …`; `orcacompass rejected`
-lists those and `orcacompass rejected --clear` forgets them);
+lists those, they expire by themselves, and "Which providers to use" has the
+command that unblocks one sooner);
 use `orcacompass refresh` to refetch metadata and rebuild the placement
 table, and `orcacompass tiers --axis coding` to inspect evidence bands.
 Send only the short classification explanation via `--tier-reason`. Keep the full task specification and repository

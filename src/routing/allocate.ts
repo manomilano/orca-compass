@@ -9,7 +9,7 @@ import {
 import { readOrcaWorkers } from './orca-workers.js';
 import {
   CORRUPT_LEDGER_FILE, endReservation, findReservation, liveReservations, newReservationId, putReservation, readLedgerState, syncLedger, withLedger,
-  type Ledger, type LockTiming, type ReleaseOutcome,
+  type Ledger, type LockTiming, type ReleaseOutcome, type ReservationQuery,
 } from './reservations.js';
 import { launchIds, planRoute } from './router.js';
 
@@ -215,7 +215,7 @@ export interface LifecycleChange {
   conflict?: { reservationId: string; boundTo: string };
 }
 
-function change(dir: string, q: Parameters<typeof findReservation>[1], apply: (r: Reservation, ledger: Ledger) => Reservation): LifecycleChange {
+function change(dir: string, q: ReservationQuery, apply: (r: Reservation, ledger: Ledger) => Reservation): LifecycleChange {
   return withLedger(dir, (ledger) => {
     const found = findReservation(ledger.reservations, q);
     if (!found) return {};
@@ -232,7 +232,7 @@ function change(dir: string, q: Parameters<typeof findReservation>[1], apply: (r
  * reserved twice. A record whose end was only inferred from a timeout (abandoned as never confirmed, closed
  * for running too long) is running again: the worker was just seen started.
  */
-export function markRunning(q: { reservationId?: string; dispatchId: string; agent?: string; model?: string }, now: number, dir: string = cacheDir()): LifecycleChange {
+export function markRunning(q: ReservationQuery & { dispatchId: string }, now: number, dir: string = cacheDir()): LifecycleChange {
   return change(dir, q, (r) => {
     const bound = { ...revive(r, now), dispatchId: q.dispatchId };
     return bound.state === 'pending' ? { ...bound, state: 'running', startedAt: now } : bound;
@@ -243,7 +243,7 @@ export function markRunning(q: { reservationId?: string; dispatchId: string; age
  * Binds a reservation to its worker's Dispatch without confirming the launch (`verify` could not tell): it stays
  * pending, and Orca's worker list moves it on at the next sync, or `pendingMinutes` abandons it.
  */
-export function bindDispatch(q: { reservationId?: string; dispatchId: string; agent?: string; model?: string }, dir: string = cacheDir()): LifecycleChange {
+export function bindDispatch(q: ReservationQuery & { dispatchId: string }, dir: string = cacheDir()): LifecycleChange {
   return change(dir, q, (r) => ({ ...r, dispatchId: q.dispatchId }));
 }
 
@@ -252,7 +252,7 @@ export function bindDispatch(q: { reservationId?: string; dispatchId: string; ag
  * until a fresh usage snapshot covers what the worker consumed.
  */
 export function endWorker(
-  q: { reservationId?: string; dispatchId?: string; agent?: string; model?: string },
+  q: ReservationQuery,
   outcome: ReleaseOutcome,
   now: number,
   dir: string = cacheDir(),

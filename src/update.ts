@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, renameSync, statSy
 import { join } from 'node:path';
 import { latestRelease } from './install.js';
 import { compareVersions, isNewerStable, isStableVersion } from './semver.js';
-import { holds, sleepSync, tryLock, unlock, type Held, type LockOptions } from './system/filelock.js';
+import { holds, retryTransient, sleepSync, tryLock, unlock, type Held, type LockOptions } from './system/filelock.js';
 import { runCommand, spawnDetached, type Detach, type Runner } from './system/run.js';
 import type { UpdateConfig, UpdateMode } from './types.js';
 
@@ -122,6 +122,10 @@ export interface AutoState {
   lastResult?: AutoResult;
   pending?: AutoResult[];
   failures?: Record<string, { count: number; next: number }>;
+  /** With `deferred` because the machine was busy: a check is due again from this time, not a full interval later. */
+  retryAt?: number;
+  /** How many background checks in a row found an interrupted update's journal to finish; gone once none is left. */
+  recoveryTries?: number;
 }
 export interface UpdateState {
   automatic?: AutoState;
@@ -170,8 +174,12 @@ export const clipMessage = (message: string): string => {
   return line.length > ERROR_MAX_CHARS ? `${line.slice(0, ERROR_MAX_CHARS - 1)}…` : line;
 };
 
-/** The file's text when it is a regular file of at most STATE_MAX_BYTES; never blocks on a pipe or a device. */
-export function readSmallFile(path: string): string | undefined {
+/**
+ * The file's text when it is a regular file of at most STATE_MAX_BYTES; never blocks on a pipe or a device.
+ * A file that cannot be read is no file, unless `strict`: then only a missing one is, and any other error is
+ * thrown, so a caller about to replace the file does not take "could not read it just now" for "it is empty".
+ */
+export function readSmallFile(path: string, strict = false): string | undefined {
   try {
     const st = statSync(path);
     if (!st.isFile() || st.size > STATE_MAX_BYTES) return undefined;
@@ -186,14 +194,19 @@ export function readSmallFile(path: string): string | undefined {
     } finally {
       closeSync(fd);
     }
-  } catch {
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (strict && code !== 'ENOENT' && code !== 'ENOTDIR') throw e;
     return undefined;
   }
 }
 
-/** A missing, oversized, truncated or invalid file is no state; a field of the wrong shape is left out. */
-export function readUpdateState(dir: string): UpdateState {
-  const text = readSmallFile(statePath(dir));
+/**
+ * A missing, oversized, truncated or invalid file is no state; a field of the wrong shape is left out.
+ * With `strict`, a file that is there and cannot be read throws instead (see readSmallFile).
+ */
+export function readUpdateState(dir: string, strict = false): UpdateState {
+  const text = readSmallFile(statePath(dir), strict);
   if (text === undefined) return {};
   let raw: unknown;
   try {
@@ -241,6 +254,8 @@ function parseAuto(raw: Record<string, unknown>): AutoState {
   if (typeof raw.candidate === 'string' && isStableVersion(raw.candidate)) a.candidate = raw.candidate;
   if (typeof raw.reason === 'string') a.reason = clipMessage(raw.reason);
   if (raw.phase === 'waiting' || raw.phase === 'deferred' || raw.phase === 'installing' || raw.phase === 'idle') a.phase = raw.phase;
+  if (isTime(raw.retryAt)) a.retryAt = raw.retryAt;
+  if (isSeq(raw.recoveryTries)) a.recoveryTries = raw.recoveryTries;
   const result = (v: unknown): AutoResult | undefined => {
     if (!isObj(v) || (v.kind !== 'installed' && v.kind !== 'failed') ||
         typeof v.from !== 'string' || !isStableVersion(v.from) ||
@@ -283,27 +298,39 @@ function replaceState(dir: string, next: UpdateState): void {
   }
 }
 
-export type Transaction<T> = { ok: true; result: T } | { ok: false };
+/**
+ * A transaction that did nothing says why when it was the file and not another process: with `error`,
+ * update.json is there and could not be read, or the new state could not be written. Without it, another
+ * process held the state lock, or took it over.
+ */
+export type Transaction<T> = { ok: true; result: T } | { ok: false; error?: string };
 
 /**
  * One change of update.json: takes the state lock (at once, or within `waitMs`), reads the file again, and
- * writes `next` when `change` returns one. `ok: false` when the lock could not be taken, the lock was lost, or
- * the write failed; nothing was changed then that anyone may rely on. Never throws.
+ * writes `next` when `change` returns one. `ok: false` when the lock could not be taken, the lock was lost, the
+ * file is there and could not be read, or the write failed; nothing was changed then that anyone may rely on.
+ * Never throws.
  */
 export function transact<T>(dir: string, change: (s: UpdateState) => { next?: UpdateState; result: T }, waitMs = 0): Transaction<T> {
   let held: Held | undefined;
+  let step: 'read' | 'change' | 'write' = 'read';
   try {
     held = tryLock(stateLockPath(dir), { ...STATE_LOCK, waitMs });
     if (!held) return { ok: false };
-    const { next, result } = change(readUpdateState(dir));
+    // Read strictly: a file Windows would not open for a moment is not an empty state to write back.
+    const state = retryTransient(() => readUpdateState(dir, true));
+    step = 'change';
+    const { next, result } = change(state);
     if (next) {
       // A holder that froze past the lock's limit may have been taken over: it must not write.
       if (!holds(held)) return { ok: false };
+      step = 'write';
       replaceState(dir, next);
     }
     return { ok: true, result };
-  } catch {
-    return { ok: false };
+  } catch (e) {
+    const message = clipMessage(e instanceof Error ? e.message : String(e));
+    return { ok: false, error: step === 'change' ? message : `cannot ${step} update.json: ${message}` };
   } finally {
     if (held) unlock(held);
   }
@@ -311,14 +338,29 @@ export function transact<T>(dir: string, change: (s: UpdateState) => { next?: Up
 
 // --- the scheduled check --------------------------------------------------------------------
 
+/** With an interrupted automatic update waiting to be finished, a check is due this long after the last attempt. */
+export const RECOVERY_RETRY_MS = 10 * 60_000;
+/**
+ * That many checks in a row are hurried for one interrupted update. A recovery that has not finished by then
+ * (it fails every time, or cannot start) is tried again by the checks that are due anyway, like a failed release.
+ */
+export const RECOVERY_TRIES = 3;
+
 /**
  * Whether a check is due. A last attempt in the future (the clock was set back) is due, so it cannot hold
- * checks off until the clock catches up.
+ * checks off until the clock catches up. With `automatic`, one check is also due at the retry time of a failed
+ * release and at the retry time of an install put off because the machine was busy. With `recovery` (an
+ * interrupted automatic update left its journal), one is due RECOVERY_RETRY_MS after the last attempt, until
+ * RECOVERY_TRIES checks have tried to finish it.
  */
-export function checkDue(state: UpdateState, now: number, intervalHours: number, automatic = false): boolean {
+export function checkDue(state: UpdateState, now: number, intervalHours: number, automatic = false, recovery = false): boolean {
   const last = state.lastAttemptAt;
-  const retry = automatic ? state.automatic?.failures?.[state.automatic.candidate ?? 'lookup']?.next : undefined;
-  if (retry && last !== undefined && last < retry && retry <= now) return true;
+  const a = automatic ? state.automatic : undefined;
+  for (const retry of [a?.failures?.[a.candidate ?? 'lookup']?.next, a?.retryAt]) {
+    if (retry && last !== undefined && last < retry && retry <= now) return true;
+  }
+  const hurried = recovery && (state.automatic?.recoveryTries ?? 0) < RECOVERY_TRIES;
+  if (hurried && last !== undefined && now - last >= RECOVERY_RETRY_MS) return true;
   return last === undefined || last > now + CLOCK_SLACK_MS || now - last >= intervalHours * HOUR;
 }
 
@@ -328,14 +370,21 @@ const newAttempt = (s: UpdateState): Attempt => ({ id: randomBytes(8).toString('
  * Claims an attempt in one transaction: when `force` or a check is due, records a new attempt and returns it.
  * Of several processes that find a check due at once, one gets it.
  */
-export function claimAttempt(dir: string, intervalHours: number, now: () => number, opts: { force?: boolean; waitMs?: number; automatic?: boolean } = {}): Attempt | undefined {
-  const t = transact(dir, (s) => {
+export function claimAttempt(dir: string, intervalHours: number, now: () => number, opts: ClaimOptions = {}): Attempt | undefined {
+  const t = claim(dir, intervalHours, now, opts);
+  return t.ok ? t.result : undefined;
+}
+
+interface ClaimOptions { force?: boolean; waitMs?: number; automatic?: boolean; recovery?: boolean }
+
+/** claimAttempt as its transaction: one that failed says whether it was the state file or another process. */
+function claim(dir: string, intervalHours: number, now: () => number, opts: ClaimOptions): Transaction<Attempt | undefined> {
+  return transact(dir, (s) => {
     const at = now();
-    if (!opts.force && !checkDue(s, at, intervalHours, opts.automatic)) return { result: undefined };
+    if (!opts.force && !checkDue(s, at, intervalHours, opts.automatic, opts.recovery)) return { result: undefined };
     const attempt = newAttempt(s);
     return { next: { ...s, lastAttemptAt: at, attempt }, result: attempt };
   }, opts.waitMs ?? 0);
-  return t.ok ? t.result : undefined;
 }
 
 export interface ScheduleDeps {
@@ -343,6 +392,8 @@ export interface ScheduleDeps {
   now: () => number;
   spawn: Detach;
   runningVersion?: string;
+  /** An interrupted automatic update left its journal: check again soon (RECOVERY_RETRY_MS), so it is finished today. */
+  recovery?: boolean;
   /** The command line of the background check, without the cache folder and the attempt. */
   command: [cmd: string, ...args: string[]];
 }
@@ -361,8 +412,8 @@ export function scheduleCheck(mode: UpdateMode, intervalHours: number, deps: Sch
     const observed = observedVersion(s, deps.runningVersion);
     return { next: observed === s ? undefined : observed, result: true };
   });
-  if (!checkDue(state, deps.now(), intervalHours, mode === 'auto')) return 'not-due';
-  const attempt = claimAttempt(deps.dir, intervalHours, deps.now, { automatic: mode === 'auto' });
+  if (!checkDue(state, deps.now(), intervalHours, mode === 'auto', deps.recovery)) return 'not-due';
+  const attempt = claimAttempt(deps.dir, intervalHours, deps.now, { automatic: mode === 'auto', recovery: deps.recovery });
   if (!attempt) return 'not-claimed';
   const [cmd, ...args] = deps.command;
   try {
@@ -444,12 +495,18 @@ export async function backgroundCheck(dir: string, attempt: Attempt, run: Runner
   }
 }
 
+/** update.json could not be read or written, so no attempt was claimed and npm was not asked. */
+export interface StateFailure { state: 'failed'; error: string }
+
 /**
  * `update --check`: claims an attempt whatever the interval, waits for a running lookup to finish (up to the
- * lookup's own limit), then asks npm under the same lock. `busy` when the lock stayed held.
+ * lookup's own limit), then asks npm under the same lock. `busy` when a lock stayed held by another process;
+ * a StateFailure when it was update.json itself that could not be read or written.
  */
-export async function checkNow(dir: string, run: Runner, now: () => number, lock: Partial<LockOptions> = {}): Promise<CheckResult | 'busy'> {
-  const attempt = claimAttempt(dir, 0, now, { force: true, waitMs: 2_000 });
+export async function checkNow(dir: string, run: Runner, now: () => number, lock: Partial<LockOptions> = {}): Promise<CheckResult | 'busy' | StateFailure> {
+  const claimed = claim(dir, 0, now, { force: true, waitMs: 2_000 });
+  if (!claimed.ok) return claimed.error === undefined ? 'busy' : { state: 'failed', error: claimed.error };
+  const attempt = claimed.result;
   if (!attempt) return 'busy';
   const held = tryLock(lookupLockPath(dir), { ...LOOKUP_LOCK, waitMs: LOOKUP_TIMEOUT_MS + 5_000, ...lock });
   if (!held) return 'busy';
@@ -543,6 +600,9 @@ export function pendingNotice(state: UpdateState, current: string, now: number, 
  * not shown, and stays pending for a later command.
  */
 export function claimNotice(dir: string, current: string, now: () => number, installationReason?: string, stamp?: string, installed?: string, repair?: RepairAdvice): UpdateNotice | undefined {
+  // Most commands have nothing to show and nothing to record: that costs one small read, and no lock.
+  const seen = readUpdateState(dir);
+  if (observedVersion(seen, installed) === seen && !pendingNotice(seen, current, now(), installationReason, stamp)) return undefined;
   let rollback: AutoResult | undefined;
   const t = transact(dir, (raw) => {
     const s = observedVersion(raw, installed);

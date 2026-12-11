@@ -259,6 +259,37 @@ describe('per-axis routing', () => {
     expect(route({ ...req, use: { agent: 'cursor', model: 'auto' } }, rejectedAuto, DEFAULT_CONFIG).reasons[0]).toBe('--use cursor/auto: not available (refused by cursor 0m ago: "not available")');
     expect(route(req, withUsageStatus(auto, 'unknown', ['cursor']), DEFAULT_CONFIG).confidence).toBe('low');
   });
+  it('--use honors a refusal like every route, and names the command that lifts it', () => {
+    const refusal = { agent: 'claude', model: 'claude-sonnet-5-5', message: 'no access', at: env.now - 20 * 60_000 };
+    const refused = { ...env, rejections: [refusal] };
+    const use = { tier: 'daily' as const, use: { agent: 'claude', model: 'claude-sonnet-5-5' } };
+    const d = route(use, refused, DEFAULT_CONFIG);
+    expect(d).toMatchObject({ status: 'none' });
+    expect(d.route).toBeUndefined();
+    expect(d.reasons.slice(0, 2)).toEqual([
+      '--use claude/claude-sonnet-5-5: not available (refused by claude 20m ago: "no access")',
+      'to route it before the refusal expires: orcacompass rejected --clear --agent claude --model claude-sonnet-5-5, then route again',
+    ]);
+    // Once the refusal is forgotten (or has expired: the environment then no longer carries it), the same call takes the route.
+    expect(route(use, env, DEFAULT_CONFIG)).toMatchObject({ status: 'ok', route: { agent: 'claude', model: 'claude-sonnet-5-5' } });
+    // Another agent's refusal of the same model id holds nothing back here.
+    expect(route(use, { ...env, rejections: [{ ...refusal, agent: 'cursor' }] }, DEFAULT_CONFIG)).toMatchObject({ status: 'ok', route: { agent: 'claude' } });
+
+    // A refusal covers every launch id of the model: the command names the id that was saved, whichever id --use names.
+    const variant = { ...env, rejections: [{ agent: 'cursor', model: 'claude-sonnet-5-5-high', message: 'no access', at: env.now }] };
+    const low = route({ tier: 'daily', use: { agent: 'cursor', model: 'claude-sonnet-5-5-low' } }, variant, DEFAULT_CONFIG);
+    expect(low.reasons.slice(0, 2)).toEqual([
+      '--use cursor/claude-sonnet-5-5-low: not available (refused by cursor 0m ago: "no access")',
+      'to route it before the refusal expires: orcacompass rejected --clear --agent cursor --model claude-sonnet-5-5-high, then route again',
+    ]);
+
+    // A ban is the user's own and comes first: clearing the refusal would not route the model.
+    const banned = route(use, refused, { ...DEFAULT_CONFIG, banModels: ['claude-sonnet-5-5'] });
+    expect(banned.reasons[0]).toBe('--use claude/claude-sonnet-5-5: not available (banned by you)');
+    expect(banned.reasons.join('\n')).not.toContain('rejected --clear');
+    // A model that is simply not there gets no such advice either.
+    expect(route({ tier: 'daily', use: { agent: 'claude', model: 'no-such-model' } }, refused, DEFAULT_CONFIG).reasons.join('\n')).not.toContain('rejected --clear');
+  });
   it('uses the environment cuts in quality and shortfall explanations', () => {
     const e = structuredClone(env);
     e.bands.coding = [70, 80, 90];

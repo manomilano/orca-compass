@@ -266,7 +266,9 @@ took.
 The orchestrator appends `launchArgs` to `orca orchestration worker-start`,
 then runs `orcacompass verify --dispatch <id> --reservation <id>` to confirm
 the agent accepted the model. If the agent refused it, OrcaCompass remembers
-the refusal, releases the reservation, and the next route picks another model.
+the refusal for an hour (`rejectionTtlHours`), releases the reservation, and
+the next route picks another model. The orchestrator tells you which model
+was refused and what replaced it, and unblocks it sooner when you ask.
 When the worker is done, `orcacompass release --dispatch <id>` ends its
 reservation. See
 [Verify and rejections](verify-and-rejections.md) and
@@ -358,7 +360,7 @@ model for classification.
 5. **Reconcile [reservations](tiers-and-routing.md#reservations)** with the
    snapshots and with the workers Orca reports, then **load rejections**:
    models an agent refused at launch, saved by `verify`,
-   still younger than `rejectionTtlHours`.
+   still younger than `rejectionTtlHours` (1 hour by default).
 
 Then the pure routing core (`src/routing/router.ts`, no I/O) turns that
 environment, your request and your config into a `Decision`: every eligible

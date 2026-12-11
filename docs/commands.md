@@ -39,7 +39,8 @@ Also: `--help` (aliases `help`, `-h`) prints the usage text, and `--version`
 orcacompass route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]... [--exclude-agent <id>]... [--demand <d>] [--effort <e>] [--use <agent>/<model>] [--dry-run] [--tier-reason <text>] [--skill <version>] [--json]
 orcacompass verify --dispatch <id> [--reservation <id>] [--wait <seconds>] [--json]
 orcacompass release --reservation <id> | --dispatch <id> | --all [--outcome completed|cancelled|failed-before-launch] [--json]
-orcacompass rejected [--clear] [--json]
+orcacompass rejected [--json]
+orcacompass rejected --clear [--agent <id>] [--model <id>] [--json]
 orcacompass status [--json]
 orcacompass ranking [--axis <coding|agentic|reasoning>] [--json]
 orcacompass tiers [--axis <coding|agentic|reasoning>] [--json]
@@ -79,7 +80,7 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `verify` | `rejected-models.json` when the verdict is `rejected`; `reservations.json`: the worker's reservation |
 | `release` | `reservations.json` |
 | every command that reads usage | `reservations.json`, when Orca's usage snapshot changed or a reservation was reconciled |
-| `rejected` | Nothing; `--clear` empties `rejected-models.json` |
+| `rejected` | Nothing; `--clear` empties `rejected-models.json`, or with `--agent` or `--model` removes only the refusals they name |
 | `status`, `ranking`, `tiers` | Table caches when stale |
 | `agents` (list) | Table caches when stale |
 | `agents disable`, `enable`, `only`, `reset` | `allowAgents`, `denyAgents` in the config |
@@ -116,7 +117,7 @@ case-insensitive too. The axes and levels of `--need` and the values of
 
 Unknown agent ids are handled differently by command:
 
-- `agents`, `prefer`: refused, exit 1.
+- `agents`, `prefer`, `rejected --clear --agent`: refused, exit 1.
 - `route`: routing continues with a warning suggesting the ID you probably
   intended, such as `unknown agent "cursor-agent" in --exclude-agent: nothing
   excluded for it (did you mean cursor?)`.
@@ -225,7 +226,7 @@ orcacompass route --need coding=high,agentic=mid,reasoning=low --demand high --a
 | `--effort <e>` | Exact effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (`extra-high` is accepted for `xhigh`). Never snapped; routes that cannot apply it are left out |
 | `--agent <id>` | Repeatable. Only these agents. Lifts a last-resort agent's status |
 | `--exclude-agent <id>` | Repeatable. Not these agents |
-| `--use <agent>/<model>` | The Orchestrator's explicit choice after a `decide`: that route is taken despite the risk thresholds and a capability or effort shortfall (naming an effort-variant id such as `cursor/claude-sonnet-5-5-high` launches and reserves that variant's encoded effort). Refused when a quota it draws on is exhausted |
+| `--use <agent>/<model>` | The Orchestrator's explicit choice after a `decide`: that route is taken despite the risk thresholds and a capability or effort shortfall (naming an effort-variant id such as `cursor/claude-sonnet-5-5-high` launches and reserves that variant's encoded effort). Refused when a quota it draws on is exhausted. A model you banned or an agent refused at launch is not taken either: the result is `none`, and for a refusal `reasons` names the [`rejected --clear`](#rejected) command that unblocks it |
 | `--dry-run` | Decide without reserving quota |
 | `--no-downgrade` | Accepted and ignored, with a warning: requirements are never lowered automatically |
 | `--json` | Machine-readable output |
@@ -338,8 +339,9 @@ orcacompass verify --dispatch <dispatchId> [--reservation <id>] [--wait 60] [--j
 | `--wait <seconds>` | 0–60, default 60. `0` returns `unknown` immediately |
 | `--json` | Machine-readable output |
 
-It runs `worker-show`, then `worker-read --source terminal` with 1.5 s between
-polls. The total budget includes the initial lookup, reads and polling delays;
+It runs `worker-show --full`, then `worker-read` with 1.5 s between polls:
+`--source terminal` for a terminal worker, and `--source auto` (the chat) for
+a structured worker or a terminal Orca has released. The total budget includes the initial lookup, reads and polling delays;
 a verdict returns early. Each Orca command is limited to the remaining budget
 and at most 20 s. A worker that has been working for 8 s without a refusal is
 `started`; one that stopped without `worker_done` is `stalled` after 3 s once
@@ -350,14 +352,15 @@ Output fields:
 | Field | Meaning |
 | --- | --- |
 | `status` | `started`, `reported`, `rejected`, `stalled`, `failed`, `unknown` |
-| `dispatchId`, `taskId`, `agent`, `model` | From Orca's `worker-show` |
-| `message` | With `rejected`: the agent's refusal, in its own words |
+| `dispatchId`, `taskId`, `agent`, `model` | From Orca's `worker-show`. `model` is the id the worker was started with |
+| `launchIds` | Only when Orca reports the launch under more than one id (`x-high` as model `x` with effort `high`): all of them, `model` first |
+| `message` | With `rejected`: the agent's refusal, in its own words, or Orca's report of it in a structured worker's chat |
 | `detail` | One line: what was seen |
-| `tail` | With `stalled`, `failed`, `unknown`: the last lines of the terminal |
-| `unsent` | `true` with `unknown` when the agent stayed idle and the task never appeared in its terminal: the prompt was probably not sent yet. Do not reroute |
+| `tail` | With `stalled`, `failed`, `unknown`: the last lines of the worker's output (its terminal, or what the agent wrote and what Orca reported going wrong in its chat). With `failed` and no output: the error Orca recorded for the worker |
+| `unsent` | `true` with `unknown` when the agent stayed idle and the task never appeared in its terminal or chat: the prompt was probably not sent yet. Do not reroute |
 | `cleanup` | Orca argv lists to run in order before a replacement (`worker-stop`, then `worker-release`; only `worker-release` when the worker already exited) |
-| `skippedForHours` | With `rejected`: how long routes skip this agent and model (`rejectionTtlHours`) |
-| `next` | What the orchestrator does next, in order. For `rejected` and `failed` this includes the `worker-start --task <taskId> --retry-of <dispatchId>` command for a replacement |
+| `skippedForHours` | With `rejected`: how long routes skip this agent and model (`rejectionTtlHours`, 1 by default). `0` when `rejectionTtlHours` is `0`: nothing is remembered. Absent when Orca reported no agent for the worker, so the refusal could not be saved |
+| `next` | What the orchestrator does next, in order. For `rejected` and `failed` this includes the `worker-start --task <taskId> --retry-of <dispatchId>` command for a replacement. For `rejected` it ends with what to tell the user (the refused model, why, what replaced it, how long it is skipped) and the `orcacompass rejected --clear --agent <agent> --model <model>` command to run only when the user asks to unblock or retry the model sooner; when nothing was saved, it says to route the replacement with `--exclude-agent <agent>` instead |
 
 The JSON also carries `reservation` (`{ id, state }`, or `null` when none
 matched). The verdict moves the reservation on: a worker that `started` is
@@ -374,7 +377,8 @@ another Dispatch is never moved: `reservationError` says
 
 OrcaCompass saves a `rejected` verdict to the cache when Orca reports the
 worker's agent and model (`skippedForHours` is then present). Every route then skips
-that agent and model for `rejectionTtlHours`. See
+that agent and model for `rejectionTtlHours` (1 hour by default), unless
+[`rejected --clear`](#rejected) forgets the refusal sooner. See
 [Verify and rejections](verify-and-rejections.md).
 
 ## `release`
@@ -407,15 +411,33 @@ than the one the reservation is bound to changes nothing and exits 1:
 ## `rejected`
 
 Lists models that agents refused at launch and that routes still skip, or
-forgets them.
+forgets them. A refusal is skipped for `rejectionTtlHours` (1 hour by
+default) and then expires by itself; `--clear` unblocks a model sooner.
 
 ```sh
-orcacompass rejected           # agent, model, age, the agent's words
-orcacompass rejected --clear   # forget them all
+orcacompass rejected                                                    # agent, model, age, the agent's words
+orcacompass rejected --clear --agent claude --model claude-sonnet-5-5   # forget one refusal
+orcacompass rejected --clear --agent codex                              # forget every refusal of one agent
+orcacompass rejected --clear --model claude-sonnet-5-5                  # forget a model under every agent
+orcacompass rejected --clear                                            # forget them all
 ```
 
+| Flag | Meaning |
+| --- | --- |
+| `--clear` | Forget saved refusals: all of them, or only the ones `--agent` and `--model` name. Routes can pick a forgotten model again at once |
+| `--agent <id>` | With `--clear`: only refusals by this agent. An unknown agent id is a usage error |
+| `--model <id>` | With `--clear`: only refusals of this model id, as `orcacompass rejected` lists it (the launch id that was refused), matched exactly |
+| `--json` | Machine-readable output |
+
+`--agent` and `--model` without `--clear` are a usage error (exit 1). A
+targeted `--clear` that names no saved refusal changes nothing and exits 0:
+it prints `no saved refusal of <agent> <model>` and what is still skipped.
+Otherwise it prints `forgot 1 refused model: claude claude-sonnet-5-5`;
+`--clear` alone prints `forgot <n> refused models`.
+
 `--json` returns `{ rejectionTtlHours, cleared, rejections }`; `cleared` is the
-number forgotten by `--clear` (0 otherwise).
+number forgotten by `--clear` (0 otherwise) and `rejections` the refusals
+still skipped.
 
 ## `status`
 
@@ -665,8 +687,9 @@ the interval and the update mode, records the answer in `update.json`, and
 says whether an update exists. It installs nothing and needs no terminal.
 When a background lookup is running, it waits for it (at most 25 seconds)
 and then asks npm itself. It exits 0 when npm answered and 1 when the lookup
-failed or another lookup kept running (the error on stderr, nothing on
-stdout). It takes no other option than `--json`, which
+failed, another lookup kept running, or `update.json` is there and could not
+be read or written (the error on stderr says which, nothing on stdout; in the
+last case npm is not asked and the file is left as it was). It takes no other option than `--json`, which
 returns `{ current, latest, available, checkedAt }`, plus `message` and
 `command` when `available` is true. `latest` is `null` when npm's `latest` tag
 points at a prerelease.
@@ -748,13 +771,14 @@ clock was set back) no longer holds the notice back.
 The notice is claimed in the same transaction that records it, before the
 command prints it: of several commands running at once, one carries it, and
 when the claim cannot be recorded the notice is not shown and stays for a
-later command. `route --dry-run` shows it without using it up; a route that
-fails prints nothing, notice included, and a cancelled `setup` wizard shows
-none. In text output the same notice is one line on stderr starting with
-`update:`. JSON and text output share one throttle: a notice shown in either
-is not shown again in the other within 7 days. `status` always reports the
-full state instead (see [`status`](#status)), with no advice when updates are
-off.
+later command. `route --dry-run` and a route that launches nothing (`decide`
+or `none`) show it without using it up: it stays for the route that launches
+a worker. A route that fails prints nothing, notice included, and a cancelled
+`setup` wizard shows none. In text output the same notice is one line on
+stderr starting with `update:`. JSON and text output share one throttle: a
+notice shown in either is not shown again in the other within 7 days.
+`status` always reports the full state instead (see [`status`](#status)),
+with no advice when updates are off.
 
 On a stamped route, `update.skill` can accompany any release notice. It has
 `kind` (`skill-older` or `cli-older`), `version` (the loaded Skill), a

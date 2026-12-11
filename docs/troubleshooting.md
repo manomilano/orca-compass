@@ -224,22 +224,33 @@ warn `the reservation ledger was unreadable (…) and was reset`.
 A model an agent lists can still be one your account cannot use. The worker
 then idles at its prompt (Codex, Claude Code), exits (Cursor, Grok Build,
 Antigravity) or prints `Model unavailable` (OpenCode), while Orca reports the
-start as fine. Check every new worker:
+start as fine. In a structured (chat) worker the agent may say nothing, and
+Orca writes the error in the chat instead (`Claude couldn't use <model>.
+Pick another model and send again.`). Check every new worker:
 
 ```sh
 orcacompass verify --dispatch <dispatchId>
 ```
 
 A `rejected` verdict is saved, and every route skips that agent and model for
-`rejectionTtlHours` (a week by default). After upgrading a plan or signing in
-to another account, forget the saved refusals:
+`rejectionTtlHours` (1 hour by default), then tries it again by itself. Your
+orchestrator tells you which model was refused, why, what replaced it and
+for how long it is skipped. To use the model sooner, for example after
+upgrading a plan or signing in to another account, ask the orchestrator in
+chat to unblock it, or forget the saved refusal yourself:
 
 ```sh
-orcacompass rejected           # what is skipped, with the agent's words
-orcacompass rejected --clear
+orcacompass rejected                                                    # what is skipped, with the agent's words
+orcacompass rejected --clear --agent claude --model claude-sonnet-5-5   # unblock one model
+orcacompass rejected --clear                                            # forget every refusal
 ```
 
-`stalled` or `failed` with a refusal in the terminal tail usually means the
+A model that is refused every hour is one your account does not have: ban it
+with `orcacompass ban <model>`, or raise `rejectionTtlHours` in the config
+(`168` skips a refused model for a week).
+
+`stalled` or `failed` with a refusal in `tail` (the last lines of the
+worker's terminal, or of its chat for a structured worker) usually means the
 agent changed its wording. Please open an issue with that tail. See
 [Verify and rejections](verify-and-rejections.md).
 
