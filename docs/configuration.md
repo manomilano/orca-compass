@@ -207,7 +207,7 @@ the spelling `xhigh` (the `--effort` flag also accepts `extra-high`).
 | `costBands` | `[1, 5, 12]` | USD per million blended tokens: `economy` below 1, `standard` below 5, `premium` below 12, `xpremium` at or above 12; blend `(3 × input + output) / 4` |
 | `evidenceTtlHours` | `24` | Manifest check interval |
 | `placementsTtlHours` | `5` | Placement cache lifetime; `0` rebuilds on every command. Changed snapshot or placement settings rebuild it, and `refresh` forces a rebuild |
-| `rejectionTtlHours` | `168` | How long a model an agent refused at launch (found by `verify`) is skipped |
+| `rejectionTtlHours` | `1` | How long a model an agent refused at launch (found by `verify`) is skipped: one hour covers the run that met the refusal and lets a one-off fault clear by itself. Any non-negative number, fractions included (`168` is a week, `0.5` is 30 minutes); `0` remembers no refusal. `orcacompass rejected --clear` unblocks a model sooner. See [What a rejection does](verify-and-rejections.md#what-a-rejection-does) |
 
 ### Updates
 

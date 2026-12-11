@@ -152,7 +152,8 @@ alternatives and are listed as `banned by you`.
 
 A listed model can still be unavailable to your account. Orca starts the
 worker anyway and reports the requested model as effective. `orcacompass verify
---dispatch <id>` reads the new worker's terminal and recognizes each agent's
+--dispatch <id>` reads the new worker's output (its terminal, or its chat for
+a structured worker) and recognizes each agent's
 refusal (seen November 2026, with an unknown or unavailable model):
 
 | Agent | In an Orca worker | Refusal |
@@ -167,8 +168,9 @@ refusal (seen November 2026, with an unknown or unavailable model):
 See [Verify and rejections](verify-and-rejections.md#refusal-phrases-recognized)
 for matching rules and soft warnings that do not count as refusals. See
 [What a rejection does](verify-and-rejections.md#what-a-rejection-does) for how
-to clear saved refusals. Routing skips a refused agent and model for
-`rejectionTtlHours` (a week by default) and lists it as `refused by <agent> …`.
+to unblock a model sooner. Routing skips a refused agent and model for
+`rejectionTtlHours` (1 hour by default) and lists it as `refused by <agent> …`;
+the orchestrator tells you about it, and unblocks the model when you ask in chat.
 
 ## Agents you enabled in Orca (experimental)
 

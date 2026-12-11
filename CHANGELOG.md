@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.3.0
+
+- **`verify` supports Orca 1.4.304 structured chat workers.** `verify` now
+  calls `worker-show --full` (falling back for older Orca versions) and reads
+  structured workers with `worker-read --source auto` instead of polling a
+  missing terminal for 60 seconds. Refusal detection reads assistant/agent
+  chat text, Orca's structured `modelUnavailable` error blocks (including
+  Codex reports without a model detail), and `worker.lastError`, while
+  ignoring prompts, reasoning, tool output, and ordinary prose. Reservations
+  and refusals match the routed `requested` model id first alongside the
+  `effective` id (`launchIds`), and terminal-only advice is updated for both
+  chats and terminals.
+- **Refused models are skipped for 1 hour by default, with targeted
+  unblocking.** `rejectionTtlHours` now defaults to `1` instead of `168` (a
+  week), still configurable in `config.json`. `orcacompass rejected --clear`
+  accepts optional `--agent <id>` and `--model <id>` filters to forget a
+  single refusal without wiping others, `route --use` names the exact unblock
+  command when a refused model is requested explicitly, and the Skill instructs
+  orchestrators to tell the user why a model was refused, what replaced it, and
+  that they can ask in chat to unblock or retry it sooner.
+- **Update state and automatic-update durability.** Transient Windows read
+  errors on `update.json` no longer overwrite saved state, `update --check`
+  reports state read failures accurately instead of claiming another check is
+  running, `claimNotice` skips locking when nothing is pending, and routes that
+  launch nothing (`decide`, `none`) show pending notices without consuming
+  them. Atomic file renames/unlinks now retry transient Windows errors across
+  all journal, consent, config, Skill-refresh, and placement-table writes;
+  failure counts are computed inside the transaction; a journal save error
+  never kills `npm` mid-swap; interrupted-update recovery retries after 10
+  minutes (capped at 3 hurried attempts); busy deferrals retry after 60
+  minutes; and an account folder inside a Git repository (`~/.git`) is reported
+  up front during `auto-update enable` and status instead of failing silently.
+- **Skill refresh and older-CLI wording.** Unchanged Skill copies that already
+  match the newly installed version are reported as already up to date rather
+  than modified, older or edited copies get a clearer message, and the Skill's
+  older-CLI fallback notices are merged into one message per conversation.
+
 ## 0.2.9
 
 - **`--demand` takes `low`, `mid`, `high` and `top`.** The effort demand used

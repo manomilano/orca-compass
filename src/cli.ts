@@ -4,7 +4,7 @@ import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, 
 import { LedgerError, type ReleaseOutcome } from './routing/reservations.js';
 import { cacheDir } from './paths.js';
 import { createInterface } from 'node:readline';
-import { repairAdvice } from './update-journal.js';
+import { journalPath, repairAdvice } from './update-journal.js';
 import { autoEffects, diskVersion, callerConfigArgs, childEnvironment, consent, consented, revokePackageReceipts, installation, layoutReason, networkPolicy, updateWarning, type AutoEffects } from './auto-install.js';
 import { installGroup, releaseInstall } from './system/install-lock.js';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -22,7 +22,7 @@ import {
   applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setBans, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
 } from './config.js';
 import { parseDemand, parseEffort } from './routing/effort.js';
-import { activeRejections } from './routing/rejection.js';
+import { activeRejections, splitRejections, unblockCommand, type RejectionFilter } from './routing/rejection.js';
 import { agentNotFamily, agentSkipReason, banMatches, enabledInOrca, formatLaunch, isPreferredRoute, launchIds, rejectedText, route } from './routing/router.js';
 import {
   AGENT_IDS, COST_TIERS, costTierOf, DEMANDS, TIERS, type AgentId, type AgentUsage, type CostTier, type Demand, type Alternative, type Config, type Decision, type Effort, type Environment,
@@ -97,7 +97,9 @@ commands:
   release --reservation <id> | --dispatch <id> | --all
           [--outcome completed|cancelled|failed-before-launch] [--json]
                                        a worker finished: end its quota reservation
-  rejected [--clear] [--json]          models agents refused at launch (skipped)
+  rejected [--json]                    models agents refused at launch (skipped for a while)
+  rejected --clear [--agent <id>] [--model <id>] [--json]
+                                       forget them all, or only that agent's, that model's
   status [--json]
   ranking [--axis <coding|agentic|reasoning>] [--json]
                                        model profiles, strongest first
@@ -285,8 +287,9 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   if (gathered.ledgerRecovered && !d.warnings.includes(gathered.ledgerRecovered)) d.warnings.push(gathered.ledgerRecovered);
   const behind = evidenceBehindWarning(env.evidenceGeneratedAt, deps);
   if (behind) d.warnings.push(behind);
-  // Claimed before the output that carries it; a dry run only looks and uses nothing up.
-  const notice = updateNotice(config, deps, !dryRun, v.skill);
+  // Claimed before the output that carries it. A dry run only looks and uses nothing up, and so does a route
+  // that launches nothing (`decide`, `none`): the Skill passes a notice on after it has launched a worker.
+  const notice = updateNotice(config, deps, !dryRun && d.status === 'ok', v.skill);
   if (v.json) {
     const sources = {
       evidenceSource: env.evidenceSource, catalogSource: env.evidenceSource, scoreSource: env.evidenceSource,
@@ -406,7 +409,7 @@ interface Settled { record?: Reservation; from?: Reservation['state']; error?: s
  * reservation until a fresh usage snapshot covers it.
  */
 function settleReservation(d: Verdict, reservationId: string | undefined, now: number, dir: string): Settled {
-  const q = { reservationId, dispatchId: d.dispatchId, agent: d.agent, model: d.model };
+  const q = { reservationId, dispatchId: d.dispatchId, agent: d.agent, model: d.model, models: d.launchIds };
   try {
     let change: LifecycleChange;
     if (d.status === 'rejected') change = endWorker(q, 'failed-before-launch', now, dir, 'the agent refused the model at launch');
@@ -468,12 +471,26 @@ function verifyNext(d: Verdict, skipHours: number | undefined): string[] {
     case 'started':
     case 'reported':
       return ['nothing: wait for worker_done as usual'];
-    case 'rejected':
+    case 'rejected': {
+      // Nothing is skipped when the refusal was not saved (Orca named no agent for the worker) or is not kept
+      // (`rejectionTtlHours` 0): the same flags would route the same model again.
+      if (!skipHours || !d.agent || !d.model) {
+        const why = skipHours === 0 ? 'rejectionTtlHours is 0' : 'the refusal could not be saved';
+        return [
+          `clean up: ${cleanup}`,
+          `route again with ${exclude} for this job: ${why}, so ${d.model ?? 'the model'} is not skipped`,
+          retry,
+          "tell the user which model was refused, why (the agent's message) and what replaced it",
+        ];
+      }
       return [
         `clean up: ${cleanup}`,
-        `route again with the same flags; ${d.agent} ${d.model} is skipped${skipHours !== undefined ? ` for ${skipHours}h` : ''}`,
+        `route again with the same flags; ${d.agent} ${d.model} is skipped for ${skipHours}h`,
         retry,
+        `tell the user that ${d.agent} refused ${d.model}, why (the agent's message), what replaced it, and that it is skipped for ${skipHours}h unless they ask to unblock or retry it sooner`,
+        `only when the user asks to unblock or retry it: ${unblockCommand({ agent: d.agent, model: d.model })}, then route again`,
       ];
+    }
     case 'failed':
       return [
         `clean up: ${cleanup}`,
@@ -485,17 +502,17 @@ function verifyNext(d: Verdict, skipHours: number | undefined): string[] {
       return [
         'read the tail: the agent ended its turn without worker_done',
         `if it reports an error (model, account, limits): orca orchestration worker-stop --dispatch ${d.dispatchId} --json, then route again with ${exclude} and start the replacement with --retry-of ${d.dispatchId}`,
-        'if it asks a question, answer it in its terminal; otherwise keep waiting',
+        'if it asks a question, answer it in its terminal or chat; otherwise keep waiting',
       ];
     default:
       if (d.unsent) {
         return [
           'do not reroute: the model was not refused and the agent has not started the task',
-          'read the terminal: the task text may still be unsent in the input box, or not delivered yet',
+          `read the worker's output (orca orchestration worker-read --dispatch ${d.dispatchId}): the task may still be unsent in its input box, or not delivered yet`,
           'keep waiting; run verify again once the agent is working',
         ];
       }
-      return ['keep waiting as usual; run verify again later or read the terminal'];
+      return [`keep waiting as usual; run verify again later or read the worker's output (orca orchestration worker-read --dispatch ${d.dispatchId})`];
   }
 }
 
@@ -509,17 +526,27 @@ function verifyText(d: Verdict, next: string[]): string[] {
 }
 
 async function rejectedCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
-  const v = parse(args, { clear: { type: 'boolean' }, json: { type: 'boolean' } });
+  const v = parse(args, { clear: { type: 'boolean' }, agent: { type: 'string' }, model: { type: 'string' }, json: { type: 'boolean' } });
+  // `--clear` alone forgets every refusal; with --agent, --model or both it forgets only the ones they name.
+  const targeted = v.agent !== undefined || v.model !== undefined;
+  if (targeted && !v.clear) throw new UsageError('--agent and --model only go with "rejected --clear"');
+  if (v.model !== undefined && v.model.trim() === '') throw new UsageError('--model takes a model id, as "orcacompass rejected" lists it');
+  const filter: RejectionFilter = { ...(v.agent !== undefined ? { agent: agentId(v.agent) } : {}), ...(v.model !== undefined ? { model: v.model.trim() } : {}) };
   const config = readConfig(io);
   const now = deps.now ?? Date.now();
   const all = readRejections();
-  if (v.clear) writeRejections([]);
-  const active = v.clear ? [] : activeRejections(all, now, config.rejectionTtlHours);
+  const { cleared, kept } = v.clear ? splitRejections(all, filter) : { cleared: [], kept: all };
+  const active = activeRejections(kept, now, config.rejectionTtlHours);
+  // A targeted clear that names no saved refusal changes nothing.
+  if (v.clear && (!targeted || cleared.length > 0)) writeRejections(active);
   if (v.json) {
-    io.out(JSON.stringify({ rejectionTtlHours: config.rejectionTtlHours, cleared: v.clear ? all.length : 0, rejections: active }, null, 2));
+    io.out(JSON.stringify({ rejectionTtlHours: config.rejectionTtlHours, cleared: cleared.length, rejections: active }, null, 2));
     return 0;
   }
-  if (v.clear) io.out(`forgot ${all.length} refused model${all.length === 1 ? '' : 's'}`);
+  const names = (list: readonly { agent: string; model: string }[]): string => list.map((r) => `${r.agent} ${r.model}`).join(', ');
+  if (v.clear && targeted && cleared.length === 0) {
+    io.out(`no saved refusal of ${[filter.agent, filter.model].filter((s) => s !== undefined).join(' ')}${active.length > 0 ? ` (still skipped: ${names(active)})` : ''}`);
+  } else if (v.clear) io.out(`forgot ${cleared.length} refused model${cleared.length === 1 ? '' : 's'}${targeted ? `: ${names(cleared)}` : ''}`);
   else if (active.length === 0) io.out('no refused models');
   else {
     io.out([
@@ -744,7 +771,7 @@ function statusText(s: Status, sources: SnapshotSource[]): string[] {
     }
   }
   if (s.banned.length > 0) lines.push(`banned by you: ${s.banned.map((b) => `${b.agent} ${b.model}`).join(', ')}`);
-  for (const r of s.rejected) lines.push(`skipped ${r.agent} ${r.model}, ${rejectedText(r, now)} (orcacompass rejected --clear forgets it)`);
+  for (const r of s.rejected) lines.push(`skipped ${r.agent} ${r.model}, ${rejectedText(r, now)} (${unblockCommand(r)} forgets it)`);
   if (s.unclassified.length > 0) {
     lines.push(`unclassified (not routed automatically): ${s.unclassified.length}`);
     const byAgent = new Map<string, string[]>();
@@ -1322,6 +1349,8 @@ function afterCommand(io: IO, deps: MainDeps): void {
     scheduleCheck(mode, settings.checkIntervalHours, {
       dir: updateDir(deps),
       runningVersion: granted ? diskVersion(fx) : undefined,
+      // An automatic update that was interrupted (a crash, a shutdown) is finished by the next background check.
+      recovery: auto && existsSync(journalPath(fx)),
       now: updateClock(deps),
       spawn: (cmd, args, opts) => {
         const spawn = deps.update?.spawn ?? updateEffects.spawn;
@@ -1445,6 +1474,11 @@ async function updateCheckCommand(json: boolean, io: IO, deps: MainDeps): Promis
   const result = await checkNow(updateDir(deps), deps.update?.run ?? updateEffects.run, updateClock(deps), updateLock(deps));
   if (result === 'busy') {
     io.err('error: another update check is still running; try again in a minute');
+    return 1;
+  }
+  if ('state' in result) {
+    // Not another check: the state file itself. Waiting a minute would not help, so say what was refused.
+    io.err(`error: cannot record the check, so npm was not asked: ${result.error}`);
     return 1;
   }
   if (!result.ok) {

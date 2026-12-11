@@ -7,7 +7,7 @@ import {
   bufferEffortOf, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, displayPool, duration, percentText, pointsText, poolKey, scopeOf, scoreText, statusText,
   type BufferEffort, type BufferTier, type CandidateBucket, type CandidateQuota, type QuotaStatus,
 } from './quota.js';
-import type { Rejection } from './rejection.js';
+import { unblockCommand, type Rejection } from './rejection.js';
 import { FAMILY_TIERS, knownModelVersion, modelFamily } from '../placements/tiers.js';
 import {
   AGENT_IDS,
@@ -419,8 +419,21 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
     const { agent, model } = req.use;
     const pick = [...all, ...(fallback ? [fallback] : [])].find((c) => c.model.agent === agent && launchIds(c.model).includes(model));
     if (!pick) {
-      const gone = skipped.find((s) => s.agent === agent && (!s.model || s.model === model));
-      return { decision: { ...base(), reasons: [`${useFlag(agent, model)}: not available${gone ? ` (${gone.reason})` : ''}`, needLine, ...skippedLine()] } };
+      // The route may be named by any of its launch ids; what was skipped is listed under the model's own id.
+      const placed = agents.find((a) => a.agent === agent)?.models.find((m) => launchIds(m).includes(model));
+      const gone = skipped.find((s) => s.agent === agent && (!s.model || s.model === (placed?.modelId ?? model)));
+      // A refusal at launch holds for --use too: one saved list decides what every route skips. Say how to lift it.
+      const refused = placed && !banEntry(placed, config.banModels) ? rejectionOf(placed, env.rejections) : undefined;
+      return {
+        decision: {
+          ...base(),
+          reasons: [
+            `${useFlag(agent, model)}: not available${gone ? ` (${gone.reason})` : ''}`,
+            ...(refused ? [`to route it before the refusal expires: ${unblockCommand(refused)}, then route again`] : []),
+            needLine, ...skippedLine(),
+          ],
+        },
+      };
     }
     if (!pick.blocked) return finish(pick, 'chosen');
     return { decision: { ...base(), status: 'decide', options: decisionOptions([pick], [], undefined), reasons: [`${useFlag(agent, model)}: quota exhausted (${blockers(pick, env.now)})`, needLine, ...skippedLine()] } };
@@ -621,7 +634,7 @@ export function rejectionOf(model: LaunchModel, rejections: readonly Rejection[]
   return rejections.find((r) => r.agent === model.agent && ids.includes(r.model));
 }
 
-/** e.g. 'refused by codex 2h ago: "The 'x' model is not supported when using Codex with a ChatGPT account."' */
+/** e.g. 'refused by codex 20m ago: "The 'x' model is not supported when using Codex with a ChatGPT account."' */
 export const rejectedText = (r: Rejection, now: number): string => `refused by ${r.agent} ${duration(now - r.at)} ago: "${r.message}"`;
 
 /** Collect ranked named models, explicit unranked pins, and the separate Cursor fallback. */

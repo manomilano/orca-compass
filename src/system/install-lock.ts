@@ -46,13 +46,18 @@ export function accountLockDir(home: string): string {
   return join(home, '.orcacompass', 'locks');
 }
 
+/** The folder at or above the account lock folder that is a Git repository, if any: no lock is written into one. */
+export function accountRepository(home: string): string | undefined {
+  for (let p = accountLockDir(realpathSync(home)); ; p = dirname(p)) {
+    if (existsSync(join(p, '.git'))) return p;
+    if (p === dirname(p)) return undefined;
+  }
+}
+
 function prepareAccountLocks(home: string): string {
   const base = realpathSync(home);
   const dir = accountLockDir(base);
-  for (let p = dir; ; p = dirname(p)) {
-    if (existsSync(join(p, '.git'))) throw Error('Account lock folder is in a repository');
-    if (p === dirname(p)) break;
-  }
+  if (accountRepository(base)) throw Error('Account lock folder is in a repository');
   for (const path of [dirname(dir), dir]) {
     if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 });
     if (relative(realpathSync(path), path)) throw Error('Linked account lock folder');

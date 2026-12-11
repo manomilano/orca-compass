@@ -393,7 +393,7 @@ export interface Config {
   placementsTtlHours: number;
   /** A usage snapshot older than this is stale: still used, with lower confidence. Four times older: unknown. */
   usageStaleMinutes: number;
-  /** How long a model an agent refused at launch is skipped. */
+  /** How long a model an agent refused at launch is skipped; fractions count, and 0 remembers no refusal. */
   rejectionTtlHours: number;
   excludeNoZdr: boolean;
   /** Offer Cursor's `auto` as a fallback when no named model can be routed. */

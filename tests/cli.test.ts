@@ -12,6 +12,7 @@ import { DEFAULT_CONFIG } from '../src/config.js';
 import { DEMAND_EFFORT } from '../src/routing/effort.js';
 import { VERSION } from '../src/version.js';
 import { configPath } from '../src/paths.js';
+import { writeRejections } from '../src/routing/rejections.js';
 
 const deps: MainDeps = fakeDeps;
 
@@ -897,11 +898,13 @@ describe('verify and rejected', () => {
   it('records a refusal, routes around it, lists it and forgets it on --clear', async () => {
     expect(await main(['verify', '--dispatch', 'ctx_1', '--json'], io, verifyDeps)).toBe(0);
     const v = JSON.parse(out());
-    expect(v).toMatchObject({ status: 'rejected', agent: 'claude', model: 'claude-sonnet-5-5', taskId: 'task_1', message: refusal, skippedForHours: 168 });
+    expect(v).toMatchObject({ status: 'rejected', agent: 'claude', model: 'claude-sonnet-5-5', taskId: 'task_1', message: refusal, skippedForHours: 1 });
     expect(v.next).toEqual([
       'clean up: orca orchestration worker-stop --dispatch ctx_1 --json, then orca orchestration worker-release --dispatch ctx_1 --json',
-      'route again with the same flags; claude claude-sonnet-5-5 is skipped for 168h',
+      'route again with the same flags; claude claude-sonnet-5-5 is skipped for 1h',
       'start the replacement on the same Task: orca orchestration worker-start --task task_1 --retry-of ctx_1 --worktree <same placement> <new launchArgs> --json',
+      "tell the user that claude refused claude-sonnet-5-5, why (the agent's message), what replaced it, and that it is skipped for 1h unless they ask to unblock or retry it sooner",
+      'only when the user asks to unblock or retry it: orcacompass rejected --clear --agent claude --model claude-sonnet-5-5, then route again',
     ]);
 
     stdout = [];
@@ -912,10 +915,10 @@ describe('verify and rejected', () => {
 
     stdout = [];
     await main(['rejected'], io, deps);
-    expect(out()).toBe(`refused at launch, skipped for 168h after:\n  claude claude-sonnet-5-5: refused by claude 0m ago: "${refusal}"`);
+    expect(out()).toBe(`refused at launch, skipped for 1h after:\n  claude claude-sonnet-5-5: refused by claude 0m ago: "${refusal}"`);
     stdout = [];
     await main(['status'], io, deps);
-    expect(out()).toMatch(/^skipped claude claude-sonnet-5-5, refused by claude 0m ago: .*\(orcacompass rejected --clear forgets it\)$/m);
+    expect(out()).toMatch(/^skipped claude claude-sonnet-5-5, refused by claude 0m ago: .*\(orcacompass rejected --clear --agent claude --model claude-sonnet-5-5 forgets it\)$/m);
     expect(out()).not.toMatch(/^banned by you/m);
 
     stdout = [];
@@ -930,9 +933,194 @@ describe('verify and rejected', () => {
     await main(['verify', '--dispatch', 'ctx_1'], io, verifyDeps);
     expect(out()).toMatch(/^rejected: claude · claude-sonnet-5-5 — claude refused claude-sonnet-5-5\n  agent said: There's an issue/);
     expect(out()).toMatch(/\nnext:\n  1\. clean up: /);
+    expect(out()).toMatch(/\n  4\. tell the user that claude refused claude-sonnet-5-5, .* skipped for 1h unless they ask to unblock or retry it sooner\n  5\. only when the user asks to unblock or retry it: orcacompass rejected --clear --agent claude --model claude-sonnet-5-5, then route again\n/);
     expect(await main(['verify'], io, verifyDeps)).toBe(1);
     expect(err()).toMatch(/^--dispatch <id> is required/);
     expect(await main(['verify', '--dispatch', 'x', '--wait', 'soon'], io, verifyDeps)).toBe(1);
+  });
+
+  const HOUR = 3_600_000;
+  const claudeDaily = ['route', '--tier', 'daily', '--agent', 'claude', '--dry-run', '--json'];
+  const json = async (args: string[], d: MainDeps = deps) => {
+    stdout = [];
+    expect(await main(args, io, d), err()).toBe(0);
+    return JSON.parse(out());
+  };
+  const text = async (args: string[], d: MainDeps = deps) => {
+    stdout = [];
+    expect(await main(args, io, d), err()).toBe(0);
+    return out();
+  };
+  const refused = (agent: string, model: string, at = NOW) => ({ agent, model, message: `no ${model} here`, at });
+  const savedFile = () => JSON.parse(readFileSync(join(process.env.ORCACOMPASS_HOME!, 'cache', 'rejected-models.json'), 'utf8')).rejections;
+
+  it('skips a refused model for one hour by default, then routes it again by itself', async () => {
+    expect((await json(['verify', '--dispatch', 'ctx_1', '--json'], verifyDeps)).skippedForHours).toBe(1);
+    // In the same run, and for the rest of the hour, the refused model is never routed again.
+    for (const later of [0, 60_000, 59 * 60_000, HOUR - 1]) {
+      const d = await json(claudeDaily, { ...deps, now: NOW + later });
+      expect(d.route.model, `${later} ms later`).not.toBe('claude-sonnet-5-5');
+      expect(d.skipped.some((s: { model?: string; reason: string }) => s.model === 'claude-sonnet-5-5' && s.reason.startsWith('refused by claude'))).toBe(true);
+    }
+    expect((await json(['rejected', '--json'], { ...deps, now: NOW + 59 * 60_000 })).rejections).toHaveLength(1);
+    expect(await text(['status'], { ...deps, now: NOW + 59 * 60_000 })).toMatch(/^skipped claude claude-sonnet-5-5, refused by claude 59m ago/m);
+
+    // One hour after the refusal it is a candidate again, with nothing cleared.
+    const after = { ...deps, now: NOW + HOUR };
+    const d = await json(claudeDaily, after);
+    expect(d.route.model).toBe('claude-sonnet-5-5');
+    expect(d.skipped.some((s: { reason: string }) => s.reason.startsWith('refused by'))).toBe(false);
+    expect(await json(['rejected', '--json'], after)).toEqual({ rejectionTtlHours: 1, cleared: 0, rejections: [] });
+    expect(await text(['rejected'], after)).toBe('no refused models');
+    expect(await text(['status'], after)).not.toMatch(/^skipped claude claude-sonnet-5-5/m);
+  });
+
+  it('a model refused again after its hour is skipped for another hour', async () => {
+    await json(['verify', '--dispatch', 'ctx_1', '--json'], verifyDeps);
+    await json(['verify', '--dispatch', 'ctx_2', '--json'], { ...verifyDeps, clock: () => NOW + 2 * HOUR });
+    expect(savedFile()).toEqual([{ agent: 'claude', model: 'claude-sonnet-5-5', message: refusal, at: NOW + 2 * HOUR }]);
+    expect((await json(claudeDaily, { ...deps, now: NOW + 2 * HOUR + 59 * 60_000 })).route.model).not.toBe('claude-sonnet-5-5');
+    expect((await json(claudeDaily, { ...deps, now: NOW + 3 * HOUR })).route.model).toBe('claude-sonnet-5-5');
+  });
+
+  it('follows rejectionTtlHours from the config: a longer time, or a fraction of an hour', async () => {
+    writeFileSync(configPath(), JSON.stringify({ rejectionTtlHours: 168 }));
+    const week = await json(['verify', '--dispatch', 'ctx_1', '--json'], verifyDeps);
+    expect(week.skippedForHours).toBe(168);
+    expect(week.next[1]).toBe('route again with the same flags; claude claude-sonnet-5-5 is skipped for 168h');
+    const sixDays = await json(claudeDaily, { ...deps, now: NOW + 167 * HOUR });
+    expect(sixDays.route?.model).not.toBe('claude-sonnet-5-5');
+    expect(sixDays.skipped.some((s: { model?: string; reason: string }) => s.model === 'claude-sonnet-5-5' && s.reason.startsWith('refused by claude 6d ago'))).toBe(true);
+    expect((await json(claudeDaily, { ...deps, now: NOW + 168 * HOUR })).skipped.some((s: { reason: string }) => s.reason.startsWith('refused by'))).toBe(false);
+
+    writeFileSync(configPath(), JSON.stringify({ rejectionTtlHours: 0.5 }));
+    const half = await json(['verify', '--dispatch', 'ctx_1', '--json'], verifyDeps);
+    expect(half.skippedForHours).toBe(0.5);
+    expect(half.next[3]).toContain('it is skipped for 0.5h unless they ask to unblock or retry it sooner');
+    expect(await text(['rejected'])).toMatch(/^refused at launch, skipped for 0\.5h after:\n  claude claude-sonnet-5-5: /);
+    expect((await json(claudeDaily, { ...deps, now: NOW + 29 * 60_000 })).route.model).not.toBe('claude-sonnet-5-5');
+    expect((await json(claudeDaily, { ...deps, now: NOW + 30 * 60_000 })).route.model).toBe('claude-sonnet-5-5');
+  });
+
+  it('remembers nothing with rejectionTtlHours 0, and says how to route around the refusal for this job', async () => {
+    writeFileSync(configPath(), JSON.stringify({ rejectionTtlHours: 0 }));
+    const v = await json(['verify', '--dispatch', 'ctx_1', '--json'], verifyDeps);
+    expect(v).toMatchObject({ status: 'rejected', skippedForHours: 0, reservation: null });
+    expect(v.next).toEqual([
+      'clean up: orca orchestration worker-stop --dispatch ctx_1 --json, then orca orchestration worker-release --dispatch ctx_1 --json',
+      'route again with --exclude-agent claude for this job: rejectionTtlHours is 0, so claude-sonnet-5-5 is not skipped',
+      'start the replacement on the same Task: orca orchestration worker-start --task task_1 --retry-of ctx_1 --worktree <same placement> <new launchArgs> --json',
+      "tell the user which model was refused, why (the agent's message) and what replaced it",
+    ]);
+    expect(v.next.join('\n')).not.toContain('rejected --clear');
+    expect(savedFile()).toEqual([]);
+    expect(await text(['rejected'])).toBe('no refused models');
+    // The same flags would route the refused model again; the flag the next step names does not.
+    expect((await json(claudeDaily)).route.model).toBe('claude-sonnet-5-5');
+    expect((await json(['route', '--tier', 'daily', '--exclude-agent', 'claude', '--dry-run', '--json'])).route.agent).not.toBe('claude');
+  });
+
+  it('says so when a refusal could not be saved because Orca named no agent for the worker', async () => {
+    const nameless: Runner = async (cmd, args, opts) => {
+      if (args[0] === 'orchestration' && args[1] === 'worker-show') {
+        return { code: 0, stderr: '', stdout: JSON.stringify({ ok: true, result: { dispatch: { taskId: 'task_1' }, worker: { startOptions: { launch: { effective: { model: 'claude-sonnet-5-5' } } } } } }) };
+      }
+      return orcaWorker(cmd, args, opts);
+    };
+    const v = await json(['verify', '--dispatch', 'ctx_1', '--json'], { ...verifyDeps, run: nameless });
+    expect(v).toMatchObject({ status: 'rejected', model: 'claude-sonnet-5-5', detail: 'the agent refused claude-sonnet-5-5' });
+    expect(v).not.toHaveProperty('skippedForHours');
+    expect(v.next[1]).toBe('route again with --exclude-agent <agent> for this job: the refusal could not be saved, so claude-sonnet-5-5 is not skipped');
+    expect(v.next.join('\n')).not.toContain('rejected --clear');
+    expect(await text(['rejected'])).toBe('no refused models');
+  });
+
+  describe('rejected --clear with --agent and --model', () => {
+    const list = [refused('claude', 'claude-sonnet-5-5'), refused('claude', 'claude-opus-5-5'), refused('codex', 'gpt-6.1-terra'), refused('cursor', 'claude-sonnet-5-5')];
+    beforeEach(() => writeRejections(list));
+
+    it('forgets one agent and model, leaving the other refusals in place', async () => {
+      expect(await text(['rejected', '--clear', '--agent', 'claude', '--model', 'claude-sonnet-5-5'])).toBe('forgot 1 refused model: claude claude-sonnet-5-5');
+      expect(savedFile()).toEqual([list[1], list[2], list[3]]);
+      // Routes pick it again at once, and still skip what was not named.
+      const d = await json(claudeDaily);
+      expect(d.route.model).toBe('claude-sonnet-5-5');
+      expect(d.skipped).toContainEqual({ agent: 'claude', model: 'claude-opus-5-5', reason: 'refused by claude 0m ago: "no claude-opus-5-5 here"' });
+      expect((await json(['rejected', '--json'])).rejections).toEqual([list[1], list[2], list[3]]);
+    });
+
+    it('reports the count and what is still skipped as JSON', async () => {
+      expect(await json(['rejected', '--clear', '--agent', 'codex', '--model', 'gpt-6.1-terra', '--json'])).toEqual({ rejectionTtlHours: 1, cleared: 1, rejections: [list[0], list[1], list[3]] });
+      expect(await json(['rejected', '--clear', '--agent', 'codex', '--model', 'gpt-6.1-terra', '--json'])).toEqual({ rejectionTtlHours: 1, cleared: 0, rejections: [list[0], list[1], list[3]] });
+    });
+
+    it('forgets every refusal of an agent with --agent alone, in any letter case', async () => {
+      expect(await text(['rejected', '--clear', '--agent', 'Claude'])).toBe('forgot 2 refused models: claude claude-sonnet-5-5, claude claude-opus-5-5');
+      expect(savedFile()).toEqual([list[2], list[3]]);
+    });
+
+    it('forgets a model under every agent with --model alone', async () => {
+      expect(await text(['rejected', '--clear', '--model', 'claude-sonnet-5-5'])).toBe('forgot 2 refused models: claude claude-sonnet-5-5, cursor claude-sonnet-5-5');
+      expect(savedFile()).toEqual([list[1], list[2]]);
+    });
+
+    it('changes nothing and exits 0 when no saved refusal is named, listing what is skipped', async () => {
+      const before = readFileSync(join(process.env.ORCACOMPASS_HOME!, 'cache', 'rejected-models.json'), 'utf8');
+      expect(await text(['rejected', '--clear', '--agent', 'codex', '--model', 'claude-sonnet-5-5']))
+        .toBe('no saved refusal of codex claude-sonnet-5-5 (still skipped: claude claude-sonnet-5-5, claude claude-opus-5-5, codex gpt-6.1-terra, cursor claude-sonnet-5-5)');
+      // The model is the id as saved, not a prefix or a family.
+      expect(await text(['rejected', '--clear', '--model', 'claude-sonnet'])).toMatch(/^no saved refusal of claude-sonnet \(still skipped: /);
+      expect(await text(['rejected', '--clear', '--agent', 'grok'])).toMatch(/^no saved refusal of grok \(still skipped: /);
+      expect(readFileSync(join(process.env.ORCACOMPASS_HOME!, 'cache', 'rejected-models.json'), 'utf8')).toBe(before);
+      writeRejections([]);
+      expect(await text(['rejected', '--clear', '--agent', 'codex', '--model', 'gpt-6.1-terra'])).toBe('no saved refusal of codex gpt-6.1-terra');
+    });
+
+    it('drops expired entries from the file when it writes, without counting them as still skipped', async () => {
+      const old = refused('grok', 'grok-4.7', NOW - 2 * HOUR);
+      writeRejections([old, ...list]);
+      expect(await json(['rejected', '--clear', '--agent', 'codex', '--json'])).toEqual({ rejectionTtlHours: 1, cleared: 1, rejections: [list[0], list[1], list[3]] });
+      expect(savedFile()).toEqual([list[0], list[1], list[3]]);
+    });
+
+    it('bare --clear still forgets everything, as text and as JSON', async () => {
+      expect(await text(['rejected', '--clear'])).toBe('forgot 4 refused models');
+      expect(savedFile()).toEqual([]);
+      writeRejections(list);
+      expect(await json(['rejected', '--clear', '--json'])).toEqual({ rejectionTtlHours: 1, cleared: 4, rejections: [] });
+      expect(await json(['rejected', '--clear', '--json'])).toEqual({ rejectionTtlHours: 1, cleared: 0, rejections: [] });
+      expect(await text(['rejected', '--clear'])).toBe('forgot 0 refused models');
+    });
+
+    it.each([
+      [['rejected', '--agent', 'claude'], /^--agent and --model only go with "rejected --clear"/],
+      [['rejected', '--model', 'claude-sonnet-5-5', '--json'], /^--agent and --model only go with "rejected --clear"/],
+      [['rejected', '--clear', '--agent', 'cursor-agent'], /^unknown agent "cursor-agent" \(known: /],
+      [['rejected', '--clear', '--model', ' '], /^--model takes a model id/],
+      [['rejected', '--clear', '--agent'], /--agent/],
+    ])('%j is a usage error that forgets nothing', async (args, message) => {
+      expect(await main(args, io, deps)).toBe(1);
+      expect(err()).toMatch(message);
+      expect(err()).toContain('usage: orcacompass');
+      expect(stdout).toEqual([]);
+      expect(savedFile()).toEqual(list);
+    });
+  });
+
+  it('--use does not override a refusal: it names the unblock command, and takes the route once that ran', async () => {
+    writeRejections([refused('claude', 'claude-sonnet-5-5')]);
+    const use = ['route', '--tier', 'daily', '--use', 'claude/claude-sonnet-5-5', '--dry-run'];
+    const blocked = await json([...use, '--json']);
+    expect(blocked).toMatchObject({ status: 'none', launch: null });
+    expect(blocked.reasons.slice(0, 2)).toEqual([
+      '--use claude/claude-sonnet-5-5: not available (refused by claude 0m ago: "no claude-sonnet-5-5 here")',
+      'to route it before the refusal expires: orcacompass rejected --clear --agent claude --model claude-sonnet-5-5, then route again',
+    ]);
+    expect(await text(use)).toContain('\n  to route it before the refusal expires: orcacompass rejected --clear --agent claude --model claude-sonnet-5-5, then route again\n');
+
+    // The command it names is one the CLI takes as written.
+    expect(await text(['rejected', '--clear', '--agent', 'claude', '--model', 'claude-sonnet-5-5'])).toBe('forgot 1 refused model: claude claude-sonnet-5-5');
+    expect(await json([...use, '--json'])).toMatchObject({ status: 'ok', route: { agent: 'claude', model: 'claude-sonnet-5-5' } });
   });
 
   it('prints the version for --version, -v and version', async () => {
@@ -1038,6 +1226,37 @@ describe('quota reservations', () => {
     expect(v).toMatchObject({ status: 'started', reservation: { id: d.reservation.id, state: 'running' } });
     expect(ledger().reservations).toMatchObject([{ id: d.reservation.id, state: 'running', dispatchId: 'ctx_7' }]);
     expect((await weekly()).pool).toMatchObject({ reserved: 1.5, workers: 1 });
+  });
+
+  it('verify finds the reservation under the id the worker was started with when Orca reports another (V4)', async () => {
+    const d = await routed();
+    // Orca 1.4.304 keeps the id it was given as `requested` and can report it split as `effective`.
+    const split = (activity: string, tail: string[]): MainDeps => ({
+      ...deps, sleep: async () => {},
+      run: async (cmd, args, opts) => {
+        if (args[0] !== 'orchestration') return runner(cmd, args, opts);
+        const launch = { requested: { agent: 'claude', model: 'claude-sonnet-5-5', effort: null }, effective: { agent: 'claude', model: 'claude-sonnet', effort: '5-5' } };
+        const result = args[1] === 'worker-show'
+          ? { dispatch: { taskId: 'task_1' }, worker: { startOptions: { launch } } }
+          : { projection: { stage: { activity }, outcome: 'in_progress', liveness: { verdict: 'live' } }, terminal: { tail } };
+        return { code: 0, stderr: '', stdout: JSON.stringify({ ok: true, result }) };
+      },
+    });
+    let now = NOW + 60_000;
+    stdout = [];
+    expect(await main(['verify', '--dispatch', 'ctx_7', '--json'], io, { ...split('working', ['=== TASK ===', 'working']), clock: () => (now += 5_000) })).toBe(0);
+    expect(JSON.parse(out())).toMatchObject({
+      status: 'started', model: 'claude-sonnet-5-5', launchIds: ['claude-sonnet-5-5', 'claude-sonnet'], reservation: { id: d.reservation.id, state: 'running' },
+    });
+    // A refusal that names only the id Orca reports is still this launch's, and is recorded under the routed id.
+    const second = await routed();
+    stdout = [];
+    const refusal = "There's an issue with the selected model (claude-sonnet). It may not exist or you may not have access to it.";
+    expect(await main(['verify', '--dispatch', 'ctx_8', '--json'], io, { ...split('done', ['=== TASK ===', `● ${refusal}`]), clock: () => NOW + 60_000 })).toBe(0);
+    expect(JSON.parse(out())).toMatchObject({ status: 'rejected', model: 'claude-sonnet-5-5', message: refusal, reservation: { id: second.reservation.id, state: 'failed_before_launch' } });
+    stdout = [];
+    await main(['rejected'], io, deps);
+    expect(out()).toContain('  claude claude-sonnet-5-5: refused by claude');
   });
 
   it('verify releases the reservation at once when the agent refused the model (#11)', async () => {

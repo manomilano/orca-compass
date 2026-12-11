@@ -290,7 +290,7 @@ async function automaticScenarios() {
   await versionIs(patchVersion);
   const installed = await notice('installed-notice');
   assert.equal(installed.kind, 'installed');
-  assert.match(installed.message, /[1-9]\d* refreshed, 1 left alone because they changed, 1 could not be refreshed/);
+  assert.match(installed.message, /[1-9]\d* refreshed, 1 left alone because they differ from the previous release's Skill \(edited, or from an older release\), 1 could not be refreshed/);
   assert.match(installed.message, /project root/);
   verify(test, patchVersion);
   assert.equal(readFileSync(edited, 'utf8'), 'user edits');

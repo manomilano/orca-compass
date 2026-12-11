@@ -108,9 +108,9 @@ Options the orchestrator may add:
 
 | Flag | When |
 | --- | --- |
-| `--demand <d>` | Always, when the demand was rated; without it the tier's default effort applies. If an older CLI exits 1 with `unknown demand` listing `moderate` and `exceptional` and empty stdout, the orchestrator retries once with `moderate` for `mid` or `exceptional` for `top`, tells the user once to run `orcacompass update`, and uses those names for the rest of the conversation |
+| `--demand <d>` | Always, when the demand was rated; without it the tier's default effort applies. If an older CLI exits 1 with `unknown demand` listing `moderate` and `exceptional` and empty stdout, the orchestrator retries once with `moderate` for `mid` or `exceptional` for `top` and uses those names for the rest of the conversation. This refusal, like the `--skill` one, means the CLI is older than the Skill: the orchestrator tells the user once per conversation to run `orcacompass update` in their own terminal, one message whichever of the two refusals there were |
 | `--tier-reason <text>` | The coordinator's short explanation of the tier, kept in the tool exchange and explained in chat only on request. Returned as `tierReason` and in `reasons`. Existing callers can omit it |
-| `--skill <version>` | The version stamped in the Skill the agent loaded, passed on every route so OrcaCompass can report Skill/CLI mismatches. If an older CLI exits 1 with `Unknown option '--skill'` and empty stdout, the orchestrator retries once without `--skill`, tells the user once, and omits it for the rest of the conversation |
+| `--skill <version>` | The version stamped in the Skill the agent loaded, passed on every route so OrcaCompass can report Skill/CLI mismatches. If an older CLI exits 1 with `Unknown option '--skill'` and empty stdout, the orchestrator retries once without `--skill` and omits it for the rest of the conversation. This refusal, like the `unknown demand` one, means the CLI is older than the Skill: the same single message to run `orcacompass update` covers it, also when one CLI gives both refusals |
 | `--agent <id>` (repeatable) | The user restricted the job to some agents. Also lifts OpenCode's last-resort status for this route |
 | `--exclude-agent <id>` (repeatable) | The user excluded an agent for this job |
 | `--effort <e>` | Only when the user asked for a specific effort. Never snapped: routes that cannot apply it exactly are left out |
@@ -190,7 +190,7 @@ orcacompass verify --dispatch <dispatchId> --reservation <reservation.id> --json
 Orca does not check that an agent can use the model it was given. Codex and
 Claude Code print a refusal and idle (Orca shows a live worker needing
 nothing); Cursor, Grok and Antigravity exit. `verify` reads the worker's
-terminal with a total budget of 60 s, including `worker-show`, and returns
+output (its terminal, or its chat for a structured worker) with a total budget of 60 s, including `worker-show`, and returns
 as soon as it has a verdict. `--wait` can shorten the budget to 0–60 s.
 It answers:
 
@@ -198,9 +198,9 @@ It answers:
 | --- | --- | --- |
 | `started` | Working for 8 s or more with no refusal | Wait for `worker_done` as usual |
 | `reported` | Already sent `worker_done` | Nothing |
-| `rejected` | The agent refused the model (`message` has its words). Saved; every route skips it for `rejectionTtlHours` | Run each `cleanup` argv in order (stop then release, or release only if already exited), route again with the same flags, start the replacement on the same Task with `--task <taskId> --retry-of <dispatchId>`. Preserve the same placement and tell the user what was refused and what replaced it |
-| `unknown` with `unsent: true` | The agent is idle and the task never reached its terminal | Do not reroute. Read the terminal, keep waiting, and run `verify` again once it is working |
-| `stalled` | The agent ended its turn without `worker_done` and no known refusal | Read `tail`. Model/account/limit error: stop it and route again with `--exclude-agent`. A question: answer it in its terminal |
+| `rejected` | The agent refused the model (`message` has its words). Saved; every route skips it for `skippedForHours` hours (`rejectionTtlHours`, 1 by default) | Run each `cleanup` argv in order (stop then release, or release only if already exited), route again with the same flags, start the replacement on the same Task with `--task <taskId> --retry-of <dispatchId>`. Preserve the same placement. Tell the user which agent and model was refused, why (`message`), what replaced it, that it is skipped for `skippedForHours` hours, and that they can ask in chat to unblock or retry it sooner. If `skippedForHours` is 0 or absent nothing was saved: route the replacement with `--exclude-agent <agent>`, as `next` says |
+| `unknown` with `unsent: true` | The agent is idle and the task never reached its terminal or chat | Do not reroute. Read the worker's output, keep waiting, and run `verify` again once it is working |
+| `stalled` | The agent ended its turn without `worker_done` and no known refusal | Read `tail`. Model/account/limit error: stop it and route again with `--exclude-agent`. A question: answer it in its terminal or chat |
 | `failed` | The worker ended on its own | Read `tail`, release it, replace it as for `rejected`, excluding that agent for this job. Tell the user the cause and how to fix it; no rejection is remembered |
 | `unknown` | No verdict within `--wait` | Report the timeout and continue normal Orca supervision without repeating startup verification |
 
@@ -251,6 +251,8 @@ closed when Orca reports it finished.
 | "Use Codex for everyday jobs" | maps "everyday" to `daily`: `orcacompass prefer daily codex` |
 | "Never use Haiku" | `orcacompass ban claude-haiku` |
 | "Never use Grok Build at all" | an agent, not a family: `orcacompass agents disable grok` |
+| "Unblock Sonnet" / "retry the model Claude refused" | forgets that one refusal: `orcacompass rejected --clear --agent claude --model claude-sonnet-5-5`, then routes again. Only when the user asks |
+| "Forget all refused models" (after a plan upgrade, another account) | `orcacompass rejected --clear` |
 
 When Orca reports an agent as disabled, OrcaCompass skips it (`not enabled in
 Orca`). Tell the user to enable it in Orca's settings. If the setting reads
@@ -280,8 +282,9 @@ overrides precede price, then family/model-line hints, provider lineup and
 evidence class provide fallbacks.
 
 Use `orcacompass status --json` for discovery, usage pools and skips,
-`orcacompass rejected` for saved refusals, and `orcacompass rejected --clear`
-to forget them. `orcacompass refresh` refetches metadata and rebuilds the table;
+`orcacompass rejected` for saved refusals (they expire after
+`rejectionTtlHours`, 1 hour by default), and `orcacompass rejected --clear
+--agent <agent> --model <model>` to forget one sooner. `orcacompass refresh` refetches metadata and rebuilds the table;
 `orcacompass ranking` inspects evidence and `orcacompass tiers --axis coding`
 shows evidence bands. Keep only the short classification explanation in
 `--tier-reason`; put the full task and repository contents in the worker launch.

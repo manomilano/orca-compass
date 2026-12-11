@@ -1,4 +1,4 @@
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeEach, expect, it } from 'vitest';
@@ -34,7 +34,7 @@ it('refreshes the existing regular file once behind linked agent folders and pre
   symlinkSync(dirname(shared), dirname(alias), 'junction');
   const custom = Buffer.from('old Skill\n');
   write(edited, custom);
-  expect(refresh()).toMatch(/1 refreshed, 1 left alone because they changed\./);
+  expect(refresh()).toMatch(/1 refreshed, 1 left alone because they differ from the previous release's Skill \(edited, or from an older release\)\./);
   expect(readFileSync(shared)).toEqual(next);
   expect(readFileSync(alias)).toEqual(next);
   expect(lstatSync(dirname(alias)).isSymbolicLink()).toBe(true);
@@ -63,4 +63,35 @@ it('replaces only the account directory entry of a file hard-linked into a proje
   expect(refresh()).toMatch(/1 refreshed/);
   expect(readFileSync(projectFile)).toEqual(old);
   expect(readFileSync(shared)).toEqual(next);
+});
+
+it('counts a copy that already is the new Skill as up to date, and does not write it again', () => {
+  const current = copy(home, '.agents'), stale = copy(home, '.claude'), edited = copy(home, '.cursor');
+  write(current, next);
+  write(stale, old);
+  write(edited, Buffer.from('my own Skill\n'));
+  // A time no rewrite would leave behind, and the file's identity: a replaced file is another file.
+  utimesSync(current, new Date(1_700_000_000_000), new Date(1_700_000_000_000));
+  const identity = () => { const s = statSync(current, { bigint: true }); return [s.ino, s.mtimeMs]; };
+  const before = identity();
+  expect(refresh()).toBe("User-level Skill copies: 1 refreshed, 1 already up to date, 1 left alone because they differ from the previous release's Skill (edited, or from an older release).");
+  expect(identity()).toEqual(before);
+  expect(readFileSync(current)).toEqual(next);
+  expect(readFileSync(stale)).toEqual(next);
+  expect(readdirSync(dirname(current))).toEqual(['SKILL.md']);
+});
+
+it('finds every copy up to date when all of them already are the new Skill, also when the Skill did not change', () => {
+  const file = copy(home, '.agents');
+  write(file, next);
+  const upToDate = "User-level Skill copies: 0 refreshed, 1 already up to date, 0 left alone because they differ from the previous release's Skill (edited, or from an older release).";
+  expect(refresh()).toBe(upToDate);
+  // The same Skill in both releases: the copy is current, not a file to replace with itself.
+  const ino = statSync(file, { bigint: true }).ino;
+  expect(refreshUserSkills(() => home, root, next)).toBe(upToDate);
+  expect(statSync(file, { bigint: true }).ino).toBe(ino);
+  // A copy of the same length as the new Skill and other content is still someone's edit.
+  write(file, Buffer.from('new skill\n'));
+  expect(refresh()).toMatch(/0 refreshed, 1 left alone because they differ/);
+  expect(readFileSync(file)).toEqual(Buffer.from('new skill\n'));
 });

@@ -635,20 +635,28 @@ export function endReservation(r: Reservation, outcome: ReleaseOutcome, now: num
 }
 
 /**
- * The reservation a Dispatch belongs to: the one already bound to it, else the given id, else the oldest
- * unbound pending reservation for the same agent and launch model. When none is pending, the oldest unbound
- * one abandoned after `pendingMinutes` and still counting: its launch was merely confirmed late.
+ * Whose reservation to find. `models` lists every id the launch is known by, the requested one first: Orca can
+ * report a launch of `x-high` as model `x` with effort `high`. Without it, `model` is the one id.
  */
-export function findReservation(list: readonly Reservation[], q: { reservationId?: string; dispatchId?: string; agent?: string; model?: string }): Reservation | undefined {
+export interface ReservationQuery { reservationId?: string; dispatchId?: string; agent?: string; model?: string; models?: readonly string[] }
+
+/**
+ * The reservation a Dispatch belongs to: the one already bound to it, else the given id, else the oldest
+ * unbound pending reservation for the same agent and launch model (under the first of its ids that has one).
+ * When none is pending, the oldest unbound one abandoned after `pendingMinutes` and still counting: its
+ * launch was merely confirmed late.
+ */
+export function findReservation(list: readonly Reservation[], q: ReservationQuery): Reservation | undefined {
   if (q.dispatchId) {
     const bound = list.find((r) => r.dispatchId === q.dispatchId);
     if (bound) return bound;
   }
   if (q.reservationId) return list.find((r) => r.id === q.reservationId);
-  if (!q.agent || !q.model) return undefined;
+  const ids = q.models?.length ? q.models : q.model ? [q.model] : [];
+  if (!q.agent || ids.length === 0) return undefined;
   const unbound = list
-    .filter((r) => !r.dispatchId && r.agent === q.agent && r.model === q.model)
-    .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+    .filter((r) => !r.dispatchId && r.agent === q.agent && ids.includes(r.model))
+    .sort((a, b) => ids.indexOf(a.model) - ids.indexOf(b.model) || a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
   return unbound.find((r) => r.state === 'pending') ?? unbound.find((r) => r.inferred && r.state === 'cancelled_after_consumption');
 }
 

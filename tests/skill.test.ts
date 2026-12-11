@@ -117,6 +117,8 @@ describe('SKILL.md', () => {
     expect(text).toContain('retry once with `moderate` for `mid` or `exceptional` for `top`');
     expect(text).toContain('Tell the user once to run `orcacompass update`');
     expect(text).toContain('Use those names for the rest of this conversation');
+    // One message for an older CLI, whichever of the two refusals it gave.
+    expect(text.match(/Tell the user once/g)).toHaveLength(1);
     // This CLI must take the names the Skill falls back to, for the rest of that conversation.
     expect(parseDemand('moderate')).toBe('mid');
     expect(parseDemand('exceptional')).toBe('top');
@@ -254,5 +256,42 @@ describe('SKILL.md', () => {
       expect(v, field).toHaveProperty(field);
     }
     for (const verdict of ['started', 'reported', 'rejected', 'stalled', 'failed', 'unknown']) named(verdict);
+  });
+
+  it('tells the user about a refused model and unblocks it with the command verify names', async () => {
+    const refusal = "There's an issue with the selected model (claude-sonnet-5-5). It may not exist or you may not have access to it.";
+    const refusing: Runner = async (cmd, args, opts) => {
+      if (args[0] !== 'orchestration' || args[1] === 'worker-show') return orca(cmd, args, opts);
+      const projection = { stage: { activity: 'done', detail: 'input_accepted' }, outcome: 'in_progress', liveness: { verdict: 'live' } };
+      return { code: 0, stderr: '', stdout: JSON.stringify({ ok: true, result: { projection, terminal: { tail: ['=== TASK ===', `● ${refusal}`] } } }) };
+    };
+    stdout = [];
+    expect(await main(['verify', '--dispatch', 'ctx_1', '--json'], io, { ...deps, run: refusing })).toBe(0);
+    const v = JSON.parse(stdout.join('\n'));
+    expect(v).toMatchObject({ status: 'rejected', agent: 'claude', model: 'claude-sonnet-5-5', message: refusal });
+    // What the Skill tells the user: the refused model, why, and for how long it is skipped (one hour by default).
+    for (const field of ['message', 'skippedForHours', 'next']) {
+      named(field);
+      expect(v, field).toHaveProperty(field);
+    }
+    expect(v.skippedForHours).toBe(1);
+    const text = skill.replace(/\s+/g, ' ');
+    expect(text).toContain('(`rejectionTtlHours` in the config, default 1)');
+    expect(text).toContain('which agent and model was refused, why (`message`), what replaced it, that it is skipped for `skippedForHours` hours');
+    expect(text).toContain('they can ask you in chat to unblock or retry it sooner');
+    expect(text).toContain('Run it only when the user asks');
+    expect(text).not.toMatch(/default a week|168/);
+
+    // The Skill's unblock command, filled in with the verdict, is the one `verify` names, and the CLI takes it.
+    const template = 'orcacompass rejected --clear --agent <agent> --model <model>';
+    expect(commands).toContain(template);
+    const unblock = template.replace('<agent>', v.agent).replace('<model>', v.model);
+    expect(v.next.at(-1)).toBe(`only when the user asks to unblock or retry it: ${unblock}, then route again`);
+    stdout = [];
+    expect(await main(unblock.split(' ').slice(1), io, deps)).toBe(0);
+    expect(stdout.join('\n')).toBe('forgot 1 refused model: claude claude-sonnet-5-5');
+    expect((await runJson(['rejected', '--json'])).rejections).toEqual([]);
+    // Forgetting them all stays one plain command.
+    expect(commands).toContain('orcacompass rejected --clear');
   });
 });

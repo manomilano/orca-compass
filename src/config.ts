@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { EFFORT_LADDER } from './routing/effort.js';
 import { BUFFER_EFFORTS, BUFFER_TIERS, DEFAULT_BUFFERS, type BufferEffort, type BufferOverride, type BufferTier } from './routing/quota.js';
@@ -7,6 +7,7 @@ import {
   type UpdateConfig, type UpdateMode,
 } from './types.js';
 import { configPath } from './paths.js';
+import { retryTransient } from './system/filelock.js';
 
 export const DEFAULT_CONFIG: Config = {
   denyAgents: [],
@@ -18,7 +19,9 @@ export const DEFAULT_CONFIG: Config = {
   evidenceTtlHours: 24,
   placementsTtlHours: 5,
   usageStaleMinutes: 30,
-  rejectionTtlHours: 168,
+  // Long enough that the run which met a refusal never retries that model, short enough that a provider's
+  // passing fault does not hide a good model for days. 0 remembers nothing.
+  rejectionTtlHours: 1,
   excludeNoZdr: false,
   cursorAuto: true,
   preferRiskLimit: 90,
@@ -424,6 +427,10 @@ export function updateConfigFile(change: (raw: Record<string, unknown>) => void,
   mkdirSync(dirname(path), { recursive: true });
   // Replace in one step so a crash never leaves half a config.
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, out);
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, out);
+    retryTransient(() => renameSync(tmp, path));
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }

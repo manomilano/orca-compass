@@ -298,12 +298,12 @@ steps):
     ["orca", "orchestration", "worker-stop", "--dispatch", "ctx_export_1", "--json"],
     ["orca", "orchestration", "worker-release", "--dispatch", "ctx_export_1", "--json"]
   ],
-  "skippedForHours": 168
+  "skippedForHours": 1
 }
 ```
 
 The agent listed the model but this account refused it. Verification records the
-refusal; later routes skip that agent/model for `rejectionTtlHours` (168 hours by
+refusal; later routes skip that agent/model for `rejectionTtlHours` (1 hour by
 default). Run each returned `cleanup` argv in order, checking success before the
 next step. If the worker already exited, the returned list contains only release.
 For the response above:
@@ -354,7 +354,12 @@ orcacompass verify --dispatch ctx_export_2 --json
 }
 ```
 
-**Next:** tell the user which model was refused and what replaced it, then wait
+**Next:** tell the user that Claude refused `claude-sonnet-5-5` and why (the
+`message`), that `codex` with `gpt-6.1-sol` replaced it, that the refused model
+is skipped for one hour (`skippedForHours`), and that they can ask in chat to
+unblock or retry it sooner. If they do, run
+`orcacompass rejected --clear --agent claude --model claude-sonnet-5-5`
+(the last step of `next` names it) and route again. Then wait
 for `worker_done` through normal Orca supervision. When it arrives, run
 `orcacompass release --dispatch ctx_export_2`: the worker's quota stays
 reserved until Orca's next usage refresh covers what it consumed. `started` means startup was
@@ -367,7 +372,7 @@ Other verification outcomes need different actions:
 | Response | What the orchestrator does next |
 | --- | --- |
 | `reported` | Handle the existing `worker_done` result. |
-| `unknown`, `unsent: true` | Read the terminal; do not reroute. Wait for task delivery and verify once it is working. |
+| `unknown`, `unsent: true` | Read the worker's output (its terminal, or its chat for a structured worker); do not reroute. Wait for task delivery and verify once it is working. |
 | `unknown` without `unsent` | Report the timeout and continue normal supervision; do not repeatedly extend startup verification. |
 | `stalled` | Read `tail`: answer a question through Orca's normal workflow, or recover from a model/account/limit error with cleanup and an agent exclusion. |
 | `failed` | Read `tail`, release as instructed, route with `--exclude-agent` for the failing agent and retry the same Task. |

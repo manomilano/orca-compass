@@ -6,8 +6,8 @@ import { diskVersion, globalVersion, installation, metadata, releaseReason, smok
 import { LEDGER_FILE, LOCK_FILE, readLedgerState } from './routing/reservations.js';
 import { isNewerStable, isStableVersion } from './semver.js';
 import { bundledSkill, refreshUserSkills } from './skill-refresh.js';
-import { holds, processAlive, tryLock, unlock, type Held } from './system/filelock.js';
-import { accountLockDir, installGroup, installLockOptions, profileInstallerActive, releaseInstall } from './system/install-lock.js';
+import { holds, processAlive, retryTransient, tryLock, unlock, type Held } from './system/filelock.js';
+import { accountLockDir, accountRepository, installGroup, installLockOptions, profileInstallerActive, releaseInstall } from './system/install-lock.js';
 import { clipMessage, observedVersion, readUpdateState, transact, type AutoResult, type AutoState, type BackgroundResult } from './update.js';
 import { closeJournal, journalPath, previousFile, readJournal, saveJournal, stageFolder, startJournal, type Journal } from './update-journal.js';
 
@@ -23,6 +23,9 @@ export function idleReason(dir: string, now: number, quiet: number): string | un
   }
 }
 
+/** An install put off because the machine stayed busy for the whole wait is tried again this long after. */
+export const BUSY_RETRY_MS = 60 * 60_000;
+
 export function retryDelay(count: number): number {
   return Math.min(7, 2 ** (count - 1)) * 86_400_000;
 }
@@ -32,10 +35,20 @@ function changeAuto(dir: string, change: (state: AutoState) => AutoState): void 
   if (!t.ok) throw new Error('Cannot save automatic update state');
 }
 
+/**
+ * Counts the checks that found an interrupted update to finish (see RECOVERY_TRIES), or forgets the count.
+ * It only paces the checks: when it cannot be saved, the recovery or the check goes on without it.
+ */
+function countRecovery(dir: string, next: (tries: number) => number | undefined): void {
+  try { changeAuto(dir, a => ({ ...a, recoveryTries: next(a.recoveryTries ?? 0) })); } catch { /* a later check counts */ }
+}
+
 function recordResult(dir: string, result: AutoResult, announceFailure = true): void {
   changeAuto(dir, a => {
     if (result.operation && a.lastResult?.operation === result.operation) return a;
     const key = result.version ?? 'lookup';
+    // Counted here, under the state lock, from the state this transaction read.
+    if (result.kind === 'failed') result = counted(result, (a.failures?.[key]?.count ?? 0) + 1);
     const failures = { ...a.failures };
     let pending = a.pending ?? [];
     let highest = a.highest;
@@ -54,11 +67,15 @@ function recordResult(dir: string, result: AutoResult, announceFailure = true): 
   });
 }
 
-function failed(dir: string, from: string, version: string | null, at: number, stage: string, error: unknown, operation?: string): AutoResult {
-  const count = (readUpdateState(dir).automatic?.failures?.[version ?? 'lookup']?.count ?? 0) + 1;
-  const stopped = Boolean(version && count >= 3);
-  return { kind: 'failed', from, version, at, stage, operation, count, error: clipMessage((error as Error).message),
-    ...(stopped ? { stopped } : { nextAttemptAt: at + retryDelay(count) }) };
+/** A failure with its place in the release's run of failures: the next retry time, or the stop after three. */
+function counted(r: AutoResult, count: number): AutoResult {
+  const { stopped: _stopped, nextAttemptAt: _next, ...rest } = r;
+  return { ...rest, count, ...(r.version && count >= 3 ? { stopped: true } : { nextAttemptAt: r.at + retryDelay(count) }) };
+}
+
+/** A failure not yet counted: recordResult numbers it when it saves it. */
+function failed(from: string, version: string | null, at: number, stage: string, error: unknown, operation?: string): AutoResult {
+  return counted({ kind: 'failed', from, version, at, stage, operation, count: 1, error: clipMessage((error as Error).message) }, 1);
 }
 
 function paused(dir: string, installed: string): boolean {
@@ -83,7 +100,9 @@ async function runSwap(j: Journal, file: string, app: App, fx: AutoEffects): Pro
       if (!child) throw new Error('Cannot protect npm during the swap');
       j.npmPid = pid;
       j.startedAt = Date.now();
-      saveJournal(fx, j);
+      // npm is running by now, and an error here would kill it in the middle of the install. The lock above
+      // already publishes its PID to every installer; the journal copy only lets a later recovery wait for it.
+      try { saveJournal(fx, j); } catch { /* the swap goes on; the account lock still guards npm */ }
     });
   } finally { if (child) unlock(child); }
 }
@@ -97,9 +116,9 @@ async function restore(j: Journal, app: App, fx: AutoEffects, now: () => number,
   catch (e) { rollbackError = (e as Error).message; }
   try {
     await smoke(j.from, cwd, fx);
-    return failed(cwd, j.from, j.to, now(), step, Error(`Restored and tested ${j.from}. ${problem}`), j.id);
+    return failed(j.from, j.to, now(), step, Error(`Restored and tested ${j.from}. ${problem}`), j.id);
   } catch (e) {
-    return failed(cwd, j.from, j.to, now(), 'rollback', Error(`Rollback failed: ${rollbackError || (e as Error).message}`), j.id);
+    return failed(j.from, j.to, now(), 'rollback', Error(`Rollback failed: ${rollbackError || (e as Error).message}`), j.id);
   }
 }
 
@@ -144,11 +163,11 @@ async function recover(j: Journal, dir: string, fx: AutoEffects, now: () => numb
     // A crash before the rename can leave a perfectly good previous CLI.
     try {
       await smoke(j.from, cwd, fx);
-      result = failed(cwd, j.from, j.to, now(), 'install', Error(`Interrupted update. Tested previous CLI ${j.from}.`), j.id);
+      result = failed(j.from, j.to, now(), 'install', Error(`Interrupted update. Tested previous CLI ${j.from}.`), j.id);
     } catch {
       const busy = idleReason(dir, now(), fx.quietMs) ?? (dir === cwd ? undefined : idleReason(cwd, now(), fx.quietMs));
       if (busy) {
-        changeAuto(dir, a => ({ ...a, phase: 'deferred', reason: 'Interrupted update recovery: ' + busy }));
+        changeAuto(dir, a => ({ ...a, phase: 'deferred', reason: 'Interrupted update recovery: ' + busy, retryAt: now() + BUSY_RETRY_MS }));
         return;
       }
       result = await restore(j, { eligible: true, prefix: j.prefix, npm: fx.npmCli() }, fx, now, 'smoke', (e as Error).message, cwd);
@@ -172,8 +191,22 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
   const defer = (reason: string) => set({ phase: 'deferred', reason });
   try {
     if (existsSync(journalPath(fx))) {
+      // Counted before anything is tried, so that whatever becomes of this try (an error, a wait, a crash),
+      // an update that cannot be finished is hurried a few times and not every ten minutes for ever.
+      countRecovery(dir, tries => tries + 1);
       locks = installGroup(dir, fx.root, fx.consentHome, 'automatic');
-      if (!locks || permit() === undefined) return;
+      if (!locks) {
+        // Another installer at work needs no word. An account folder that can hold no lock does: nothing
+        // would ever finish this update, and that must not silence release checks either.
+        let repository: string | undefined;
+        try { repository = accountRepository(fx.consentHome()); } catch { /* no account folder to name */ }
+        if (repository) {
+          defer(`Interrupted update recovery: account folder is inside a Git repository (${repository})`);
+          await check();
+        }
+        return;
+      }
+      if (permit() === undefined) return;
       const path = journalPath(fx);
       let recoveryPath = path;
       try {
@@ -181,7 +214,7 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
         try { prior = readJournal(fx); }
         catch (e) {
           const aside = path + '.unreadable-' + randomUUID();
-          renameSync(path, aside);
+          retryTransient(() => renameSync(path, aside));
           recoveryPath = aside;
           throw Error(`Moved unreadable update journal aside: ${(e as Error).message}`);
         }
@@ -196,12 +229,15 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
       await check();
       return;
     }
-    const retry = readUpdateState(dir).automatic?.failures?.lookup;
+    const before = readUpdateState(dir).automatic;
+    // No journal is left: the next interrupted update is hurried from its first try.
+    if (before?.recoveryTries) countRecovery(dir, () => undefined);
+    const retry = before?.failures?.lookup;
     if (retry && now() < retry.next) return;
     const lookup = await check();
     if (typeof lookup !== 'object' || !lookup.recorded) return;
     if (!lookup.ok) {
-      recordResult(dir, failed(dir, current, null, now(), 'lookup', Error(lookup.error)));
+      recordResult(dir, failed(current, null, now(), 'lookup', Error(lookup.error)));
       return;
     }
     if (retry) changeAuto(dir, a => {
@@ -219,7 +255,9 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
     if (failure && (failure.count >= 3 || now() < failure.next)) {
       return defer(failure.count >= 3 ? 'Three attempts failed. Automatic updates for this release have stopped.' : 'Waiting for the next retry time');
     }
-    set({ candidate, phase: 'idle', reason: undefined });
+    // Before any new journal can be written, the count of the last one is gone for certain: this save must
+    // succeed for the install to go on, where the one above is only tried.
+    set({ candidate, phase: 'idle', reason: undefined, retryAt: undefined, recoveryTries: undefined });
     let remaining = fx.waitMs;
     const activity = () => idleReason(dir, now(), fx.quietMs) ??
       (now() - lookup.at < fx.quietMs ? 'The command that started the check ran recently' : undefined);
@@ -245,7 +283,8 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
       for (;;) {
         if (busy) set({ phase: 'waiting', reason: busy });
         while (busy) {
-          if (remaining <= 0) return defer(busy);
+          // Busy for the whole wait: a day of long sessions must not put the install off a day at a time.
+          if (remaining <= 0) return set({ phase: 'deferred', reason: busy, retryAt: now() + BUSY_RETRY_MS });
           const interval = Math.min(fx.pollMs, remaining);
           remaining -= interval;
           await fx.sleep(interval);
@@ -308,7 +347,7 @@ export async function automaticUpdate(dir: string, current: string, check: () =>
       }
     } catch (e) {
       if (journal?.phase === 'swap') throw e;
-      result = failed(dir, previous, candidate, now(), step, e, journal?.id);
+      result = failed(previous, candidate, now(), step, e, journal?.id);
     }
     recordResult(dir, result, allowedAge() !== undefined);
     if (journal?.phase === 'swap') closeJournal(fx, journal, result.stage === 'rollback');

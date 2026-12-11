@@ -187,7 +187,7 @@ on the day it appears.
    (see [Last-resort agents](#last-resort-agents)).
 2. **Models.** Left out: models marked NO ZDR when `excludeNoZdr` is on,
    models you banned, models the agent refused at launch within
-   `rejectionTtlHours` (see [Verify and rejections](verify-and-rejections.md)),
+   `rejectionTtlHours` (1 hour by default; see [Verify and rejections](verify-and-rejections.md)),
    and unranked models unless the requested tier's preference or `--use` names
    that exact model. Cursor `auto` is set aside as an
    [option](#cursor-auto-fallback). Per agent, family and cost tier only the

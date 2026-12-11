@@ -79,6 +79,22 @@ function abandoned(content: string, ageMs: number, staleMs: number, liveOwnerMax
 /** What Windows reports for a moment while another process creates, renames or deletes the file. */
 const transient = (e: unknown): boolean => ['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '');
 
+/**
+ * Runs a file operation again while Windows refuses it for a moment (EPERM, EACCES, EBUSY: a scanner, an
+ * indexer or another reader has the file open): up to `attempts` tries, `pauseMs` apart. Any other error,
+ * and the last refusal, is thrown.
+ */
+export function retryTransient<T>(op: () => T, attempts = 20, pauseMs = 5): T {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return op();
+    } catch (e) {
+      if (attempt >= attempts || !transient(e)) throw e;
+      sleepSync(pauseMs);
+    }
+  }
+}
+
 function inspect(path: string): { content: string; ageMs: number } | undefined {
   try {
     // Content first: a newer lock replacing it in between then looks younger, never older, than it is.

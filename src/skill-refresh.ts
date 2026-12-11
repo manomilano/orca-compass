@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, fchmodSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
+import { retryTransient } from './system/filelock.js';
 
 // Default account locations used by skills@1. Never discover roots from the environment,
 // current project, installer lock file or the destination of a link.
@@ -22,20 +23,27 @@ export function bundledSkill(root: string): Buffer | undefined {
   catch { return undefined; }
 }
 
-/** Replace the regular file behind an approved link. Renaming also leaves any other hard link alone. */
-function replaceCopy(path: string, target: string, previous: Buffer, next: Buffer): boolean {
+/**
+ * Replace the regular file behind an approved link. Renaming also leaves any other hard link alone.
+ * `current`: the copy already is the new Skill (installed by hand, or the Skill did not change), so nothing
+ * is written. `changed`: it is neither the previous release's Skill nor the new one, and is left alone.
+ */
+function replaceCopy(path: string, target: string, previous: Buffer, next: Buffer): 'refreshed' | 'current' | 'changed' {
   const stat = lstatSync(target);
   if (!stat.isFile()) throw new Error('not a regular file');
-  if (stat.size !== previous.length || !readFileSync(target).equals(previous)) return false;
+  if (stat.size !== previous.length && stat.size !== next.length) return 'changed';
+  const found = readFileSync(target);
+  if (found.equals(next)) return 'current';
+  if (!found.equals(previous)) return 'changed';
   const temp = join(dirname(target), '.orcacompass-' + randomUUID() + '.tmp');
   const fd = openSync(temp, 'wx', 0o600);
   try {
     try { writeFileSync(fd, next); fchmodSync(fd, stat.mode & 0o777); }
     finally { closeSync(fd); }
     if (relative(target, realpathSync(path)) || !lstatSync(target).isFile()) throw new Error('link changed');
-    if (!readFileSync(target).equals(previous)) return false;
-    renameSync(temp, target);
-    return true;
+    if (!readFileSync(target).equals(previous)) return 'changed';
+    retryTransient(() => renameSync(temp, target));
+    return 'refreshed';
   } finally {
     try { unlinkSync(temp); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
@@ -43,7 +51,7 @@ function replaceCopy(path: string, target: string, previous: Buffer, next: Buffe
 
 /** Runs under the install lock, after the verified swap. Every outcome is advisory. */
 export function refreshUserSkills(account: () => string, root: string, previous: Buffer | undefined): string {
-  let refreshed = 0, changed = 0, failed = 0;
+  let refreshed = 0, current = 0, changed = 0, failed = 0;
   let problem = '';
   function failure(error: unknown) {
     failed++;
@@ -66,12 +74,14 @@ export function refreshUserSkills(account: () => string, root: string, previous:
         if (seen.has(allowed)) continue;
         seen.add(allowed);
         if (!previous || !next) throw new Error('bundled Skill could not be read');
-        if (replaceCopy(path, target, previous, next)) refreshed++;
+        const outcome = replaceCopy(path, target, previous, next);
+        if (outcome === 'refreshed') refreshed++;
+        else if (outcome === 'current') current++;
         else changed++;
       } catch (error) { failure(error); }
     }
   } catch (error) { failure(error); }
-  if (!refreshed && !changed && !failed) return 'No user-level Skill copies found.';
-  return `User-level Skill copies: ${refreshed} refreshed, ${changed} left alone because they changed` +
+  if (!refreshed && !current && !changed && !failed) return 'No user-level Skill copies found.';
+  return `User-level Skill copies: ${refreshed} refreshed, ` + (current ? `${current} already up to date, ` : '') + `${changed} left alone because they differ from the previous release's Skill (edited, or from an older release)` +
     (failed ? `, ${failed} could not be refreshed (${problem})` : '') + '.';
 }
