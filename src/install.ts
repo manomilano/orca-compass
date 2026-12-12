@@ -121,6 +121,8 @@ export interface LookupOptions {
   timeoutMs?: number;
   /** The folder npm runs in; a project's .npmrc there could point it at another registry. */
   cwd?: string;
+  /** Aborts the lookup immediately when the caller no longer needs it. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -129,7 +131,11 @@ export interface LookupOptions {
  */
 export async function latestRelease(run: Runner, opts: LookupOptions = {}): Promise<string> {
   const args = ['view', 'orcacompass', 'dist-tags.latest', '--json', ...(opts.noRetries ? ['--fetch-retries=0'] : [])];
-  const runOpts = { ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}) };
+  const runOpts = {
+    ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+    ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+  };
   const result = await (Object.keys(runOpts).length > 0 ? run('npm', args, runOpts) : run('npm', args));
   if (result.error || result.code !== 0) throw new Error(result.error || result.stderr.trim() || `npm view exited with ${result.code}`);
   const latest: unknown = JSON.parse(result.stdout);

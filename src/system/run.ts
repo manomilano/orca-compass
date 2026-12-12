@@ -11,7 +11,7 @@ export interface RunResult {
 }
 
 /** Runs a command and resolves with its output. Never rejects. */
-export type Runner = (cmd: string, args: string[], opts?: { timeoutMs?: number; env?: NodeJS.ProcessEnv; cwd?: string }) => Promise<RunResult>;
+export type Runner = (cmd: string, args: string[], opts?: { timeoutMs?: number; env?: NodeJS.ProcessEnv; cwd?: string; signal?: AbortSignal }) => Promise<RunResult>;
 
 // cmd.exe has no escape for `"` inside a quoted argument, and it expands `%NAME%` even inside
 // quotes (which could leak an environment variable's value), so refuse both rather than mangle them.
@@ -47,6 +47,10 @@ export function searchPath(path = process.env.PATH, env: NodeJS.ProcessEnv = pro
 
 export const runCommand: Runner = (cmd, args, opts = {}) =>
   new Promise((resolve) => {
+    if (opts.signal?.aborted) {
+      resolve({ code: null, stdout: '', stderr: '', error: 'aborted' });
+      return;
+    }
     const timeoutMs = opts.timeoutMs ?? 15_000;
     let line: string | undefined;
     if (process.platform === 'win32') {
@@ -62,10 +66,12 @@ export const runCommand: Runner = (cmd, args, opts = {}) =>
     let error: string | undefined;
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
     const finish = (code: number | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
       resolve({ code, stdout, stderr, ...(error ? { error } : {}) });
     };
     // Windows .cmd shims (orca, cursor-agent) only run through a shell.
@@ -76,7 +82,7 @@ export const runCommand: Runner = (cmd, args, opts = {}) =>
     if (process.platform !== 'win32') env.PATH = searchPath(env.PATH, env);
     const child =
       line !== undefined ? spawn(line, { shell: true, windowsHide: true, stdio, env, cwd: opts.cwd }) : spawn(cmd, args, { stdio, env, cwd: opts.cwd });
-    const kill = () => {
+    const kill = (detach = false) => {
       if (line === undefined || child.pid === undefined) {
         child.kill();
         return;
@@ -86,14 +92,23 @@ export const runCommand: Runner = (cmd, args, opts = {}) =>
       const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
       killer.on('error', () => child.kill());
       killer.on('close', () => child.kill());
+      // On abort, issue a best-effort kill without waiting on taskkill so CLI exit stays immediate.
+      // Timeouts keep killer ref'd to guarantee the child process tree terminates before exit.
+      if (detach) killer.unref?.();
     };
-    timer = setTimeout(() => {
-      error = `timed out after ${timeoutMs} ms`;
-      kill();
+    const stop = (reason: string, detach = false) => {
+      error = reason;
+      kill(detach);
       child.stdout.destroy();
       child.stderr.destroy();
+      if (detach) child.unref?.();
       finish(null);
-    }, timeoutMs);
+    };
+    timer = setTimeout(() => stop(`timed out after ${timeoutMs} ms`), timeoutMs);
+    if (opts.signal) {
+      onAbort = () => stop('aborted', true);
+      opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
     child.on('error', (e) => {

@@ -7,8 +7,11 @@ import { holds, retryTransient, sleepSync, tryLock, unlock, type Held, type Lock
 import { runCommand, spawnDetached, type Detach, type Runner } from './system/run.js';
 import type { UpdateConfig, UpdateMode } from './types.js';
 
-// The update check: at most once per interval a detached process asks npm for the latest release and
-// records the answer in update.json in the cache folder; commands read that file and pass a notice on.
+// The update check: at most once per interval OrcaCompass asks npm for the latest release and records
+// the answer in update.json in the cache folder; commands read that file and pass a notice on. In notify
+// mode, commands that already perform async I/O (route, status, verify, refresh) run a due lookup in-process
+// in parallel and record the answer after printing output, aborting immediately and falling back to a detached
+// process if the command finishes first; fast commands and auto mode use the detached process directly.
 // The separately authorized installer uses these same state transactions.
 //
 // Every change of update.json is one short transaction under update.json.lock: the file is read again inside
@@ -44,7 +47,8 @@ const NOTIFIED_KEEP = 8;
 /** The state lock is held for a read and a rename: one held this long was left by a frozen or dead process. */
 const STATE_LOCK: LockOptions = { staleMs: 10_000, liveOwnerMaxMs: 10_000 };
 /**
- * The lookup lock is held while npm answers, at most LOOKUP_TIMEOUT_MS, and its process ends after
+ * The lookup lock is held while npm answers, at most LOOKUP_TIMEOUT_MS: by an in-process notify lookup
+ * until its command finishes (recording or aborting it), or by a detached process which ends after
  * BACKGROUND_DEADLINE_MS. A live owner is respected far longer than that: only a reused pid (another program
  * that got the same id) or a frozen process holds a lock for 30 minutes, and then it is taken over.
  */
@@ -345,13 +349,23 @@ export const RECOVERY_RETRY_MS = 10 * 60_000;
  * (it fails every time, or cannot start) is tried again by the checks that are due anyway, like a failed release.
  */
 export const RECOVERY_TRIES = 3;
+/**
+ * A notification check attempt that never recorded an answer or an error (for example, a detached process
+ * killed when an agent tool shell exited) is retried after this long instead of waiting a full interval.
+ * Longer than BACKGROUND_DEADLINE_MS so a live notification check is never overlapped.
+ */
+export const UNANSWERED_RETRY_MS = 5 * 60_000;
+
+const unansweredAttempt = (s: UpdateState): boolean =>
+  s.attempt !== undefined && (s.answerSeq ?? 0) < s.attempt.seq && (s.lastError?.seq ?? 0) < s.attempt.seq;
 
 /**
  * Whether a check is due. A last attempt in the future (the clock was set back) is due, so it cannot hold
  * checks off until the clock catches up. With `automatic`, one check is also due at the retry time of a failed
  * release and at the retry time of an install put off because the machine was busy. With `recovery` (an
  * interrupted automatic update left its journal), one is due RECOVERY_RETRY_MS after the last attempt, until
- * RECOVERY_TRIES checks have tried to finish it.
+ * RECOVERY_TRIES checks have tried to finish it. In notification mode, an attempt that recorded neither an
+ * answer nor an error is retried after UNANSWERED_RETRY_MS.
  */
 export function checkDue(state: UpdateState, now: number, intervalHours: number, automatic = false, recovery = false): boolean {
   const last = state.lastAttemptAt;
@@ -361,10 +375,14 @@ export function checkDue(state: UpdateState, now: number, intervalHours: number,
   }
   const hurried = recovery && (state.automatic?.recoveryTries ?? 0) < RECOVERY_TRIES;
   if (hurried && last !== undefined && now - last >= RECOVERY_RETRY_MS) return true;
+  if (!automatic && last !== undefined && unansweredAttempt(state) && now - last >= UNANSWERED_RETRY_MS) return true;
   return last === undefined || last > now + CLOCK_SLACK_MS || now - last >= intervalHours * HOUR;
 }
 
-const newAttempt = (s: UpdateState): Attempt => ({ id: randomBytes(8).toString('hex'), seq: (s.attempt?.seq ?? 0) + 1 });
+const newAttempt = (s: UpdateState): Attempt => ({
+  id: randomBytes(8).toString('hex'),
+  seq: Math.max(s.attempt?.seq ?? 0, s.answerSeq ?? 0, s.lastError?.seq ?? 0) + 1,
+});
 
 /**
  * Claims an attempt in one transaction: when `force` or a check is due, records a new attempt and returns it.
@@ -433,32 +451,128 @@ export type CheckResult =
 /** Another attempt with the same number replaced this one: the state was reset or rewritten meanwhile. */
 const superseded = (s: UpdateState, a: Attempt): boolean => s.attempt !== undefined && s.attempt.seq === a.seq && s.attempt.id !== a.id;
 
+type LookupOutcome = { ok: true; latest: string | null; at: number } | { ok: false; error: string; at: number };
+
+function applyAnswer(s: UpdateState, attempt: Attempt, result: LookupOutcome): UpdateState | undefined {
+  const answered = s.answerSeq ?? 0;
+  if (attempt.seq <= answered || superseded(s, attempt)) return undefined;
+  if (!result.ok) {
+    if (attempt.seq <= (s.lastError?.seq ?? 0)) return undefined;
+    return { ...s, lastError: { at: result.at, message: clipMessage(result.error), seq: attempt.seq } };
+  }
+  const { latest: _latest, lastError, ...rest } = s;
+  return {
+    ...rest,
+    ...(s.automatic?.failures?.lookup && {
+      automatic: { ...s.automatic, failures: Object.fromEntries(Object.entries(s.automatic.failures).filter(([key]) => key !== 'lookup')) },
+    }),
+    lastCheckAt: result.at, answerSeq: attempt.seq, ...(result.latest ? { latest: result.latest } : {}),
+    ...(lastError && lastError.seq > attempt.seq ? { lastError } : {}),
+  };
+}
+
 /**
  * Records an answer of attempt `seq` when no later attempt has answered: an answer never goes back to an
  * older attempt's, and an error never replaces a later answer or error. A successful answer clears older errors.
  */
-export function recordAnswer(dir: string, { id, seq }: Attempt, result: { ok: true; latest: string | null; at: number } | { ok: false; error: string; at: number }): boolean {
+export function recordAnswer(dir: string, { id, seq }: Attempt, result: LookupOutcome): boolean {
   const t = transact(dir, (s) => {
-    const answered = s.answerSeq ?? 0;
-    if (seq <= answered || superseded(s, { id, seq })) return { result: false };
-    if (!result.ok) {
-      if (seq <= (s.lastError?.seq ?? 0)) return { result: false };
-      return { next: { ...s, lastError: { at: result.at, message: clipMessage(result.error), seq } }, result: true };
-    }
-    const { latest: _latest, lastError, ...rest } = s;
-    return {
-      next: {
-        ...rest,
-        ...(s.automatic?.failures?.lookup && {
-          automatic: { ...s.automatic, failures: Object.fromEntries(Object.entries(s.automatic.failures).filter(([key]) => key !== 'lookup')) },
-        }),
-        lastCheckAt: result.at, answerSeq: seq, ...(result.latest ? { latest: result.latest } : {}),
-        ...(lastError && lastError.seq > seq ? { lastError } : {}),
-      },
-      result: true,
-    };
+    const next = applyAnswer(s, { id, seq }, result);
+    return next ? { next, result: true } : { result: false };
   }, 2_000);
   return t.ok && t.result;
+}
+
+export interface InlineCheckDeps {
+  dir: string;
+  now: () => number;
+  run: Runner;
+  lock?: Partial<LockOptions>;
+}
+
+export type InlineFinish = 'recorded' | 'skipped' | 'busy' | 'aborted';
+
+export interface InlineCheck {
+  /**
+   * Completes the in-process notification check after the command finishes. If the lookup already settled,
+   * claims the due attempt and records the result in one non-blocking transaction (when `record` is true).
+   * If still running, aborts it immediately and releases `update.lock` so the CLI never waits on exit.
+   */
+  finish: (record?: boolean) => InlineFinish;
+}
+
+/**
+ * Runs a due `notify` lookup in-process in parallel with a foreground command's own async work, under
+ * `update.lock`, without writing `update.json` until `finish()` runs after the command prints its output.
+ * This lets checks complete even in agent shells that kill detached children when the foreground exits.
+ * Never throws; returns undefined when mode is not `notify` or no check is due.
+ */
+export function startInlineCheck(mode: UpdateMode, intervalHours: number, deps: InlineCheckDeps): InlineCheck | undefined {
+  if (mode !== 'notify') return undefined;
+  const startedAt = deps.now();
+  const state = readUpdateState(deps.dir);
+  if (!checkDue(state, startedAt, intervalHours)) return undefined;
+  const held = tryLock(lookupLockPath(deps.dir), { ...LOOKUP_LOCK, ...deps.lock, waitMs: 0 });
+  if (!held) return { finish: () => 'busy' };
+
+  let lockHeld: Held | undefined = held;
+  const releaseLock = () => {
+    if (!lockHeld) return;
+    const h = lockHeld;
+    lockHeld = undefined;
+    unlock(h);
+  };
+
+  const controller = new AbortController();
+  let finished = false;
+  let settled: LookupOutcome | undefined;
+
+  void latestRelease(deps.run, { noRetries: true, timeoutMs: LOOKUP_TIMEOUT_MS, cwd: deps.dir, signal: controller.signal })
+    .then(
+      (version) => {
+        if (finished) return;
+        settled = { ok: true, latest: isStableVersion(version) ? version : null, at: deps.now() };
+      },
+      (e) => {
+        if (finished) return;
+        settled = { ok: false, error: clipMessage(e instanceof Error ? e.message : String(e)), at: deps.now() };
+      },
+    );
+
+  return {
+    finish(record = true): InlineFinish {
+      if (finished) return 'skipped';
+      finished = true;
+      try {
+        if (!settled) {
+          controller.abort();
+          return 'aborted';
+        }
+        if (!record) return 'skipped';
+        const outcome = settled;
+        const t = transact(deps.dir, (s) => {
+          const at = deps.now();
+          if (checkDue(s, at, intervalHours)) {
+            const attempt = newAttempt(s);
+            const attemptAt = startedAt <= at ? startedAt : at;
+            const claimed: UpdateState = { ...s, lastAttemptAt: attemptAt, attempt };
+            const next = applyAnswer(claimed, attempt, outcome);
+            return next ? { next, result: true } : { result: false };
+          }
+          // Another process claimed an attempt while our lookup ran, but since we still hold update.lock
+          // no other lookup is in flight: record our fresh answer for that unanswered attempt.
+          if (unansweredAttempt(s)) {
+            const next = applyAnswer(s, s.attempt!, outcome);
+            return next ? { next, result: true } : { result: false };
+          }
+          return { result: false };
+        });
+        return t.ok && t.result ? 'recorded' : 'skipped';
+      } finally {
+        releaseLock();
+      }
+    },
+  };
 }
 
 /**

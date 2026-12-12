@@ -78,6 +78,22 @@ describe('runCommand', () => {
     expect(r.error).toMatch(/timed out/);
   });
 
+  it('aborts a running command immediately on AbortSignal without waiting', async () => {
+    const ac = new AbortController();
+    const started = Date.now();
+    setTimeout(() => ac.abort(), 50);
+    const r = await runCommand(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { timeoutMs: 10_000, signal: ac.signal });
+    expect(r).toMatchObject({ code: null, error: 'aborted' });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('returns immediately when passed an already-aborted signal', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const r = await runCommand(process.execPath, ['-e', 'process.stdout.write("nope")'], { signal: ac.signal });
+    expect(r).toEqual({ code: null, stdout: '', stderr: '', error: 'aborted' });
+  });
+
   it('gives the child a closed stdin so prompts see EOF', async () => {
     const script = "process.stdin.on('end', () => process.stdout.write('eof')); process.stdin.resume()";
     const r = await runCommand(process.execPath, ['-e', script], { timeoutMs: 5_000 });

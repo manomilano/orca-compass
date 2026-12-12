@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.1
+
+- **Reliable release notices inside agent shells.** In `notify` mode, `route`,
+  `status`, `verify` and `refresh` now run a due npm release check in parallel
+  while waiting on Orca, aborting without adding wait time if the command
+  finishes first (and falling back to the detached check). This prevents agent
+  harnesses that tear down child process trees on command exit from killing the
+  lookup before it records an answer.
+- **No 24-hour lockout on interrupted lookups.** If a `notify` check was
+  claimed but died before recording an answer or error, the next command
+  retries after 5 minutes instead of waiting a full interval. Genuine lookup
+  failures still wait the full interval.
+- **Skill notice reminder.** `Route, then launch` now points directly to
+  `New releases` when `route --json` includes an `update` object.
+
 ## 0.3.0
 
 - **`verify` supports Orca 1.4.304 structured chat workers.** `verify` now

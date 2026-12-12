@@ -321,10 +321,11 @@ Metadata and model listings are read when the placement table is built (see
 
 OrcaCompass fetches the public evidence manifest and snapshot from this
 repository on GitHub without an API key. At most once per
-`update.checkIntervalHours` (24 hours by default), a background process asks
-the npm registry for the latest OrcaCompass release by running `npm view
-orcacompass dist-tags.latest`, so it uses your npm registry, proxy and
-certificate settings. The registry or mirror can see your IP address, the
+`update.checkIntervalHours` (24 hours by default), an update check (in
+parallel with `route`, `status`, `verify` or `refresh` in `notify` mode, or in
+a background process) asks the npm registry for the latest OrcaCompass release
+by running `npm view orcacompass dist-tags.latest`, so it uses your npm
+registry, proxy and certificate settings. The registry or mirror can see your IP address, the
 package name, the time and npm's user agent. With automatic installation
 enabled, the worker also requests release metadata and the candidate and
 rollback tarballs directly over HTTPS from the official npm registry. The

@@ -7,7 +7,7 @@ import { compareVersions, isNewerStable, versionParts } from '../src/semver.js';
 import type { Detach, Runner } from '../src/system/run.js';
 import {
   backgroundCheck, BACKGROUND_COMMAND, checkDue, claimAttempt, effectiveMode, LOOKUP_LOCK, NOTICE_REPEAT_MS, pendingNotice, readUpdateState, scheduleCheck,
-  statePath, UPDATE_COMMANDS, type UpdateState,
+  statePath, UNANSWERED_RETRY_MS, UPDATE_COMMANDS, type UpdateState,
 } from '../src/update.js';
 import { holds, tryLock, unlock } from '../src/system/filelock.js';
 import { configPath } from '../src/paths.js';
@@ -154,9 +154,21 @@ describe('checkDue', () => {
     [{ lastAttemptAt: NOW - 47 * HOUR }, NOW, false],
     // The clock was set back: the stored attempt is in the future.
     [{ lastAttemptAt: NOW + HOUR }, NOW, true],
+    // An unanswered attempt (e.g. detached child killed by an agent shell) retries after UNANSWERED_RETRY_MS, not 24h.
+    [{ lastAttemptAt: NOW - (UNANSWERED_RETRY_MS - 1), attempt: { id: 'aa', seq: 3 }, answerSeq: 2 }, NOW, false],
+    [{ lastAttemptAt: NOW - UNANSWERED_RETRY_MS, attempt: { id: 'aa', seq: 3 }, answerSeq: 2 }, NOW, true],
+    // An answered or failed attempt still waits the full interval.
+    [{ lastAttemptAt: NOW - HOUR, attempt: { id: 'aa', seq: 3 }, answerSeq: 3 }, NOW, false],
+    [{ lastAttemptAt: NOW - HOUR, attempt: { id: 'aa', seq: 3 }, lastError: { at: NOW - HOUR + 1000, message: 'offline', seq: 3 } }, NOW, false],
   ])('%j at the given time with 24h → due %s (48h interval in one case)', (s, now, due) => {
     const interval = s.lastAttemptAt === NOW - 47 * HOUR ? 48 : 24;
     expect(checkDue(s, now, interval)).toBe(due);
+  });
+
+  it('does not hurry unanswered attempts in automatic mode', () => {
+    const s: UpdateState = { lastAttemptAt: NOW - HOUR, attempt: { id: 'aa', seq: 3 }, answerSeq: 2 };
+    expect(checkDue(s, NOW, 24, true)).toBe(false);
+    expect(checkDue(s, NOW, 24, false)).toBe(true);
   });
 });
 
@@ -196,23 +208,117 @@ describe('scheduleCheck', () => {
 // --- the hook in main ----------------------------------------------------------------------
 
 describe('the check after a command', () => {
-  it('starts one detached check when due, then none until the interval has passed', async () => {
-    const { deps, spawned, npmCalls } = updateDeps();
+  it('completes a due notify lookup in-process during route and status without spawning a detached child, then waits the interval', async () => {
+    const { deps, spawned, npmCalls } = updateDeps({ latest: '0.2.8' });
     expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
-    const id = state().attempt?.id;
-    expect(spawned).toEqual([{
-      cmd: process.execPath, args: [expect.stringMatching(/cli\.(ts|js)$/), BACKGROUND_COMMAND, '--cache-dir', cache, '--attempt', id, '--seq', '1'], cwd: cache,
-    }]);
-    // The foreground never asks npm.
-    expect(npmCalls).toEqual([]);
-    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST });
+    expect(spawned).toEqual([]);
+    expect(npmCalls).toEqual([{ args: ['view', 'orcacompass', 'dist-tags.latest', '--json', '--fetch-retries=0'], cwd: cache, timeoutMs: 20_000 }]);
+    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST, lastCheckAt: NOW, answerSeq: 1, latest: '0.2.8' });
+    expect(existsSync(join(cache, 'update.lock'))).toBe(false);
 
     for (const now of [NOW + HOUR, NOW + 23 * HOUR]) {
       expect(await run(['status', '--json'], { ...deps, now })).toBe(0);
     }
-    expect(spawned).toHaveLength(1);
+    expect(npmCalls).toHaveLength(1);
+    expect(spawned).toEqual([]);
     expect(await run(['status', '--json'], { ...deps, now: NOW + 24 * HOUR })).toBe(0);
+    expect(npmCalls).toHaveLength(2);
+    expect(spawned).toEqual([]);
+    expect(state()).toMatchObject({ lastAttemptAt: NOW + 24 * HOUR, lastCheckAt: NOW + 24 * HOUR, answerSeq: 2, latest: '0.2.8' });
+  });
+
+  it('starts one detached check after fast commands when due, then none until the interval has passed once answered', async () => {
+    const { deps, spawned, npmCalls } = updateDeps();
+    expect(await run(['rejected'], deps)).toBe(0);
+    const id = state().attempt?.id;
+    expect(spawned).toEqual([{
+      cmd: process.execPath, args: [expect.stringMatching(/cli\.(ts|js)$/), BACKGROUND_COMMAND, '--cache-dir', cache, '--attempt', id, '--seq', '1'], cwd: cache,
+    }]);
+    expect(npmCalls).toEqual([]);
+    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST });
+    expect(await run(background(spawned[0]!), { ...deps, now: NOW + 500 })).toBe(0);
+
+    for (const now of [NOW + HOUR, NOW + 23 * HOUR]) {
+      expect(await run(['rejected'], { ...deps, now })).toBe(0);
+    }
+    expect(spawned).toHaveLength(1);
+    expect(await run(['rejected'], { ...deps, now: NOW + 24 * HOUR })).toBe(0);
     expect(spawned).toHaveLength(2);
+  });
+
+  it('aborts a slow/hanging in-process lookup immediately when route finishes, cleans up update.lock, and falls back to detached spawn', async () => {
+    let seenSignal: AbortSignal | undefined;
+    const hanging: Runner = (_cmd, _args, opts) => {
+      seenSignal = opts?.signal;
+      return new Promise(() => {});
+    };
+    const { deps, spawned } = updateDeps({ npm: hanging });
+    const started = Date.now();
+    expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(JSON.parse(out()).status).toBe('ok');
+    expect(seenSignal?.aborted).toBe(true);
+    expect(existsSync(join(cache, 'update.lock'))).toBe(false);
+    expect(spawned).toHaveLength(1);
+    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST });
+  });
+
+  it('never breaks route output or exit code when the in-process lookup fails, and waits the full interval', async () => {
+    const { deps, spawned } = updateDeps({ npm: async () => ({ code: 1, stdout: '', stderr: 'npm ERR! network ECONNREFUSED' }) });
+    expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
+    const doc = JSON.parse(out());
+    expect(doc.status).toBe('ok');
+    expect(stderr).toEqual([]);
+    expect(spawned).toEqual([]);
+    expect(state()).toEqual({ lastAttemptAt: NOW, attempt: FIRST, lastError: { at: NOW, message: 'npm ERR! network ECONNREFUSED', seq: 1 } });
+
+    // A failed lookup still waits a full interval.
+    expect(await run(['route', '--tier', 'daily', '--json'], { ...deps, now: NOW + 23 * HOUR })).toBe(0);
+    expect(state().attempt?.seq).toBe(1);
+    expect(await run(['route', '--tier', 'daily', '--json'], { ...deps, now: NOW + 24 * HOUR })).toBe(0);
+    expect(state().attempt?.seq).toBe(2);
+  });
+
+  it('recovers from an unanswered/killed attempt after UNANSWERED_RETRY_MS without stampeding', async () => {
+    writeState({ lastAttemptAt: NOW, attempt: { id: '47e51e8d98012ffb', seq: 3 }, answerSeq: 2, latest: '0.2.9' });
+    const { deps, spawned, npmCalls } = updateDeps({ latest: '0.3.0' });
+    // Before the cooldown passes, no retry runs (prevents stampedes and overlapping a live background check).
+    expect(await run(['status', '--json'], { ...deps, now: NOW + UNANSWERED_RETRY_MS - 1 })).toBe(0);
+    expect(npmCalls).toEqual([]);
+    expect(spawned).toEqual([]);
+
+    // Once the cooldown passes, the next command recovers and records answerSeq/latest cleanly.
+    expect(await run(['status', '--json'], { ...deps, now: NOW + UNANSWERED_RETRY_MS })).toBe(0);
+    expect(npmCalls).toHaveLength(1);
+    expect(spawned).toEqual([]);
+    expect(state()).toMatchObject({
+      lastAttemptAt: NOW + UNANSWERED_RETRY_MS,
+      attempt: { seq: 4 },
+      lastCheckAt: NOW + UNANSWERED_RETRY_MS,
+      answerSeq: 4,
+      latest: '0.3.0',
+    });
+  });
+
+  it('records an inline lookup answer for an unanswered attempt claimed concurrently while update.lock was held', async () => {
+    let claimedWhileRunning: { id: string; seq: number } | undefined;
+    const npm: Runner = async () => {
+      // Simulate another command (e.g. `rejected`) claiming an attempt while this inline lookup holds update.lock.
+      claimedWhileRunning = claimAttempt(cache, 24, () => NOW + 100);
+      return { code: 0, stdout: '"0.3.0"', stderr: '' };
+    };
+    const { deps, spawned } = updateDeps({ npm });
+    expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
+    expect(claimedWhileRunning).toEqual(FIRST);
+    expect(spawned).toEqual([]);
+    expect(state()).toEqual({
+      lastAttemptAt: NOW + 100,
+      attempt: claimedWhileRunning,
+      lastCheckAt: NOW,
+      answerSeq: 1,
+      latest: '0.3.0',
+    });
+    expect(existsSync(join(cache, 'update.lock'))).toBe(false);
   });
 
   it('waits a full interval after a failed check, not until the next command', async () => {
@@ -234,6 +340,7 @@ describe('the check after a command', () => {
     expect(await run(['rejected'], deps)).toBe(0);
     expect(spawned).toHaveLength(1);
     expect(state().lastAttemptAt).toBe(NOW);
+    expect(await run(background(spawned[0]!), { ...deps, now: NOW + 500 })).toBe(0);
     expect(await run(['rejected'], { ...deps, now: NOW + HOUR })).toBe(0);
     expect(spawned).toHaveLength(1);
   });
@@ -270,26 +377,29 @@ describe('the check after a command', () => {
   ])('starts no check, writes no state and shows no notice with %j', async (env) => {
     writeState({ lastAttemptAt: NOW - 48 * HOUR, lastCheckAt: NOW - 48 * HOUR, latest: '9.0.0' });
     const before = readFileSync(statePath(cache), 'utf8');
-    const { deps, spawned } = updateDeps({ env });
+    const { deps, spawned, npmCalls } = updateDeps({ env });
     expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
     expect(JSON.parse(out())).not.toHaveProperty('update');
     expect(await run(['route', '--tier', 'daily'], deps)).toBe(0);
     expect(stderr.join('\n')).not.toMatch(/^update:/m);
     expect(spawned).toEqual([]);
+    expect(npmCalls).toEqual([]);
     expect(readFileSync(statePath(cache), 'utf8')).toBe(before);
     expect(await run(['status', '--json'], deps)).toBe(0);
+    expect(npmCalls).toEqual([]);
     expect(JSON.parse(out()).update).toMatchObject({ mode: 'off', source: 'environment', variable: Object.keys(env)[0], latest: '9.0.0', available: true });
   });
 
   it('starts no check, writes no state and shows no notice with mode off in the config', async () => {
     writeFileSync(configPath(), JSON.stringify({ update: { mode: 'off' } }));
     writeState({ lastCheckAt: NOW - 48 * HOUR, latest: '9.0.0' });
-    const { deps, spawned } = updateDeps();
+    const { deps, spawned, npmCalls } = updateDeps();
     expect(await run(['route', '--tier', 'daily', '--json'], deps)).toBe(0);
     expect(JSON.parse(out())).not.toHaveProperty('update');
     expect(await run(['setup', '--json'], deps)).toBe(0);
     expect(JSON.parse(out())).not.toHaveProperty('update');
     expect(spawned).toEqual([]);
+    expect(npmCalls).toEqual([]);
     expect(rawState()).toEqual({ lastCheckAt: NOW - 48 * HOUR, latest: '9.0.0' });
   });
 
