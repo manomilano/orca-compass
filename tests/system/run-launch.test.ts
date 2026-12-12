@@ -39,13 +39,31 @@ describe('Windows launch options', () => {
     expect(options).toMatchObject({ shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   });
 
-  it('hides taskkill when a background command times out', async () => {
-    spawn.mockReturnValueOnce(child()).mockReturnValueOnce(child());
+  it('hides taskkill and keeps child and taskkill ref\'d when a background command times out', async () => {
+    const c = Object.assign(child(), { unref: vi.fn() });
+    const k = Object.assign(child(), { unref: vi.fn() });
+    spawn.mockReturnValueOnce(c).mockReturnValueOnce(k);
     const r = await runCommand('agy', ['models'], { timeoutMs: 1 });
     expect(r.error).toMatch(/timed out/);
     expect(spawn.mock.calls[1][0]).toBe('taskkill');
     expect(spawn.mock.calls[1][1]).toEqual(['/T', '/F', '/PID', '4242']);
     expect(spawn.mock.calls[1][2]).toMatchObject({ windowsHide: true, stdio: 'ignore' });
+    expect(c.unref).not.toHaveBeenCalled();
+    expect(k.unref).not.toHaveBeenCalled();
+  });
+
+  it('issues a best-effort kill and unrefs child and taskkill without waiting on abort so exit stays immediate', async () => {
+    const c = Object.assign(child(), { unref: vi.fn() });
+    const k = Object.assign(child(), { unref: vi.fn() });
+    spawn.mockReturnValueOnce(c).mockReturnValueOnce(k);
+    const ac = new AbortController();
+    const run = runCommand('npm', ['view', 'orcacompass'], { timeoutMs: 20_000, signal: ac.signal });
+    ac.abort();
+    const r = await run;
+    expect(r).toEqual({ code: null, stdout: '', stderr: '', error: 'aborted' });
+    expect(spawn.mock.calls[1][0]).toBe('taskkill');
+    expect(c.unref).toHaveBeenCalledOnce();
+    expect(k.unref).toHaveBeenCalledOnce();
   });
 
   it('adds extra environment variables to the inherited environment', async () => {

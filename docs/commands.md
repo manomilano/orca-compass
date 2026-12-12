@@ -696,15 +696,28 @@ points at a prerelease.
 
 ### The update check
 
-After a command has printed its output, OrcaCompass reads `update.json` in the
-cache folder. When the [update mode](configuration.md#updates) is not `off`
-and `update.checkIntervalHours` (24 by default) have passed since the last
-attempt, it claims the attempt and starts a background process that runs
+When the [update mode](configuration.md#updates) is not `off` and
+`update.checkIntervalHours` (24 by default) have passed since the last
+attempt, OrcaCompass checks npm for the latest release by running
 `npm view orcacompass dist-tags.latest --json --fetch-retries=0` in the cache
-folder, killed after 20 seconds, and records the answer. The command itself
-neither waits for it nor contacts the network. A failed lookup still counts as
-the attempt: the next one is a full interval later. `install`, `update`,
-`auto-update`, `uninstall`, `--help` and `--version` start no check.
+folder, killed after 20 seconds, and records the answer in `update.json`:
+
+- In `notify` mode, commands that already spend time talking to Orca or
+  fetching metadata (`route`, `status`, `verify`, `refresh`) run a due lookup
+  in parallel while the command works, so checks still finish in agent shells
+  that terminate detached child processes when the foreground command exits.
+  The answer is saved only after the command prints its output. If the command
+  finishes before npm answers, the in-process lookup is aborted immediately
+  with zero added wait and falls back to a detached background process.
+- Fast commands and `auto` mode claim the attempt after printing output and
+  start a detached background process.
+- The command never waits for npm and never fails over an update check. A
+  failed lookup still counts as the attempt: the next one is a full interval
+  later. In `notify` mode, an unanswered attempt that recorded neither an
+  answer nor an error (for example, a detached child killed on shell exit)
+  retries after 5 minutes instead of waiting a full interval. `install`,
+  `update`, `auto-update`, `uninstall`, `--help` and `--version` start no
+  check.
 
 The cache folder is resolved to an absolute path once, by the command, and
 given to the background process, which uses that folder for its state, its

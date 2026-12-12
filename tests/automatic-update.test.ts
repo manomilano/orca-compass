@@ -29,7 +29,7 @@ const invoke = (args: string[], deps: MainDeps = {}) => {
   const out: string[] = [], err: string[] = [];
   return main(args, { out: s => out.push(s), err: s => err.push(s) }, {
     ...deps, install: { packageRoot: root, run: async () => { throw Error('unexpected manual npm'); }, interactive: async () => { throw Error('unexpected interactive installer'); }, ...deps.install },
-    update: { version: old, automatic: fx, env: {}, spawn: () => true, ...deps.update },
+    update: { version: old, automatic: fx, env: {}, spawn: () => true, run: async () => ({ code: 0, stdout: JSON.stringify(old), stderr: '' }), ...deps.update },
   }).then(code => ({ code, out: out.join('\n'), err: err.join('\n') }));
 };
 beforeEach(() => {

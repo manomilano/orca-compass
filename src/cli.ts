@@ -37,7 +37,7 @@ import { readRejections, recordRejection, writeRejections } from './routing/reje
 import { install, update, uninstall, type InstallDeps } from './install.js';
 import {
   availableUpdate, BACKGROUND_COMMAND, BACKGROUND_DEADLINE_MS, backgroundCheck, checkNow, claimNotice, effectiveMode, noticeLine, noticeMessage, observedVersion, pendingNotice,
-  readUpdateState, scheduleCheck, transact, UPDATE_COMMANDS, updateEffects, type AutoResult, type UpdateNotice,
+  readUpdateState, scheduleCheck, startInlineCheck, transact, UPDATE_COMMANDS, updateEffects, type AutoResult, type InlineCheck, type UpdateNotice,
 } from './update.js';
 import { UPDATE_MODES, type UpdateMode } from './types.js';
 import { VERSION } from './version.js';
@@ -124,6 +124,8 @@ class UsageError extends Error {}
 
 /** The config each command last read, by its IO, so the update check after it need not read it again. */
 const configsRead = new WeakMap<IO, Config>();
+/** An in-process notify lookup running in parallel with an async command, settled or aborted when it ends. */
+const inlineChecks = new WeakMap<IO, InlineCheck>();
 
 function readConfig(io: IO): Config {
   const config = loadConfig(undefined, (m) => io.err(`warning: ${m}`));
@@ -140,10 +142,17 @@ const COMMANDS = new Set([
 /** Runs one command and returns the exit code: 0 answered, 1 usage error, 2 config error. */
 export async function main(argv: string[], io: IO, deps: MainDeps = {}): Promise<number> {
   configsRead.delete(io);
-  const code = await runMain(argv, io, deps);
-  const command = argv[0];
-  if (command !== undefined && COMMANDS.has(command) && !NO_CHECK_AFTER.has(command)) afterCommand(io, deps);
-  return code;
+  inlineChecks.delete(io);
+  try {
+    const code = await runMain(argv, io, deps);
+    const command = argv[0];
+    if (command !== undefined && COMMANDS.has(command) && !NO_CHECK_AFTER.has(command)) afterCommand(io, deps);
+    return code;
+  } finally {
+    const inline = inlineChecks.get(io);
+    inlineChecks.delete(io);
+    try { inline?.finish(false); } catch { /* never reaches the command */ }
+  }
 }
 
 async function runMain(argv: string[], io: IO, deps: MainDeps): Promise<number> {
@@ -266,6 +275,7 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   };
 
   const config = readConfig(io);
+  startInlineUpdate(io, config, deps);
   const dir = deps.cacheDir ?? cacheDir();
   const gathered = await gather(config, deps);
   const { env } = gathered;
@@ -376,6 +386,7 @@ async function verifyCommand(args: string[], io: IO, deps: MainDeps): Promise<nu
   const wait = v.wait === undefined ? 60 : Number(v.wait);
   if (!Number.isFinite(wait) || wait < 0 || wait > 60) throw new UsageError(`--wait must be between 0 and 60 seconds (got "${v.wait}")`);
   const config = readConfig(io);
+  startInlineUpdate(io, config, deps);
   const clock = deps.clock ?? Date.now;
   const verdict = await verifyWorker(v.dispatch, {
     run: deps.run ?? runCommand,
@@ -819,6 +830,7 @@ function useText(use: UseOption[]): string | undefined {
 async function statusCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
   const v = parse(args, { json: { type: 'boolean' } });
   const config = readConfig(io);
+  startInlineUpdate(io, config, deps);
   const gathered = await gather(config, deps);
   const s = buildStatus(gathered, config);
   const behind = evidenceBehindWarning(s.evidence.generatedAt, deps);
@@ -1078,6 +1090,7 @@ function showBans(banModels: string[], env: Environment, json: boolean, wrote: b
 async function refreshCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
   const v = parse(args, { json: { type: 'boolean' } });
   const config = readConfig(io);
+  startInlineUpdate(io, config, deps);
   const { table, saveError } = await loadPlacements(config, { ...deps, refresh: true });
   const c = table.sources.evidence;
   const at = (t: number) => new Date(t).toISOString();
@@ -1336,11 +1349,34 @@ const currentVersion = (deps: MainDeps): string => deps.update?.version ?? VERSI
 const updateLock = (deps: MainDeps): Partial<LockOptions> => (deps.update?.alive ? { alive: deps.update.alive } : {});
 
 /**
- * Runs after a command's output: starts the background check when one is due. Never fails the command or
- * changes its exit code; a config that cannot be read means no check.
+ * Starts a due `notify` lookup in parallel with a command that already spends time talking to Orca or
+ * fetching metadata, so checks complete even in agent shells that kill detached children on exit.
+ */
+function startInlineUpdate(io: IO, config: Config, deps: MainDeps): void {
+  try {
+    const mode = effectiveMode(config.update, updateEnv(deps)).mode;
+    const check = startInlineCheck(mode, config.update.checkIntervalHours, {
+      dir: updateDir(deps),
+      now: updateClock(deps),
+      run: deps.update?.run ?? updateEffects.run,
+      lock: updateLock(deps),
+    });
+    if (check) inlineChecks.set(io, check);
+  } catch {
+    // Nothing about the update check may reach the command.
+  }
+}
+
+/**
+ * Runs after a command's output: records an in-process lookup that already finished, or starts the
+ * background check when one is due. Never fails the command or changes its exit code; a config that cannot
+ * be read means no check.
  */
 function afterCommand(io: IO, deps: MainDeps): void {
+  const inline = inlineChecks.get(io);
+  inlineChecks.delete(io);
   try {
+    if (inline && inline.finish(true) !== 'aborted') return;
     const settings = (configsRead.get(io) ?? loadConfig()).update;
     const mode = effectiveMode(settings, updateEnv(deps)).mode;
     const fx = deps.update?.automatic ?? autoEffects;

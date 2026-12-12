@@ -62,18 +62,18 @@ interface Machine {
 }
 
 /** The fake machine with the update check injected: spawns are recorded, npm answers `latest`. */
-function machine(update: { env?: NodeJS.ProcessEnv; spawn?: Detach; npm?: Runner; alive?: (pid: number) => boolean } = {}): Machine {
+function machine(update: { env?: NodeJS.ProcessEnv; spawn?: Detach; npm?: Runner; latest?: string; alive?: (pid: number) => boolean } = {}): Machine {
   const m: Machine = { deps: {} as MainDeps, spawned: [], lookups: 0 };
   const npm: Runner = update.npm ?? (async () => {
     m.lookups++;
-    return { code: 0, stdout: '"9.9.9"', stderr: '' };
+    return { code: 0, stdout: JSON.stringify(update.latest ?? '9.9.9'), stderr: '' };
   });
   const spawn: Detach = update.spawn ?? ((_cmd, args) => (m.spawned.push(args), true));
   // `verify` polls until its wait is over: the clock moves only when it sleeps, the same in every scenario.
   let elapsed = 0;
   m.deps = {
     ...fakeDeps, run: orca, sleep: async (ms) => { elapsed += ms; }, clock: () => NOW + elapsed,
-    update: { env: update.env ?? {}, spawn, run: npm, version: CURRENT, alive: update.alive ?? (() => false) },
+    update: { env: update.env ?? {}, spawn, run: npm, version: CURRENT, alive: update.alive ?? ((pid) => pid === process.pid) },
   };
   return m;
 }
@@ -96,7 +96,7 @@ function prepare(s: Scenario): Machine {
   if (s === 'auto') consent(cache, true, autoEffects);
   const latest = s === 'auto' || s === 'notify, newer known' ? '9.9.9' : CURRENT;
   writeFileSync(statePath(cache), JSON.stringify({ lastAttemptAt: NOW - 48 * HOUR, lastCheckAt: NOW - 48 * HOUR, latest }));
-  return machine();
+  return machine({ latest });
 }
 
 interface Result { code: number; stdout: string; stderr: string[] }
@@ -155,7 +155,8 @@ describe('the update check does not change routing, verifying, releasing or stat
         ? { global: 'orcacompass install --global --yes --skill-only', project: 'orcacompass install --yes --skill-only' }
         : { global: 'orcacompass update --global --yes', project: 'orcacompass update --yes' });
     } else expect(notice).toBeUndefined();
-    expect(m.lookups).toBe(0);
+    expect(m.lookups).toBe(1);
+    expect(m.spawned).toEqual([]);
   });
 
   it('claims release and Skill notices together and throttles the pair across text and JSON', async () => {
@@ -184,8 +185,9 @@ describe('the update check does not change routing, verifying, releasing or stat
       expect(effects.node).not.toHaveBeenCalled();
       expect(effects.sleep).not.toHaveBeenCalled();
       expect(effects.download).not.toHaveBeenCalled();
-      expect(m.lookups).toBe(0);
+      expect(m.lookups).toBe(s === 'off' || s === 'auto' ? 0 : 1);
       if (s === 'auto') expect(m.spawned[0]).toContain('--automatic');
+      else expect(m.spawned).toEqual([]);
     }
 
     const base = results.off;
@@ -328,7 +330,7 @@ describe('the reservation ledger is untouched by the update check', () => {
     expect((await run(['update', '--check', '--json'], m.deps)).code).toBe(0);
     expect((await run(['update-mode', 'off'], m.deps)).code).toBe(0);
     expect((await run(['update-mode', 'notify', '--json'], { ...m.deps, now: NOW + 48 * HOUR })).code).toBe(0);
-    expect(m.lookups).toBe(2);
+    expect(m.lookups).toBe(3);
     expect(ledgerFiles()).toEqual(before);
 
     const verified = await run(['verify', '--dispatch', 'ctx_1', '--reservation', id, '--json'], m.deps);
@@ -380,6 +382,10 @@ describe('concurrent commands', () => {
     const backgrounds: Promise<number>[] = [];
     m.deps = {
       ...m.deps,
+      run: async (...args) => {
+        await new Promise((resolve) => setTimeout(resolve, 35));
+        return orca(...args);
+      },
       update: {
         ...m.deps.update,
         spawn: (_cmd, args) => {
@@ -402,8 +408,8 @@ describe('concurrent commands', () => {
     expect(new Set(ids).size).toBe(6);
     const ledger = JSON.parse(readFileSync(join(cache, 'reservations.json'), 'utf8'));
     expect(ledger.reservations.map((r: { id: string }) => r.id).sort()).toEqual([...ids].sort());
-    // All six found the check due; exactly one claimed it, started the process and looked up.
-    expect(m.spawned).toHaveLength(1);
+    // All six found the check due; exactly one took update.lock and ran the lookup in-process.
+    expect(m.spawned).toEqual([]);
     expect(m.lookups).toBe(1);
   });
 
