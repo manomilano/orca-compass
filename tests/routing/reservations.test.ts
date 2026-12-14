@@ -878,6 +878,28 @@ describe('final audit: stored snapshots', () => {
     expect(syncReservations(failedFetch('A'), NOW + 4 * MIN, config, dir).usage.claude).toMatchObject({ status: 'unknown', pools: {}, error: 'Claude usage fetch failed' });
   });
 
+  it('forgets the stored Antigravity snapshot once the account has no quota (pay as you go), instead of letting it stand in', () => {
+    const G = 'Gemini Models';
+    const window = (name: string, kind: 'session' | 'long', usedPercent: number) =>
+      ({ name, kind, usedPercent, windowMinutes: kind === 'session' ? 300 : 10080, resetsAt: NOW + 3 * 3_600_000, group: G });
+    // The account on a quota plan: a stored snapshot of its Gemini group, the weekly window full.
+    const quota: Record<string, AgentUsage> = { antigravity: { agent: 'antigravity', status: 'ok', updatedAt: NOW, account: 'G', scope: 'scope-G', pools: {
+      'bucket:Gemini Models 5h': window('bucket:Gemini Models 5h', 'session', 10),
+      'bucket:Gemini Models': window('bucket:Gemini Models', 'long', 100),
+    } } };
+    syncReservations(quota, NOW, config, dir);
+    expect(readLedger(dir).snapshots.antigravity).toMatchObject({ account: 'G' });
+    // The same account moved to pay-as-you-go billing: Orca reads no quota for it.
+    const noQuota: Record<string, AgentUsage> = { antigravity: {
+      agent: 'antigravity', status: 'unknown', pools: {}, account: 'G', scope: 'scope-G', noQuota: true,
+      error: 'Antigravity usage is not available. agy reported no quota for this account.',
+    } };
+    const usage = syncReservations(noQuota, NOW + MIN, config, dir).usage.antigravity;
+    expect(usage).toMatchObject({ status: 'unknown', pools: {}, noQuota: true });
+    expect(usage).not.toHaveProperty('standIn');
+    expect(readLedger(dir).snapshots).toEqual({});
+  });
+
   it('ignores a reading of the previous account that is older than the stored snapshot', () => {
     syncReservations(claudeAs('B', { updatedAt: NOW + 5 * MIN, pools: poolsAt(99) }), NOW + 5 * MIN, config, dir);
     // A process that read account A (2% used) before the switch to B was stored, and commits only now.

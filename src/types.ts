@@ -106,6 +106,11 @@ export interface AgentUsage {
   standIn?: true;
   /** Set when Orca itself could not be read (not running, CLI error), as opposed to Orca reporting no usage. */
   unreachable?: true;
+  /**
+   * Set when the account is signed in but has no quota to report (Antigravity on Google Cloud pay-as-you-go
+   * billing). The status is `unknown` and no stored snapshot of the account stands in for it.
+   */
+  noQuota?: true;
 }
 
 export type Launch =

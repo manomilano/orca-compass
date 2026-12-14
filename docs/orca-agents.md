@@ -116,7 +116,9 @@ Source: `src/routing/environment.ts` and `src/placements/agents/*.ts`, `src/rout
 5. **Skip the agent** when it is turned off in Orca's Settings → Agents
    (`disabledTuiAgents`, read-only from Orca's profile state,
    `src/routing/orca-settings.ts`), when Orca reports it `unavailable`, or when
-   it is signed out.
+   it is signed out. A signed-in Antigravity account with no quota, which Orca
+   reports `unavailable` with `failureKind: usage-unavailable`, is read as
+   unknown usage instead and stays eligible.
 6. **Skip models the agent refused** at an earlier launch (`orcacompass verify`
    saves them for `rejectionTtlHours`, 1 hour by default).
 7. **Build `launchArgs`** (`resolve` in `src/routing/router.ts`):

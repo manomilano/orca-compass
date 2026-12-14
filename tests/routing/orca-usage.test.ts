@@ -166,6 +166,28 @@ describe('readOrcaUsage', () => {
     expect(usage.muse).toEqual({ agent: 'muse', status: 'unknown', pools: {}, scope: SCOPE, account: ACCOUNT, error: 'Orca reports no usage for muse' });
   });
 
+  it('reads a signed-in Antigravity account with no quota (pay as you go) as unknown, not unavailable', async () => {
+    const data = fixture();
+    Object.assign(data.result.rateLimits.antigravity, {
+      error: 'Antigravity usage is not available. agy reported no quota for this account.',
+      usageMetadata: { source: 'cli', attemptedSources: ['cli'], failureKind: 'usage-unavailable' },
+    });
+    const usage = await readOrcaUsage(fake(JSON.stringify(data)));
+    expect(usage.antigravity).toMatchObject({ status: 'unknown', pools: {}, noQuota: true, account: ACCOUNT, error: expect.stringMatching(/no quota/) });
+    // A missing CLI, a sign-out or no failure kind still excludes Antigravity.
+    for (const failureKind of ['cli-unavailable', 'missing-credentials', undefined]) {
+      data.result.rateLimits.antigravity.usageMetadata = { source: 'cli', failureKind };
+      const reading = (await readOrcaUsage(fake(JSON.stringify(data)))).antigravity;
+      expect(reading.status).toBe('unavailable');
+      expect(reading).not.toHaveProperty('noQuota');
+    }
+    // Other agents keep reading `unavailable` as before, whatever the failure kind.
+    data.result.rateLimits.grok.usageMetadata = { failureKind: 'usage-unavailable' };
+    const grok = (await readOrcaUsage(fake(JSON.stringify(data)))).grok;
+    expect(grok.status).toBe('unavailable');
+    expect(grok).not.toHaveProperty('noQuota');
+  });
+
   it('skips null pools for every provider', async () => {
     const data = fixture();
     Object.assign(data.result.rateLimits.claude, { session: null, weekly: null, fableWeekly: null });

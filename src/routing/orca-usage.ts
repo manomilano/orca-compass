@@ -160,10 +160,15 @@ function readAgent(agent: AgentId, rateLimits: Record<string, unknown>, account:
   // so they are marked retained. Anything else is unknown: a low-confidence candidate, never 0% used. An
   // 'error' with no window left to keep is such an unknown, with the account it was read for: a failed fetch,
   // not a sign-out, so the ledger lets its last valid snapshot of that account stand in (see `mergeReading`).
+  // Orca also reports 'unavailable' for a signed-in Antigravity account that `agy` reports no quota for (Google
+  // Cloud pay-as-you-go billing), marked `failureKind: 'usage-unavailable'`; a sign-out or a missing CLI carries
+  // another kind. That account is usable and has no usage window: unknown, flagged `noQuota`.
+  const metadata = record(source.usageMetadata);
+  const noQuota = agent === 'antigravity' && source.status === 'unavailable' && metadata.failureKind === 'usage-unavailable';
   const kept = source.status === 'error' && Object.keys(pools).length > 0;
-  const status = source.status === 'ok' || kept ? 'ok' : source.status === 'unavailable' ? 'unavailable' : 'unknown';
+  const status = source.status === 'ok' || kept ? 'ok' : source.status === 'unavailable' && !noQuota ? 'unavailable' : 'unknown';
   const plan = text(source.planType);
-  const from = text(record(source.usageMetadata).source);
+  const from = text(metadata.source);
   return {
     agent,
     status,
@@ -174,6 +179,7 @@ function readAgent(agent: AgentId, rateLimits: Record<string, unknown>, account:
     ...(from ? { source: from } : {}),
     ...(isNumber(source.updatedAt) ? { updatedAt: source.updatedAt } : {}),
     ...(kept ? { retained: true as const } : {}),
+    ...(noQuota ? { noQuota: true as const } : {}),
     ...(status !== 'ok' || kept
       ? { error: text(source.error) ?? (rateLimits[agent] ? `Orca usage ${source.status ?? 'status missing'}` : `Orca reports no usage for ${agent}`) }
       : {}),
