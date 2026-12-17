@@ -12,7 +12,8 @@ models; availability varies by account and agent version.
 
 An agent is a coding CLI that Orca can launch as a worker. OrcaCompass considers
 it only when its CLI is installed, Orca treats it as enabled and does not report
-it as `unavailable`, and your `orcacompass agents disable` or `agents only`
+it as `unavailable` (a signed-in Antigravity account with no quota is the
+exception; see below), and your `orcacompass agents disable` or `agents only`
 settings allow it. The options therefore differ per user.
 `orcacompass agents` shows each agent's verdict and the reason.
 
@@ -127,7 +128,7 @@ for example, `claude-opus-4-6-thinking` is classified as `claude-opus-4-6`.
 When Orca reports Antigravity quota groups, Gemini and Claude/GPT pools are evaluated separately.
 
 ::: tip Antigravity usage needs a current Orca
-Orca **v1.4.280** to v1.4.286 have no Antigravity usage meter (`stablyai/orca#50137`). v1.4.287 brought it back switched off, and from **v1.4.288** it is on by default: Orca reads it while you are signed in to Antigravity and its item is shown in the status bar. Use Orca 1.4.288 or newer. If Orca reports no Antigravity usage, the models stay discovered and selectable (`prefer`, `--agent antigravity`, or the low-confidence fallback), but they are routed without quota or reservation calculations.
+Orca **v1.4.280** to v1.4.286 have no Antigravity usage meter (`stablyai/orca#50137`). v1.4.287 brought it back switched off, and from **v1.4.288** it is on by default: Orca reads it while you are signed in to Antigravity and its item is shown in the status bar. Use Orca 1.4.288 or newer. If Orca reports no Antigravity usage, the models stay discovered and selectable (`prefer`, `--agent antigravity`, or the low-confidence fallback), but they are routed without quota or reservation calculations. The same applies to an account with no quota at all, such as one billed through a Google Cloud project on pay-as-you-go: Orca reports it `unavailable` with `failureKind: usage-unavailable`, and OrcaCompass reads that as unknown usage, not as a sign-out.
 :::
 
 ## Your preferences and bans

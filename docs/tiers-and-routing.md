@@ -181,7 +181,8 @@ on the day it appears.
 1. **Agents.** An agent is left out, and listed under `skipped`, when the
    config excludes it (`denyAgents`, `allowAgents`), the request excludes it
    (`--agent`, `--exclude-agent`), it is switched off in Orca, Orca reports
-   its usage as unavailable, it is not installed, it is signed out, or it has
+   its usage as unavailable (apart from a signed-in Antigravity account with
+   no quota, which routes as unknown usage), it is not installed, it is signed out, or it has
    no models. Agents in `lastResortAgents` (OpenCode by default) are held back
    unless named with `--agent` or set as the preference for the requested tier
    (see [Last-resort agents](#last-resort-agents)).
@@ -577,7 +578,8 @@ grows), and reservations stay in place until a fresh one arrives. When Orca
 cannot be read, or when a single provider's refresh fails with no windows left
 for the same account, the last valid snapshot stands in as `retained` (medium
 confidence; a known 100% still blocks and nothing settles); `unavailable`
-(signed out) or a newer reading for another account clears it, while an older
+(signed out), a signed-in Antigravity account with no quota, or a newer
+reading for another account clears it, while an older
 in-flight reading of a previous account never overwrites a newer snapshot.
 Usage is never replaced by 0%.
 

@@ -517,7 +517,7 @@ function mergedSnapshot(u: AgentUsage & { updatedAt: number }, prev: AgentUsage 
  * | unreachable (or a stand-in), same account | none | stored, `retained` and `standIn`, with the error |
  * | reachable, another account, older than stored (both timed) | none | stored |
  * | reachable, another account, otherwise | stored snapshot deleted, then as below | |
- * | `unavailable` | stored snapshot deleted | the reading |
+ * | `unavailable`, or `noQuota` (signed in, no quota to report) | stored snapshot deleted | the reading |
  * | `unknown` without windows, same account (a failed fetch) | none | stored, `retained` and `standIn`, with the error |
  * | any other `unknown`, or `ok` without `updatedAt` | none | the reading |
  * | `ok`, same scope, not newer than stored | none | stored |
@@ -553,7 +553,8 @@ function mergeReading(ledger: Ledger, agent: AgentId, u: AgentUsage, now: number
     delete ledger.snapshots[agent];
     stored = undefined;
   }
-  if (u.status === 'unavailable') {
+  // An account with no quota (pay-as-you-go billing) has no window an older snapshot could still describe.
+  if (u.status === 'unavailable' || u.noQuota) {
     delete ledger.snapshots[agent];
     return u;
   }
