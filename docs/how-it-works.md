@@ -350,7 +350,7 @@ model for classification.
    quota identity (a hash of account, runtime and plan). A pool with a
    missing number is kept as unknown, never read as 0%, and a reset time of `0` or `null` as no reset time.
    `orca account list --json` asks Orca to refresh its cached snapshot when stale (`refreshStaleUsage: true`) and returns cached readings otherwise; OrcaCompass itself never polls providers directly.
-   When Orca cannot be read, or a single provider's refresh fails (even with no windows left), the stored snapshot for the same account stands in as `retained` (medium confidence; a known 100% still blocks and nothing settles), whereas `unavailable` (signed out) or a newer reading for another account clears it. Once Antigravity reports quota groups, obsolete ungrouped `session`/`weekly` snapshots are dropped.
+   When Orca cannot be read, or a single provider's refresh fails (even with no windows left), the stored snapshot for the same account stands in as `retained` (medium confidence; a known 100% still blocks and nothing settles), whereas `unavailable` (signed out), a signed-in Antigravity account with no quota (Orca's `unavailable` with `failureKind: usage-unavailable`, read as `unknown`) or a newer reading for another account clears it. Once Antigravity reports quota groups, obsolete ungrouped `session`/`weekly` snapshots are dropped.
    When a reservation is bound to a worker (pending, running, or ended only by a timeout) or the ledger is unreadable, `orca orchestration worker-list` is read as well.
    These are the only child commands a route runs when the table is fresh; local files and executable locations
    are still checked.
