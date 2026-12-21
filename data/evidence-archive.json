@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "dataDate": "2026-12-20",
+  "dataDate": "2026-12-21",
   "rows": [
     {"modelId":"amazon/ergo-1.0","metric":"epoch_arc_agi_2","value":0.5541666666666667,"unit":"ratio","source":"epoch","sourceUrl":"https://epoch.ai/benchmarks","observedAt":"2026-12-20"},
     {"modelId":"amazon/ergo-1.0","metric":"epoch_gpqa_diamond","value":0.9154040404040404,"unit":"ratio","source":"epoch","sourceUrl":"https://epoch.ai/benchmarks","observedAt":"2026-12-13"},
