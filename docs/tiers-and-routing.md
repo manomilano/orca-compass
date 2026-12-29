@@ -559,8 +559,8 @@ is not affected.
 - **Off (the default).** The account is skipped on every path, `--use` and
   `--agent` included, as a signed-out one is, and is never offered. Stored
   snapshots and reservations behave as before. Only the reason differs: `Orca
-  has no quota data for this account, which may be billed per use: to use it when
-  you name it, run orcacompass no-quota on`.
+  has no quota data for this account, which may be billed per use: check with the
+  user before allowing it with orcacompass no-quota on`.
 - **On** ([`orcacompass no-quota on`](commands.md#no-quota), config key
   `allowNoQuotaAgents`). `--use antigravity/<model>`, or `--agent antigravity` as
   the only agent, runs the route with a warning that it may be billed, at `low`

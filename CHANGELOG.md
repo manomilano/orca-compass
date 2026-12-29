@@ -7,7 +7,8 @@
   read, for example Google Cloud pay-as-you-go, which may be billed per use) as
   `unavailable` with the failure kind `usage-unavailable`. OrcaCompass skipped it
   with `not signed in or unavailable`. It now says that Orca has no quota data
-  for the account, that it may be billed per use, and which command allows it.
+  for the account, that it may be billed per use, and to check with the user
+  before allowing it with `orcacompass no-quota on`.
   Routing, snapshots and reservations are unchanged by default.
 - **New, off by default: `orcacompass no-quota on`.** With it on, `--use
   antigravity/<model>`, or `--agent antigravity` as the only agent, runs such an

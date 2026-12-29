@@ -1624,7 +1624,7 @@ async function noQuotaCommand(args: string[], io: IO): Promise<number> {
     readConfig(io);
     updateConfigFile((raw) => setAllowNoQuotaAgents(raw, wanted === 'on'));
     if (!json) io.out(`wrote ${configPath()}`);
-    if (!json && wanted === 'on') io.out('Antigravity accounts Orca reports no quota for may be billed per use: OrcaCompass runs one only when you name it, with a warning, and never on its own.');
+    if (!json && wanted === 'on') io.out('Antigravity accounts Orca reports no quota for may be billed per use: OrcaCompass runs one only when you name it, with a warning, and never on its own. If the user has not agreed to possible charges, check with them first.');
   }
   const on = readConfig(io).allowNoQuotaAgents;
   if (json) io.out(JSON.stringify({ configPath: configPath(), allowNoQuotaAgents: on }, null, 2));

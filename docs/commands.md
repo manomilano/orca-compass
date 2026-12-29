@@ -594,7 +594,7 @@ muse         no         yes              unknown      yes     not used: not inst
 The verdict's reason is the strongest one that applies: `excluded by config`,
 `excluded by request`, `not enabled in Orca`, `not signed in or unavailable`,
 `not installed`, `not signed in`, `no models`. An Antigravity account Orca
-reports no quota for shows `not used: Orca has no quota data for this account, which may be billed per use: to use it when you name it, run orcacompass no-quota on`
+reports no quota for shows `not used: Orca has no quota data for this account, which may be billed per use: check with the user before allowing it with orcacompass no-quota on`
 while [`no-quota`](#no-quota) is off, and `offered only: no quota data: used
 only when named with --use or as the only --agent` while it is on. The text
 output also prints a `no-quota: on|off` line, and `--json` carries
@@ -815,12 +815,12 @@ loaded, so `setup` and `status` do not infer or report a Skill mismatch.
 Shows or sets whether an Antigravity account that Orca reports no quota for (it
 may be billed per use, for example Google Cloud pay-as-you-go) may run when you
 name it. Off by default; nothing turns it on for you, `setup` does not ask about
-it, and the Skill never runs it on its own.
+it, and the Skill tells the agent to check with you before running it.
 
 | Form | What it does |
 | --- | --- |
 | `no-quota` | Prints whether it is on |
-| `no-quota on` | Turns it on and prints a sentence about possible charges |
+| `no-quota on` | Turns it on and prints a sentence about possible charges and checking with the user |
 | `no-quota off` | Turns it off (the default) |
 
 It is saved as `allowNoQuotaAgents` in the config, keeping every other key, and

@@ -78,11 +78,12 @@ Use the commands above to write the config; never edit the file yourself.
 - When the user says never to use a model or model family, run
   `orcacompass ban <model-or-family>...` (`orcacompass unban` lifts it). For a
   whole agent use `orcacompass agents disable <id>` instead.
-- When the user explicitly asks to allow an Antigravity account that Orca
+- When the user asks for or agrees to allowing an Antigravity account that Orca
   reports no quota for (it may be billed per use), run `orcacompass no-quota on`
   and repeat the sentence about charges it prints; `orcacompass no-quota off`
-  turns it off and `orcacompass no-quota` shows the state. Run it only on the
-  user's request, never as a way round a skipped agent.
+  turns it off and `orcacompass no-quota` shows the state. When a
+  skipped agent is the reason to turn it on, explain the possible charges and
+  check with the user first.
 - When the user asks to unblock, retry or stop skipping a model an agent
   refused at launch, run
   `orcacompass rejected --clear --agent <agent> --model <model>` with the
@@ -239,8 +240,8 @@ Ask the user before relaxing or removing their explicit effort requirement.
    `--model` for OpenCode in a new worktree.
    An Antigravity account Orca reports no quota for (it may be billed per use,
    for example Google Cloud pay-as-you-go) is skipped, with a reason that says
-   so, unless the user turned on `orcacompass no-quota on`. Never turn it on
-   yourself: it is the user's decision about charges. When it is on, such an
+   so, unless the user turned on `orcacompass no-quota on`. You may turn it
+   on for the user, but it can lead to charges: check with them first. When it is on, such an
    account is run only when the request names it (`--use antigravity/<model>`,
    or `--agent antigravity` as the only agent), and only when the user asked for
    Antigravity; it is otherwise only offered (see USE under `decide`).

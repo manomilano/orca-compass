@@ -97,7 +97,7 @@ describe('off (the default): as in 0.3.2, only the text differs', () => {
 
   it('names the cause and the command that turns it on', () => {
     expect(agentSkipReason(agyOf(env), env, OFF)).toBe(NO_QUOTA_OFF_SKIP);
-    expect(NO_QUOTA_OFF_SKIP).toBe('Orca has no quota data for this account, which may be billed per use: to use it when you name it, run orcacompass no-quota on');
+    expect(NO_QUOTA_OFF_SKIP).toBe('Orca has no quota data for this account, which may be billed per use: check with the user before allowing it with orcacompass no-quota on');
     expect(NO_QUOTA_OFF_SKIP).not.toMatch(/not signed in/);
   });
   it('is skipped on every path, --use and --agent included, and never offered', () => {

@@ -207,7 +207,7 @@ export function planRoute(req: RouteRequest, env: Environment, config: Config): 
 export const NO_QUOTA_COMMAND = 'orcacompass no-quota on';
 export const NO_QUOTA_SKIP = 'no quota data: used only when named with --use or as the only --agent';
 /** Why it is skipped while `allowNoQuotaAgents` is off: Orca reports no quota, which is not a sign-out. */
-export const NO_QUOTA_OFF_SKIP = `Orca has no quota data for this account, which may be billed per use: to use it when you name it, run ${NO_QUOTA_COMMAND}`;
+export const NO_QUOTA_OFF_SKIP = `Orca has no quota data for this account, which may be billed per use: check with the user before allowing it with ${NO_QUOTA_COMMAND}`;
 const LAST_RESORT_SKIP = 'last resort: used only when no other agent can take the job';
 
 /** Agents left out of one pass, each with the reason shown under `skipped`. */

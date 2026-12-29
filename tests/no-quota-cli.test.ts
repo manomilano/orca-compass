@@ -34,9 +34,9 @@ afterEach(() => {
 
 const NO_QUOTA = 'Antigravity usage is not available. agy reported no quota for this account.';
 const MODEL = 'gemini-3.8-flash-high';
-const SKIP_OFF = 'Orca has no quota data for this account, which may be billed per use: to use it when you name it, run orcacompass no-quota on';
+const SKIP_OFF = 'Orca has no quota data for this account, which may be billed per use: check with the user before allowing it with orcacompass no-quota on';
 const SKIP_ON = 'no quota data: used only when named with --use or as the only --agent';
-const CHARGES = 'Antigravity accounts Orca reports no quota for may be billed per use: OrcaCompass runs one only when you name it, with a warning, and never on its own.';
+const CHARGES = 'Antigravity accounts Orca reports no quota for may be billed per use: OrcaCompass runs one only when you name it, with a warning, and never on its own. If the user has not agreed to possible charges, check with them first.';
 
 /** A machine with only Antigravity installed, and Orca reporting it signed in with no quota to read. */
 const withNoQuotaAccount = (extra: Record<string, unknown> = {}): MainDeps => {
