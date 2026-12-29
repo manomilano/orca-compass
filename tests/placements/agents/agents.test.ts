@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { zstdCompressSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,7 +13,7 @@ import { readTextFile, type AgentDeps } from '../../../src/placements/agents/dep
 import { discoverGrok, parseGrokCache, parseGrokModels } from '../../../src/placements/agents/grok.js';
 import { discoverMuse } from '../../../src/placements/agents/muse.js';
 import { discoverOpencode, parseOpencodeModels, toOpencodeModels } from '../../../src/placements/agents/opencode.js';
-import { orcaCatalogPath, readOrcaCatalogRows } from '../../../src/placements/agents/orca-catalog.js';
+import { decodeOrcaCatalogValue, fromOrcaRows, MAX_ROW_BYTES, orcaCatalogPath, readOrcaCatalogRows, type OrcaCatalogRow } from '../../../src/placements/agents/orca-catalog.js';
 import type { Runner } from '../../../src/system/run.js';
 import type { Effort, ModelIndex, ModelMeta } from '../../../src/types.js';
 
@@ -739,9 +740,12 @@ describe('discoverOpencode', () => {
   });
 });
 
-// Orca's catalog database as Orca writes it: one row per probe, each the probe's JSON, oldest first.
-const probe = (agent: string, models: unknown[]) =>
-  JSON.stringify({ agent, fingerprint: 'f', discovered: { models, origin: 'probe', at: 1, complete: true }, live: null });
+// Orca's catalog database as Orca writes it: one row per probe, keyed by agent, oldest first.
+const entryOf = (agent: string, models: unknown[]) =>
+  ({ agent, fingerprint: 'f', discovered: { models, origin: 'probe', at: 1, complete: true }, live: null });
+const probe = (agent: string, models: unknown[]): OrcaCatalogRow => ({ entry: entryOf(agent, models) });
+// A row as Orca stores it once it is 512 characters or longer: "z1:" and base64 of one zstd frame.
+const z1 = (json: string) => `z1:${zstdCompressSync(Buffer.from(json, 'utf8')).toString('base64')}`;
 
 describe("Orca's model catalog", () => {
   it("comes before Codex's own cache: the newest probe that found models, with Orca's efforts and default", async () => {
@@ -794,7 +798,7 @@ describe("Orca's model catalog", () => {
   });
 
   it('is skipped with the reason when this Node.js cannot read it, and the next source is used', async () => {
-    const readOrcaCatalog = async (): Promise<string[]> => {
+    const readOrcaCatalog = async (): Promise<OrcaCatalogRow[]> => {
       throw new Error('this Node.js (v20.19.0) has no node:sqlite; Node 22.13 or later is needed');
     };
     const cx = await discoverCodex(deps({ readFile: fixtureFiles({ codexCache }), readOrcaCatalog }));
@@ -820,12 +824,106 @@ describe("Orca's model catalog", () => {
     const db = new DatabaseSync(path);
     db.exec('CREATE TABLE rows(key TEXT PRIMARY KEY, seq INTEGER NOT NULL, value TEXT NOT NULL)');
     const insert = db.prepare('INSERT INTO rows VALUES (?, ?, ?)');
-    insert.run('b', 2, 'second');
-    insert.run('a', 1, 'first');
+    const first = entryOf('codex', [{ id: 'gpt-6-astra', efforts: [] }]);
+    const second = entryOf('claude', [{ id: 'claude-opus-5-6', efforts: [] }]);
+    insert.run('claude\u0000fp-b', 2, z1(JSON.stringify(second)));
+    insert.run('codex\u0000fp-a', 1, JSON.stringify(first));
+    insert.run('codex\u0000fp-c', 3, 'z1:AAAA');
+    insert.run('v2\u0000codex\u0000fp-d', 4, 'z2:AAAA');
+    insert.run('no agent in this key', 5, 'z2:AAAA');
     db.close();
-    expect(await readOrcaCatalogRows(path)).toEqual(['first', 'second']);
+    expect(await readOrcaCatalogRows(path)).toEqual([
+      { entry: first },
+      { entry: second },
+      { agent: 'codex', unreadable: expect.stringMatching(/^could not be decompressed \(/) },
+      // A key in any other form names no agent, rather than a wrong one.
+      { unreadable: 'uses an encoding this OrcaCompass version does not know (z2:)' },
+      { unreadable: 'uses an encoding this OrcaCompass version does not know (z2:)' },
+    ]);
     const missing = join(dir, 'missing.db');
     expect(await readOrcaCatalogRows(missing)).toBeUndefined();
     expect(existsSync(missing)).toBe(false);
+  });
+
+  it('lists the models of a newer compressed row, not of the older plain one', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const dir = mkdtempSync(join(tmpdir(), 'oc-orca-catalog-'));
+    const db = new DatabaseSync(join(dir, 'agent-model-catalog.db'));
+    db.exec('CREATE TABLE rows(key TEXT PRIMARY KEY, seq INTEGER NOT NULL, value TEXT NOT NULL)');
+    const insert = db.prepare('INSERT INTO rows VALUES (?, ?, ?)');
+    insert.run('claude\u0000fp-a', 1, JSON.stringify(entryOf('claude', [{ id: 'claude-opus-5-5', efforts: [] }])));
+    insert.run('claude\u0000fp-b', 2, z1(JSON.stringify(entryOf('claude', [{ id: 'claude-opus-5-6', efforts: [{ value: 'high' }] }]))));
+    db.close();
+    const cl = await discoverClaude(deps({ env: { ...deps({}).env, ORCA_USER_DATA_PATH: dir }, readOrcaCatalog: readOrcaCatalogRows }));
+    expect(cl.models).toMatchObject([{ modelId: 'claude-opus-5-6', efforts: ['high'], effortSource: 'orca' }]);
+    expect(cl.note).toBe(`models from ${join(dir, 'agent-model-catalog.db')}`);
+  });
+
+  it('decodes a compressed row, and says why when it cannot', () => {
+    const entry = entryOf('claude', [{ id: 'claude-opus-5-6', efforts: [] }]);
+    const json = JSON.stringify(entry);
+    expect(decodeOrcaCatalogValue(json)).toEqual({ entry });
+    expect(decodeOrcaCatalogValue(z1(json))).toEqual({ entry });
+    // Node.js 22.13 and 22.14 open the database but have no zstd.
+    expect(decodeOrcaCatalogValue(z1(json), null)).toEqual({ unreadable: `is compressed and this Node.js (${process.version}) has no zstd; Node 22.15 or later (23.8 or later on 23.x) is needed` });
+    // For a frame that was cut short, Node.js 24.14 returns nothing and 24.24 throws; both are damage, not an empty catalog.
+    expect(decodeOrcaCatalogValue(z1(json).slice(0, -8))).toEqual({ unreadable: expect.stringMatching(/^(is damaged: |could not be decompressed \()/) });
+    expect(decodeOrcaCatalogValue(z1(json), () => Buffer.alloc(0))).toEqual({ unreadable: 'is damaged: it does not decompress to a catalog entry' });
+    expect(decodeOrcaCatalogValue(z1('[]'))).toEqual({ unreadable: 'is damaged: it does not decompress to a catalog entry' });
+    expect(decodeOrcaCatalogValue('z1:not zstd at all')).toEqual({ unreadable: expect.stringMatching(/^could not be decompressed \(/) });
+    // A prefix Orca may add later is reported, never read as JSON or as z1.
+    expect(decodeOrcaCatalogValue('z2:AAAA')).toEqual({ unreadable: 'uses an encoding this OrcaCompass version does not know (z2:)' });
+    for (const other of ['{not json', 'garbage', 'null', '']) expect(decodeOrcaCatalogValue(other)).toEqual({ unreadable: 'is not a JSON catalog entry' });
+    expect(decodeOrcaCatalogValue(new Uint8Array([1, 2]))).toEqual({ unreadable: 'is not stored as text' });
+  });
+
+  it('refuses a row that would inflate past the limit', () => {
+    expect(decodeOrcaCatalogValue(z1(' '.repeat(MAX_ROW_BYTES - 2) + '{}'))).toEqual({ entry: {} });
+    expect(decodeOrcaCatalogValue(z1(' '.repeat(MAX_ROW_BYTES - 1) + '{}'))).toEqual({ unreadable: 'is larger than 64 MiB decompressed' });
+  });
+
+  it('never lets an older probe stand in for a newer row that cannot be read', () => {
+    const old = probe('claude', [{ id: 'claude-opus-5-5', efforts: [] }]);
+    const fresh = probe('claude', [{ id: 'claude-opus-5-6', efforts: [] }]);
+    const broken = (agent?: string): OrcaCatalogRow => ({ ...(agent ? { agent } : {}), unreadable: 'could not be decompressed (bad frame)' });
+    // The issue: plain rows up to 5.5, then a compressed row listing 5.6.
+    expect(fromOrcaRows([old, broken('claude')], 'claude')).toEqual({ unreadable: 'its newest claude row could not be decompressed (bad frame)' });
+    // A damaged row costs only its own agent, and only when it is that agent's newest.
+    expect(fromOrcaRows([old, broken('codex')], 'claude')).toMatchObject({ models: [{ id: 'claude-opus-5-5' }] });
+    expect(fromOrcaRows([broken('claude'), fresh], 'claude')).toMatchObject({ models: [{ id: 'claude-opus-5-6' }] });
+    // A newer probe that found nothing is passed over as before, but not past an unreadable row.
+    expect(fromOrcaRows([old, probe('claude', [])], 'claude')).toMatchObject({ models: [{ id: 'claude-opus-5-5' }] });
+    expect(fromOrcaRows([old, broken('claude'), probe('claude', [])], 'claude')).toHaveProperty('unreadable');
+    // A row whose key names no agent may belong to anyone.
+    expect(fromOrcaRows([old, broken()], 'claude')).toEqual({ unreadable: 'a row that names no agent could not be decompressed (bad frame)' });
+    expect(fromOrcaRows([], 'claude')).toEqual({ models: [] });
+  });
+
+  it('skips the catalog with the reason when the newest row cannot be read, per agent', async () => {
+    const unreadable = 'is compressed and this Node.js (v22.14.0) has no zstd; Node 22.15 or later (23.8 or later on 23.x) is needed';
+    const rows: OrcaCatalogRow[] = [
+      probe('codex', [{ id: 'gpt-retired', efforts: [] }]),
+      probe('claude', [{ id: 'claude-opus-5-5', efforts: [] }]),
+      { agent: 'codex', unreadable },
+      { agent: 'antigravity', unreadable },
+    ];
+    const cx = await discoverCodex(deps({ readFile: fixtureFiles({ codexCache }), readOrcaCatalog: async () => rows }));
+    expect(cx.models.map((m) => m.modelId)).not.toContain('gpt-retired');
+    expect(cx.models.every((m) => m.effortSource === 'provider')).toBe(true);
+    expect(cx.note).toBe(`models from ${join('/fake/codex', 'models_cache.json')}; Orca's model catalog skipped: its newest codex row ${unreadable}`);
+    // Claude's newest row is readable, so the damage elsewhere does not touch it.
+    const cl = await discoverClaude(deps({ readOrcaCatalog: async () => rows }));
+    expect(cl.models.map((m) => m.modelId)).toEqual(['claude-opus-5-5']);
+    expect(cl.note).toMatch(/agent-model-catalog\.db$/);
+    // Antigravity keeps Orca's default menu and says its catalog efforts were not read.
+    const agy = await discoverAntigravity(deps({ run: fakeRun('claude-sonnet-4-6\tSonnet\n'), readOrcaCatalog: async () => rows }));
+    expect(agy.models).toMatchObject([{ efforts: ['low', 'medium', 'high'], effortSource: 'orca' }]);
+    expect(agy.note).toBe(`agy models; Orca's model catalog skipped: its newest antigravity row ${unreadable}`);
+  });
+
+  it('keeps the reason when the older JSON catalog supplies the models instead', async () => {
+    const rows: OrcaCatalogRow[] = [{ agent: 'codex', unreadable: 'uses an encoding this OrcaCompass version does not know (z2:)' }];
+    const cx = await discoverCodex(deps({ readFile: fixtureFiles({ orcaCatalog }), readOrcaCatalog: async () => rows }));
+    expect(cx.note).toMatch(/agent-model-catalog\.json; Orca's model catalog skipped: its newest codex row uses an encoding/);
   });
 });

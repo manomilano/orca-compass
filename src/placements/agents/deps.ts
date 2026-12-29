@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import type { ModelIndex } from '../../types.js';
 import type { findExecutable, Runner } from '../../system/run.js';
+import type { OrcaCatalogRow } from './orca-catalog.js';
 
 /** What finding an agent's executable needs: the PATH lookup and the environment naming its default folders. */
 export type Locator = Pick<AgentDeps, 'find' | 'env'>;
@@ -15,8 +16,8 @@ export interface AgentDeps {
   env: NodeJS.ProcessEnv;
   cacheDir: string;
   now: number;
-  /** Orca's model catalog rows (each a probe's JSON), oldest first, or undefined when there is no catalog. Unset: not read. */
-  readOrcaCatalog?: (dbPath: string) => Promise<string[] | undefined>;
+  /** Orca's model catalog rows, oldest first, or undefined when there is no catalog. Unset: not read. */
+  readOrcaCatalog?: (dbPath: string) => Promise<OrcaCatalogRow[] | undefined>;
 }
 
 /** Reads a UTF-8 file, or undefined when it is missing or unreadable. */

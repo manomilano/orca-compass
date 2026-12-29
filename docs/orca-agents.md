@@ -97,8 +97,10 @@ Source: `src/routing/environment.ts` and `src/placements/agents/*.ts`, `src/rout
    route that reuses a fresh table. For Claude Code and Codex, Orca's model
    catalog comes first (`src/placements/agents/orca-catalog.ts`): the newest
    probe in `agent-model-catalog.db` that found models for the agent, opened
-   read-only once per build, then the `agent-model-catalog.json` older Orca
-   versions wrote. OrcaCompass reads that catalog only for Claude Code and Codex. Live model-list commands run through
+   read-only once per build (a newer row that cannot be read is not replaced by
+   an older one), then the `agent-model-catalog.json` older Orca
+   versions wrote. OrcaCompass reads that catalog only for Claude Code's and Codex's models
+   and for Antigravity's effort menus. Live model-list commands run through
    `listModels` (`src/placements/agents/list-cache.ts`): a nonempty successful
    listing is saved to the OrcaCompass cache; if the command later fails or
    lists no model, the saved copy is used with its age ("using the list from 3h ago"). If no models were parsed, a sign-in
