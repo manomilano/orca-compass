@@ -1,4 +1,4 @@
-// Issue #48: an Antigravity account Orca reports no quota for. Off (the default) it behaves as in 0.3.2 and is
+// Issue #48: an Antigravity account Orca reports no quota for. Off (the default) it behaves as before and is
 // skipped as before, with a text that names the opt-in. On (`allowNoQuotaAgents`) it runs when a request names it,
 // and is otherwise only offered, never taken automatically.
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -90,7 +90,7 @@ describe('reader', () => {
   });
 });
 
-describe('off (the default): as in 0.3.2, only the text differs', () => {
+describe('off (the default): as before, only the text differs', () => {
   const env = withAgy(reading);
   const signedOut = withAgy({ ...reading, noQuota: undefined, error: 'Sign in with `agy`, then refresh usage.' });
   const agyOf = (e: Environment) => e.discoveries.find((d) => d.agent === 'antigravity')!;
@@ -124,7 +124,7 @@ describe('off (the default): as in 0.3.2, only the text differs', () => {
       for (const used of [0, 93, 100]) expect(shape(subscriptionsAt(env, used), req, preferAgy(OFF))).toEqual(shape(subscriptionsAt(signedOut, used), req, preferAgy(OFF)));
     }
   });
-  it('treats a stored snapshot as 0.3.2 does: an unavailable reading deletes it', () => {
+  it('treats a stored snapshot as before: an unavailable reading deletes it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'no-quota-'));
     try {
       const snapshot: AgentUsage = { agent: 'antigravity', status: 'ok', updatedAt: NOW, account: 'acct', scope: 's', pools: { 'bucket:Claude and GPT models': { name: 'bucket:Claude and GPT models', kind: 'long', usedPercent: 40, windowMinutes: 10080, resetsAt: resetOf(10080), group: 'Claude and GPT models' } } };
