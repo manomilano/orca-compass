@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.2
+
+- **Compressed rows in Orca's model catalog are read.** Orca now stores most
+  rows of `agent-model-catalog.db` compressed with zstd. OrcaCompass dropped
+  those rows without a word and used an older uncompressed one, or none, so new
+  Claude and Codex models could be missing and `route --use` called them
+  `not available`. It now decompresses them with Node.js's own zstd, which needs
+  Node.js 22.15 or later (or 23.8 or later on 23.x).
+- **A catalog row that cannot be read is reported, never replaced by an older
+  one.** When an agent's newest row is damaged, uses an unknown encoding, or is
+  compressed on a Node.js without zstd, the database is skipped for that agent
+  and its next model source is used. `orcacompass status` gives the reason after
+  `Orca's model catalog skipped`. Other agents' rows are not affected.
+
 ## 0.3.1
 
 - **Reliable release notices inside agent shells.** In `notify` mode, `route`,

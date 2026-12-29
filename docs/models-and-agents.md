@@ -61,9 +61,16 @@ Code's and Codex's model lists there, and Antigravity's effort menus (Antigravit
 come from `agy`); it lists the others live, as OrcaCompass does.
 
 OrcaCompass opens the catalog read-only and needs `node:sqlite` (Node.js 22.13+ without
-flags); without SQLite, the legacy JSON catalog can still be used. If neither Orca
-catalog supplies models, the agent's own source below is tried. Database
-read failures are included in discovery notes when no legacy catalog is used.
+flags); without SQLite, the legacy JSON catalog can still be used. Orca
+compresses most rows with zstd, which Node.js can read from 22.15 (23.8 on
+23.x). The newest row that lists models for the agent is used. If a newer row
+of that agent cannot be read, because it is damaged, larger than 64 MiB
+decompressed, in an encoding OrcaCompass does not know, or compressed on a
+Node.js without zstd, the database is skipped for that agent: an older row
+never stands in for it. If neither Orca catalog supplies models, the agent's
+own source below is tried. The discovery note in
+`orcacompass status` says why the database was skipped; see
+[Troubleshooting](troubleshooting.md#models-are-missing-or-out-of-date).
 
 Cursor, Antigravity and OpenCode
 use live commands; Grok first reads its native model cache.

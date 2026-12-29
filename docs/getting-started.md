@@ -29,8 +29,8 @@ Each step has its own section below: [Install](#install),
 
 - **Node.js 24 is recommended** for both using OrcaCompass and building it
   from source. The published CLI supports Node.js 20+, but reading Orca's
-  agent switches and model catalog needs Node.js 22.13+ without extra flags
-  (`node:sqlite`).
+  agent switches needs Node.js 22.13+ without extra flags (`node:sqlite`), and
+  reading its model catalog needs Node.js 22.15+ (`node:sqlite` and zstd).
   When SQLite is unavailable, those switches are reported as `unknown`.
   Development tools have newer Node requirements than the published CLI;
   see [Development setup](https://github.com/manomilano/orca-compass/blob/main/CONTRIBUTING.md#development-setup).

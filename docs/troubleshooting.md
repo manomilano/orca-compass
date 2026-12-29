@@ -132,8 +132,9 @@ Orca's agent switches and its model catalog are read from Orca's databases
 using `node:sqlite`. Use Node.js 24, or Node.js 22.13+ where SQLite works
 without extra flags. Without SQLite, the legacy `agent-model-catalog.json` is tried before
 Claude Code's and Codex's own caches and the evidence fallback. When the
-database read fails and no legacy list is used, discovery notes include
-`Orca's model catalog skipped`.
+model catalog cannot be read, discovery notes include
+`Orca's model catalog skipped`; see
+[Models are missing or out of date](#models-are-missing-or-out-of-date).
 When SQLite is unavailable, or when the file cannot be read,
 the switches are `unknown` and exclude nobody. The first line of
 `orcacompass agents` says which one applies.
@@ -266,6 +267,16 @@ metadata too:
 ```sh
 orcacompass refresh
 ```
+
+If an agent's note in `status` says `Orca's model catalog skipped`, its models
+or efforts come from its next source, so a model that Orca offers can be missing.
+The rest of the note says why:
+
+| The note says | What to do |
+| --- | --- |
+| `has no node:sqlite`, or `is compressed and this Node.js (…) has no zstd` | Use Node.js 24, or Node.js 22.15+ |
+| `uses an encoding this OrcaCompass version does not know (…)`, `is not stored as text` or `is larger than 64 MiB decompressed` | Run `orcacompass update`. If the latest release says the same, [open an issue](https://github.com/manomilano/orca-compass/issues/new/choose) |
+| `could not be decompressed`, `is damaged` or `is not a JSON catalog entry` | Run `orcacompass refresh` after Orca has listed that agent's models again, which replaces the row |
 
 If `status` says `evidence: snapshot`, the bundled evidence is in use.
 Run `orcacompass refresh` when online to check the repository. Unranked models

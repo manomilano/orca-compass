@@ -63,8 +63,9 @@ orcacompass tiers                  # cost-tier view
 ## Install
 
 Use **Node.js 24** for the simplest setup. The published CLI also runs on
-Node.js 20+, but reading Orca's agent switches and model catalog requires Node.js 22.13+ without
-extra flags; otherwise those switches are reported as `unknown`.
+Node.js 20+, but reading Orca's agent switches requires Node.js 22.13+ without
+extra flags (otherwise they are reported as `unknown`), and reading its model
+catalog requires Node.js 22.15+.
 You also need the agent CLIs you want to route to installed and signed in,
 and Orca running for live usage data.
 

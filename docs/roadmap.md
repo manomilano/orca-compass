@@ -34,6 +34,9 @@ For current routing behavior and supported agents, see [How it works](how-it-wor
 - **Orca integration has limits.** Agent switches come from an internal store;
   unexpected formats leave them unknown. Reading the database needs
   `node:sqlite`; use Node.js 24 or Node.js 22.13+ without extra flags.
+  Orca's model catalog is an internal store too, and its compressed rows need
+  Node.js 22.15+. A row in an unknown format skips it for that agent, with a
+  note in `status`.
   OrcaCompass calls the literal `orca` command for usage and verification;
   it does not select `orca-dev` or honor `ORCA_CLI_COMMAND`.
 - **Folder trust is not checked.** Grok can stop at a trust prompt; OpenCode
