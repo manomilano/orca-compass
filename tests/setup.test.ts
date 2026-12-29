@@ -34,6 +34,8 @@ const deps: MainDeps = {
     throw new Error('offline');
   },
   now: 1793232000000,
+  // Frozen evidence: these tests name the picked models, so a new release in data/ must not move them.
+  bundled: fakeDeps.bundled,
   // Update checks off, with the loud fakes: no test here may start a real process or ask npm.
   update: fakeDeps.update,
 };
