@@ -20,6 +20,8 @@
   user first. `no-quota off` turns it off again and `orcacompass agents` shows the
   state. The setting is `allowNoQuotaAgents` in the config.
 
+Thanks to @iharc-jordan for the report and the original fix (#48, #49).
+
 ## 0.3.2
 
 - **Compressed rows in Orca's model catalog are read.** Orca now stores most
