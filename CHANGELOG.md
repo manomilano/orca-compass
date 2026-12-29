@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.3
+
+- **An Antigravity account Orca reports no quota for is no longer called "not
+  signed in".** Orca reports such an account (signed in, but with no quota to
+  read, for example Google Cloud pay-as-you-go, which may be billed per use) as
+  `unavailable` with the failure kind `usage-unavailable`. OrcaCompass skipped it
+  with `not signed in or unavailable`. It now says that Orca has no quota data
+  for the account, that it may be billed per use, and which command allows it.
+  Routing, snapshots and reservations are unchanged by default.
+- **New, off by default: `orcacompass no-quota on`.** With it on, `--use
+  antigravity/<model>`, or `--agent antigravity` as the only agent, runs such an
+  account with a warning about possible charges and no reservation (a known
+  exhausted quota of the same account still blocks it). It is never taken
+  automatically, not when every subscription is exhausted, not when no other model
+  covers the job, and not through `prefer`: it is offered under `options.use`
+  with `noQuota: true`, and the bundled Skill tells the Orchestrator to ask the
+  user first. `no-quota off` turns it off again and `orcacompass agents` shows the
+  state. The setting is `allowNoQuotaAgents` in the config.
+
 ## 0.3.2
 
 - **Compressed rows in Orca's model catalog are read.** Orca now stores most

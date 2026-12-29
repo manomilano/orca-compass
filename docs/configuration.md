@@ -6,7 +6,7 @@ description: Where OrcaCompass keeps its config and cache, every config key with
 
 Look up settings and cache locations, config keys and defaults, and the data
 OrcaCompass reads from your machine. No config file is required:
-`orcacompass setup`, `agents`, `prefer`, `ban`, `update-mode` and `auto-update`
+`orcacompass setup`, `agents`, `prefer`, `ban`, `update-mode`, `no-quota` and `auto-update`
 write the common keys for you, and the rest are edited by hand. Code:
 `src/config.ts`, `src/paths.ts`.
 
@@ -120,6 +120,7 @@ the names `light` to `frontier`.
 | `tierOverrides` | `{}` | Model id or family to a cost tier (`economy`, `standard`, `premium` or `xpremium`): `{ "gemma4:12b": "economy", "grok": "standard" }`. Sets the cost tier, leaving a model's own evidence bands and coverage unchanged. A model with no scores of its own and a known maker also inherits assumed scores through the override; with no known maker it stays unranked. An `auto` override is ignored with a warning | by hand |
 | `excludeNoZdr` | `false` | Exclude models marked no-ZDR (zero data retention). Relies on Cursor's `NO ZDR` labels only | by hand |
 | `cursorAuto` | `true` | List Cursor `auto` as an option when the decision comes back to the Orchestrator. It is never routed on its own | by hand |
+| `allowNoQuotaAgents` | `false` | Let an Antigravity account that Orca reports no quota for (it may be billed per use) run when a request names it, and offer it otherwise. Off, such an account is skipped like a signed-out one. Never routed on its own | `no-quota` |
 
 ### Usage and risk
 

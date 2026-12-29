@@ -46,6 +46,7 @@ describe('DEFAULT_CONFIG', () => {
       rejectionTtlHours: 1,
       excludeNoZdr: false,
       cursorAuto: true,
+      allowNoQuotaAgents: false,
       preferRiskLimit: 90,
       riskThresholds: { cautionPercent: 85, highPercent: 90 },
       reservations: {
@@ -371,6 +372,7 @@ describe('loadConfig', () => {
       '{"rejectionTtlHours":"24"}',
       '{"excludeNoZdr":"yes"}',
       '{"cursorAuto":"no"}',
+    '{"allowNoQuotaAgents":"yes"}',
       '{"pins":{"daily":{"model":"claude-sonnet-5-5"}}}',
       '{"pins":{"daily":{"agent":"claude","model":5}}}',
       '{"tierOverrides":[]}',

@@ -535,13 +535,14 @@ function mergedSnapshot(u: AgentUsage & { updatedAt: number }, prev: AgentUsage 
 function mergeReading(ledger: Ledger, agent: AgentId, u: AgentUsage, now: number, config: Config): AgentUsage {
   let stored = Object.hasOwn(ledger.snapshots, agent) ? ledger.snapshots[agent] : undefined;
   const otherAccount = (s: AgentUsage): boolean => s.account !== u.account;
-  const standingIn = (s: AgentUsage): AgentUsage => ({ ...s, retained: true, standIn: true, ...(u.error ? { error: u.error } : {}) });
+  const mark = u.noQuota ? { noQuota: true as const } : {};
+  const standingIn = (s: AgentUsage): AgentUsage => ({ ...s, retained: true, standIn: true, ...(u.error ? { error: u.error } : {}), ...mark });
   if (u.standIn || (u.unreachable && u.status === 'unknown')) {
     // An unreadable agent of a known other account gets nothing of the stored one, and a stand-in whose
     // snapshot is gone from the ledger meanwhile (another account, signed out) is unknown again.
     if (!stored || (u.account !== undefined && otherAccount(stored))) {
       return u.standIn
-        ? { agent, status: 'unknown', pools: {}, ...(u.account !== undefined ? { account: u.account } : {}), ...(u.error ? { error: u.error } : {}), unreachable: true }
+        ? { agent, status: 'unknown', pools: {}, ...(u.account !== undefined ? { account: u.account } : {}), ...(u.error ? { error: u.error } : {}), unreachable: true, ...mark }
         : u;
     }
     return standingIn(stored);
