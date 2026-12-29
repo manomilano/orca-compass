@@ -122,7 +122,7 @@ export function decodeOrcaCatalogValue(value: unknown, zstd: ZstdDecompress | nu
   if (!zstd) return { unreadable: `is compressed and this Node.js (${process.version}) has no zstd; Node 22.15 or later (23.8 or later on 23.x) is needed` };
   try {
     const entry = parseJson(zstd(Buffer.from(value.slice(ZSTD_PREFIX.length), 'base64'), MAX_ROW_BYTES).toString('utf8'));
-    // node:zlib returns nothing, without an error, for a frame that was cut short.
+    // Some Node.js versions (24.14) return nothing, without an error, for a frame that was cut short.
     return isEntry(entry) ? { entry } : { unreadable: 'is damaged: it does not decompress to a catalog entry' };
   } catch (e) {
     if ((e as { code?: unknown })?.code === 'ERR_BUFFER_TOO_LARGE') return { unreadable: 'is larger than 64 MiB decompressed' };

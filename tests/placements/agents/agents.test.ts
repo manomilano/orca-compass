@@ -866,8 +866,9 @@ describe("Orca's model catalog", () => {
     expect(decodeOrcaCatalogValue(z1(json))).toEqual({ entry });
     // Node.js 22.13 and 22.14 open the database but have no zstd.
     expect(decodeOrcaCatalogValue(z1(json), null)).toEqual({ unreadable: `is compressed and this Node.js (${process.version}) has no zstd; Node 22.15 or later (23.8 or later on 23.x) is needed` });
-    // node:zlib returns nothing for a frame that was cut short; that is damage too, not an empty catalog.
-    expect(decodeOrcaCatalogValue(z1(json).slice(0, -8))).toEqual({ unreadable: 'is damaged: it does not decompress to a catalog entry' });
+    // For a frame that was cut short, Node.js 24.14 returns nothing and 24.24 throws; both are damage, not an empty catalog.
+    expect(decodeOrcaCatalogValue(z1(json).slice(0, -8))).toEqual({ unreadable: expect.stringMatching(/^(is damaged: |could not be decompressed \()/) });
+    expect(decodeOrcaCatalogValue(z1(json), () => Buffer.alloc(0))).toEqual({ unreadable: 'is damaged: it does not decompress to a catalog entry' });
     expect(decodeOrcaCatalogValue(z1('[]'))).toEqual({ unreadable: 'is damaged: it does not decompress to a catalog entry' });
     expect(decodeOrcaCatalogValue('z1:not zstd at all')).toEqual({ unreadable: expect.stringMatching(/^could not be decompressed \(/) });
     // A prefix Orca may add later is reported, never read as JSON or as z1.
