@@ -189,7 +189,8 @@ repository setting "Allow GitHub Actions to create and approve pull requests".
 To update the benchmark data by hand, run `npm run build` and then
 `npm run refresh-evidence -- --fetch` (it downloads the dataset to
 `data/llmbenchmark/dataset.json`, updates `data/evidence-archive.json`,
-rebuilds the snapshot and manifest, and refuses to write if calibration fails).
+rebuilds the snapshot and manifest, and refuses to write if an integrity check
+fails; calibration findings are only warnings to review).
 Commit the dataset, archive, snapshot and manifest together in one pull request. The **Refresh evidence snapshot**
 workflow fails a pull request whose snapshot does not match its dataset.
 
@@ -238,7 +239,8 @@ effect of merging or of pushing a tag.
    minor or major step is the maintainer's decision.
 2. After the merge, the maintainer runs the **Release** workflow on `main`
    (`gh workflow run release.yml --ref main`). It refuses a version that is
-   already on npm or has no changelog section, then repeats every CI check,
+   already on npm or has no changelog section, then repeats the tests and the
+   type, build and package checks,
    including the installer check, on all three systems.
 3. The publish job waits for the maintainer's approval in the `npm`
    environment. It publishes to npm through trusted publishing (the

@@ -56,7 +56,7 @@ lists what every call reads and caches.
 
 ::: info About the example
 The scores and prices below are from the bundled evidence snapshot of
-November 2026; the usage figures and the set of installed agents are
+30 December 2026; the usage figures and the set of installed agents are
 illustrative. Your models, data and usage will differ; the steps stay the
 same. The exact rules are in [Tiers and routing](tiers-and-routing.md).
 :::
@@ -81,17 +81,17 @@ Each level is a minimum score on that axis. `min` has no minimum.
 
 | Axis | `low` | `mid` | `high` | `top` |
 | --- | --- | --- | --- | --- |
-| coding | 60 | 75 | 82 | 87 |
+| coding | 56 | 72 | 79 | 83.5 |
 | agentic | 35 | 70 | 80 | 82 |
 | reasoning | 70 | 80 | 86 | 90 |
 
 `low` sits under the good small models, so a simple job can go to one. `mid`
 sits under the current daily workers and `high` under the frontier models.
-`top` is for the rare job `high` is not enough for; today only Opus 5.5 and
-Fable 5.2 reach it on every axis. A model that meets a level also meets every
+`top` is for the rare job `high` is not enough for; only a few models, such as
+Opus 5.6 and Fable 5.2, reach it on every axis. A model that meets a level also meets every
 level below it.
 
-So this job asks for coding 75 or more, agentic 70 or more and reasoning 70 or
+So this job asks for coding 72 or more, agentic 70 or more and reasoning 70 or
 more. The cuts travel with the evidence snapshot, so a data refresh can move
 them. [Skill workflow](skill-workflow.md) explains how to rate a job;
 `--tier` is a shorthand for the same level on every axis. The highest level
@@ -112,21 +112,21 @@ The evidence snapshot supplies coding, agentic and reasoning scores where
 available. A model qualifies only when it meets the minimum on all three axes.
 Price plays no part in this step.
 
-| Model | coding ≥ 75 | agentic ≥ 70 | reasoning ≥ 70 | Result |
+| Model | coding ≥ 72 | agentic ≥ 70 | reasoning ≥ 70 | Result |
 | --- | --- | --- | --- | --- |
-| Haiku 5.5 | 68.4 | 53.5 | 74.6 | out |
-| Composer 2.5 | 38.6 (assumed) | 35.7 (assumed) | 52.4 (assumed) | out |
-| GPT-6.1 Terra | 76.5 | 69.1 | 82.3 | out |
-| Grok 4.7 | 64.8 | 43.7 | 75.1 | out |
-| GPT-6.1 Sol | 79.8 | 75.5 | 88.7 | qualifies |
-| Sonnet 5.5 | 84.3 | 78.2 | 87.3 | qualifies |
-| Opus 5.5 | 87.3 | 82.0 | 90.6 | qualifies |
-| GPT-6 Astra | 83.8 | 80.5 | 89.7 | qualifies |
-| Fable 5.2 | 87.6 | 85.4 | 94.7 | qualifies |
-| Gemini 4 Carbon | 86.6 | 78.8 | 94.2 | qualifies |
+| Haiku 5.5 | 63.6 | 53.5 | 74.6 | out |
+| Composer 2.5 | 38.6 (assumed) | 34.2 (assumed) | 52.4 (assumed) | out |
+| GPT-6.1 Terra | 71.9 | 68.8 | 82.3 | out |
+| Grok 4.7 | 56.8 | 43.7 | 75.1 | out |
+| GPT-6.1 Sol | 75.5 | 75.1 | 87.7 | qualifies |
+| Sonnet 5.5 | 80.0 | 77.8 | 87.3 | qualifies |
+| Opus 5.5 | 83.3 | 82.0 | 90.6 | qualifies |
+| GPT-6 Astra | 79.6 | 80.2 | 89.0 | qualifies |
+| Fable 5.2 | 84.4 | 85.4 | 94.7 | qualifies |
+| Gemini 4 Carbon | 80.9 | 78.5 | 93.0 | qualifies |
 
 Each model that falls short is listed under `skipped` with the reason, for
-example `below need on agentic (69.1 < 70)`. A model with no evidence at all is
+example `below need on agentic (43.7 < 70)`. A model with no evidence at all is
 `unranked` and skipped. A new release with no scores of its own inherits, per
 axis, the best score of its family or of the same vendor's models at or below
 its hinted tier, labelled `assumed`, until its own data arrives. A Gemini
@@ -145,8 +145,8 @@ subscription a model consumes.
 | Cost tier | Blended $/M | Qualifying models in the example |
 | --- | --- | --- |
 | `economy` | below 1 | none |
-| `standard` | 1 to below 5 | Sol ($4), Sonnet 5.5 ($4), Gemini 4 Carbon ($4) |
-| `premium` | 5 to below 12 | Opus 5.5 ($8) |
+| `standard` | 1 to below 5 | Sol ($4), Sonnet 5.5 ($4) |
+| `premium` | 5 to below 12 | Opus 5.5 ($8), Gemini 4 Carbon ($8) |
 | `xpremium` | 12 or above | Fable 5.2 ($16), Astra ($20) |
 
 The cost tiers have names of their own. `light`, `daily`, `advanced` and
@@ -198,7 +198,8 @@ Carbon, twelve days before its month ends:
 | Claude Code, Sonnet 5.5 (standard) | Claude weekly | 28.6% | 30% | 0 | -1.4 | 1.5 pp | 31.5% | available |
 | Claude Code, Opus 5.5 (premium) | same | 28.6% | 30% | 0 | -1.4 | 2 pp | 32% | available |
 | Claude Code, Fable 5.2 (xpremium) | Fable weekly | 28.6% | 62% | 0 | -33.4 | 2.5 pp | 64.5% | available |
-| Cursor, Sonnet 5.5 or Gemini 4 Carbon (standard) | Cursor Other Models | 60% | 84% | 0 | -24 | 1.5 pp | 85.5% | caution |
+| Cursor, Sonnet 5.5 (standard) | Cursor Other Models | 60% | 84% | 0 | -24 | 1.5 pp | 85.5% | caution |
+| Cursor, Gemini 4 Carbon (premium) | same | 60% | 84% | 0 | -24 | 2 pp | 86% | caution |
 
 - **The bucket with the highest score comes first.** Codex has used little
   of a week that is mostly over: +61.4. Claude has 70% left, but of a week
@@ -210,7 +211,7 @@ Carbon, twelve days before its month ends:
 - **The score orders, the thresholds decide.** They apply to the prospective
   usage, whatever the score. Below 85% is available. From 85% to below 90% is
   caution: used only when nothing is available, with a warning. Cursor's
-  bucket is still at 84%, but one more worker takes it to 85.5%, so it comes
+  bucket is still at 84%, but one more worker takes it past 85%, so it comes
   after every available route although Fable scores lower. From 90% a route
   is never picked automatically. A score below zero holds nothing back: the
   Claude routes stay available and are taken when Codex cannot do the job.
@@ -247,7 +248,7 @@ advanced → codex · gpt-6.1-sol · medium (high confidence)
   codex gpt-6.1-sol: weekly 8% reported + 2 pp reserved (1 worker) + 1.5 pp for this worker = 11.5% prospective (available), 71.43% of the window elapsed, score +61.43, resets in 2d
   needs coding=mid agentic=mid reasoning=low; eligible routes: 7 across all cost tiers
   cost: standard ($4.00/M blended, maker price)
-  coding 79.8 measured, agentic 75.5 measured, reasoning 88.7 measured
+  coding 75.5 measured, agentic 75.1 measured, reasoning 87.7 measured
   effort: medium from mid effort demand (balanced policy), passed as --effort
   selection: quota bucket codex weekly has pace score +61.43 (71.43% of the window elapsed - 10% effective usage; bucket 1 of 4 with an eligible route); most economical eligible route in it below the 85% caution threshold
   next best: codex gpt-6-astra (weekly 12.5% prospective, available, weekly pace score +61.43, $20.00/M blended)
@@ -278,8 +279,8 @@ reservation. See
 
 - **Codex is at its limit.** Sol and Astra cannot be used; the next bucket is
   Claude's weekly, and its most economical route is Sonnet 5.5.
-- **The job needs more coding.** At `coding=high` (82 or more), Sol (79.8)
-  is no longer eligible. Astra (83.8), on the same bucket, takes the job.
+- **The job needs more coding.** At `coding=high` (79 or more), Sol (75.5)
+  is no longer eligible. Astra (79.6), on the same bucket, takes the job.
 - **Another quota scores higher.** If Claude's week were the one about to end
   with most of it unused, its bucket would score higher than Codex's and come
   first, and Sonnet 5.5, its most economical route, would win; Opus on the

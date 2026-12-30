@@ -469,7 +469,7 @@ cost: economy < $1 ≤ standard < $5 ≤ premium < $12 ≤ xpremium (per million
 **Illustrative `ranking --axis coding` text excerpt** (… other model rows):
 
 ```text
-gpt-6.1-sol  standard $4.00/M price  evidence frontier  coding 79.8 A measured(5)  agents: codex
+gpt-6.1-sol  standard $4.00/M price  evidence frontier  coding 75.5 A measured(4)  agents: codex
 ```
 
 **Next:** use `status` for availability and usage, `tiers` for cost grouping,

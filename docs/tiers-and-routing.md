@@ -132,10 +132,10 @@ that axis:
 | Need | Meaning | coding | agentic | reasoning |
 | --- | --- | --- | --- | --- |
 | `min` | No minimum | — | — | — |
-| `low` | Daily evidence band | 60 | 35 | 70 |
-| `mid` | Advanced evidence band | 75 | 70 | 80 |
-| `high` | Frontier evidence band | 82 | 80 | 86 |
-| `top` | Frontier band and at or above `topBands` | 87 | 82 | 90 |
+| `low` | Daily evidence band | 56 | 35 | 70 |
+| `mid` | Advanced evidence band | 72 | 70 | 80 |
+| `high` | Frontier evidence band | 79 | 80 | 86 |
+| `top` | Frontier band and at or above `topBands` | 83.5 | 82 | 90 |
 
 These are the cuts of the current snapshot (`bands` and `topBands`); a data
 refresh can move them. The `low` cut sits under the good small models, so a
