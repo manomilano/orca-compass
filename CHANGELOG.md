@@ -2,6 +2,18 @@
 
 ## 0.3.2
 
+- **Setup takes one step.** On a first run with a usable route, `orcacompass
+  setup` shows the agents it found and saves automatic routing when you press
+  Enter. Choose **Customize settings**, or run setup again, for a menu of agents,
+  favorite routes, blocked models and the favorite usage threshold. **Preview
+  routing** shows a route per tier without reserving quota. Nothing is written
+  until **Save & exit**, and canceling discards every edit.
+- **Setup in chat saves all changes at once.** The bundled Skill reads a compact
+  summary, offers the recommended settings or customization, and applies direct
+  requests such as "disable Grok and prefer Codex for daily tasks" together. New
+  for scripts, all with `--json`: `setup --summary`, `setup --yes`,
+  `setup --preview [--stdin]` and `setup --apply --stdin`. `setup --json`,
+  `--complete` and `--skip` still work.
 - **Compressed rows in Orca's model catalog are read.** Orca now stores most
   rows of `agent-model-catalog.db` compressed with zstd. OrcaCompass dropped
   those rows without a word and used an older uncompressed one, or none, so new
