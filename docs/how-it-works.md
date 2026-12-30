@@ -77,7 +77,9 @@ effort demand (how much the worker should think):
 orcacompass route --need coding=mid,agentic=mid,reasoning=low --demand mid --json
 ```
 
-Each level is a minimum score on that axis. `min` has no minimum.
+Each level is a minimum score on that axis. `min` has no minimum. These were
+the minimums in the example's snapshot; `orcacompass tiers --axis coding` prints
+the current ones:
 
 | Axis | `low` | `mid` | `high` | `top` |
 | --- | --- | --- | --- | --- |
@@ -87,13 +89,13 @@ Each level is a minimum score on that axis. `min` has no minimum.
 
 `low` sits under the good small models, so a simple job can go to one. `mid`
 sits under the current daily workers and `high` under the frontier models.
-`top` is for the rare job `high` is not enough for; only a few models, such as
-Opus 5.6 and Fable 5.2, reach it on every axis. A model that meets a level also meets every
-level below it.
+`top` is for the rare job `high` is not enough for; only a few of the
+strongest models reach it on every axis. A model that meets a level also meets
+every level below it.
 
 So this job asks for coding 72 or more, agentic 70 or more and reasoning 70 or
-more. The cuts travel with the evidence snapshot, so a data refresh can move
-them. [Skill workflow](skill-workflow.md) explains how to rate a job;
+more. These minimums come with the evidence snapshot, so a data refresh can
+move them. [Skill workflow](skill-workflow.md) explains how to rate a job;
 `--tier` is a shorthand for the same level on every axis. The highest level
 here, `mid`, makes Advanced the requested tier, which sets the default effort
 and which [preference](tiers-and-routing.md#preferences-pins) applies.

@@ -583,7 +583,8 @@ standard:
 
 `--axis <coding|agentic|reasoning>` instead groups by that axis's evidence bands
 and prints its capability cuts. Those keep the tier names, because they
-measure strength, not cost:
+measure strength, not cost. For example (the numbers come with the evidence
+snapshot and can change):
 
 ```text
 coding: light < 56 ≤ daily < 72 ≤ advanced < 79 ≤ frontier; the top need takes 83.5 or more
