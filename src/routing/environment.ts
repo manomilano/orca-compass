@@ -68,7 +68,7 @@ export async function loadPlacements(config: Config, deps: GatherDeps = {}): Pro
   return { table: built.table, rebuilt: why, ...(built.saveError !== undefined ? { saveError: built.saveError } : {}) };
 }
 
-export async function gather(config: Config, deps: GatherDeps = {}): Promise<Gathered> {
+export async function gather(config: Config, deps: GatherDeps = {}, options: { readOnly?: boolean } = {}): Promise<Gathered> {
   const now = deps.now ?? Date.now();
   const run = deps.run ?? runCommand;
   const dir = deps.cacheDir ?? cacheDir();
@@ -80,7 +80,7 @@ export async function gather(config: Config, deps: GatherDeps = {}): Promise<Gat
   ]);
   const { table } = placements;
   // Reported usage is never adjusted. Reservations travel next to it and the quota view is rebuilt from both.
-  const synced = syncReservations(withNoQuotaOptIn(reported, config), now, config, dir, workers, { discoveries: table.agents });
+  const synced = syncReservations(withNoQuotaOptIn(reported, config), now, config, dir, workers, { discoveries: table.agents, readOnly: options.readOnly });
   const rejections = activeRejections(readRejections(deps.readFile ?? readTextFile, deps.cacheDir ?? cacheDir()), now, config.rejectionTtlHours);
   const env: Environment = {
     now,

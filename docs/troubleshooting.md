@@ -77,8 +77,8 @@ not on your PATH (`npm prefix -g` shows where npm installs). Add that folder
 on Windows, or its `bin` subfolder on macOS/Linux, to PATH and open a new terminal.
 
 **`orcacompass setup asks its questions in a terminal, and this is not one.`**
-Ask your orchestrator to "set up OrcaCompass" in chat instead (it reads
-`orcacompass setup --json`), or set things one at a time with `agents`,
+Ask your orchestrator to "set up OrcaCompass" in chat, inspect
+`orcacompass setup --summary --json`, or change one setting with `agents`,
 `prefer` and `ban`. See [First-time setup](getting-started.md#first-time-setup).
 
 ## Updates

@@ -41,12 +41,15 @@ import {
 } from './update.js';
 import { UPDATE_MODES, type UpdateMode } from './types.js';
 import { VERSION } from './version.js';
-import { setupInfo, setupWizard, type Terminal } from './setup.js';
+import { setupInfo, setupPreview, setupSnapshot } from './setup.js';
+import { saveSetup, setupDraft } from './setup-draft.js';
+import { setupWizard, type Terminal } from './setup-terminal.js';
 import { verifyWorker, type Verdict } from './verify.js';
 
 export type MainDeps = GatherDeps & {
   /** The interactive terminal for `setup`; absent when stdin or stdout is not a TTY. */
   terminal?: Terminal;
+  stdin?: () => Promise<string>;
   /** `verify` polls Orca with these; tests replace them. */
   sleep?: (ms: number) => Promise<void>;
   clock?: () => number;
@@ -115,8 +118,12 @@ commands:
   ban [<model-or-family>...] [--json]  never route these models
   unban <model-or-family>... [--json]
   refresh [--json]                     refetch metadata and rebuild the placement table
-  setup                                answer a few questions (needs a terminal)
-  setup --json                         what the setup questions need, for a chat setup
+  setup                                accept recommendations or edit settings in a terminal
+  setup --summary --json               compact choices and availability
+  setup --yes --json                   accept defaults or keep existing settings
+  setup --preview [--stdin] --json     preview settings or a patch without reserving
+  setup --apply --stdin --json         validate and save one JSON patch
+  setup --json                         full discovery, settings and options
   setup --complete [--json]            finish chat setup, including unchanged defaults
   setup --skip [--json]                keep the defaults and stop offering setup
   --version                            print the installed version`;
@@ -1280,21 +1287,53 @@ async function installCommand(command: 'install' | 'update' | 'uninstall', args:
 
 // --- setup ----------------------------------------------------------------------------------
 
+async function readSetupInput(): Promise<string> {
+  if (process.stdin.isTTY) throw new Error('Pipe a JSON patch to stdin or redirect a file.');
+  process.stdin.setEncoding('utf8');
+  let input = '';
+  for await (const chunk of process.stdin) input += chunk;
+  return input;
+}
+
 async function setupCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
-  const v = parse(args, { json: { type: 'boolean' }, skip: { type: 'boolean' }, complete: { type: 'boolean' } });
-  if (v.skip && v.complete) throw new UsageError('choose either --complete or --skip');
+  const flag = { type: 'boolean' } as const;
+  const v = parse(args, { json: flag, skip: flag, complete: flag, summary: flag, yes: flag, preview: flag, apply: flag, stdin: flag });
+  if ([v.skip, v.complete, v.summary, v.yes, v.preview, v.apply].filter(Boolean).length > 1) {
+    throw new UsageError('choose one setup mode: --summary, --yes, --preview, --apply, --complete or --skip');
+  }
+  if (v.stdin && !v.preview && !v.apply) throw new UsageError('use --stdin with --preview or --apply');
+  if (v.apply && !v.stdin) throw new UsageError('use setup --apply --stdin --json with a JSON patch');
+  const compact = v.summary || v.yes || v.preview || v.apply;
+  if (compact && !v.json) throw new UsageError('add --json to this setup command');
   if (v.skip) return skipSetup(v.json, io, deps);
   if (!v.json && !v.complete && !deps.terminal) {
     io.err([
       'orcacompass setup asks its questions in a terminal, and this is not one.',
-      'In chat, ask your orchestrator to set up OrcaCompass: it reads `orcacompass setup --json` and asks the same questions.',
-      'Or set things one at a time: orcacompass agents, orcacompass prefer, orcacompass ban.',
+      'Run orcacompass setup --summary --json to inspect settings or orcacompass setup --yes --json to accept defaults.',
+      'For full discovery use orcacompass setup --json. Individual commands: orcacompass agents, orcacompass prefer, orcacompass ban.',
     ].join('\n'));
     return 1;
   }
+  let patch: unknown = {};
+  if (v.stdin) {
+    const input = await (deps.stdin ?? readSetupInput)();
+    try {
+      patch = JSON.parse(input.replace(/^\uFEFF/, ''));
+    } catch {
+      throw new Error('Expected one valid JSON patch on stdin. Pipe a JSON object to setup.');
+    }
+  }
   if (v.complete && !existsSync(configPath())) updateConfigFile(() => {});
   const config = readConfig(io);
-  const env = await gatherEnvironment(config, deps);
+  const { env, ledgerError } = await gather(config, deps, { readOnly: true });
+  if (compact) {
+    const draft = setupDraft(config, patch, env);
+    if (v.yes || v.apply) saveSetup(config, draft, env);
+    const result = v.preview ? setupPreview(env, draft, ledgerError) : setupSnapshot(env, draft, ledgerError).summary;
+    const notice = (v.yes || v.apply) && updateNotice(config, deps, true);
+    io.out(JSON.stringify({ ...result, ...(notice ? { update: notice } : {}) }));
+    return 0;
+  }
   if (v.json) {
     const notice = updateNotice(config, deps, true);
     io.out(JSON.stringify({ ...setupInfo(env, config), ...(notice ? { update: notice } : {}) }, null, 2));
@@ -1306,7 +1345,7 @@ async function setupCommand(args: string[], io: IO, deps: MainDeps): Promise<num
     noticeText(notice, io);
     return 0;
   }
-  const code = await setupWizard(deps.terminal!, env, config);
+  const code = await setupWizard(deps.terminal!, env, config, ledgerError);
   // A cancelled setup shows no notice and leaves it for the next command.
   if (code === 0) noticeText(updateNotice(config, deps, true), io);
   return code;
@@ -1316,7 +1355,7 @@ async function setupCommand(args: string[], io: IO, deps: MainDeps): Promise<num
 async function skipSetup(json: boolean | undefined, io: IO, deps: MainDeps): Promise<number> {
   if (!existsSync(configPath())) updateConfigFile(() => {});
   const config = readConfig(io);
-  const env = await gatherEnvironment(config, deps);
+  const { env } = await gather(config, deps, { readOnly: true });
   const used = env.discoveries.filter((d) => !agentSkipReason(d, env, config)).map((d) => d.agent);
   const orca = env.orcaAgents?.known ? 'they follow the agents enabled in Orca' : "Orca's agent switches could not be read";
   const notice = updateNotice(config, deps, true);
@@ -1719,7 +1758,8 @@ export function armBackgroundDeadline(automatic: boolean, exit: (code: number) =
 
 if (isEntry()) {
   const io: IO = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) };
-  const terminal = process.stdin.isTTY && process.stdout.isTTY ? { input: process.stdin, output: process.stdout } : undefined;
+  const terminal = process.stdin.isTTY && process.stdout.isTTY
+    ? { input: process.stdin, output: process.stdout, plain: process.env.TERM === 'dumb' } : undefined;
   // The background check ends itself after a fixed time, whatever it is waiting for, so its lookup lock is
   // never held by a live process for long. The automatic worker has a separate budget for idleness and rollback.
   if (process.argv[2] === BACKGROUND_COMMAND) armBackgroundDeadline(process.argv.includes('--automatic'), code => process.exit(code));

@@ -99,55 +99,45 @@ and model bans for later jobs. Choose one of the three setup methods below.
 orcacompass setup
 ```
 
-The wizard asks about agents, favorites and bans, then shows a summary.
-It asks to save when settings changed or the config does not exist; if an
-existing config is unchanged, it exits without another confirmation.
-Press Enter to keep the answer shown in brackets; running it
-again starts from your current settings. Ctrl+C saves nothing.
+On a first run, review the active agents and model counts. Press **Enter**
+on **Use recommended settings** to save automatic routing. The defaults
+follow future changes in Orca. Agents that require explicit consent for use
+without quota data still require it. If no tier can route, check sign-in,
+enable an agent in Orca, or run `orcacompass refresh` and reopen setup.
 
-1. **Agents.** Every known agent is listed with: installed, enabled in Orca
-   (`yes`, `no`, `unknown`), Orca usage status and model count. The default is
-   the agents that are installed, have models, are not switched off in Orca
-   (`yes` or `unknown`) and are not switched off in your config. Your answer is written as `allowAgents` /
-   `denyAgents`, through the same edits as `orcacompass agents`.
-2. **Favorites (optional).** For each tier the current pick and its
-   alternatives are shown with their usage, counting reserved workers and one
-   more. Choose one as the favorite, or 0 for none. A favorite is used while
-   that usage stays below the limit (default 90%) on every quota it draws on;
-   at or above it, routing goes on without the favorite, with a warning. The
-   wizard asks for that limit when you set at least one favorite. Written as `pins` and `preferRiskLimit`.
-3. **Bans (optional).** The model families found (and their models) are listed;
-   name families or model ids never to use. Written as `banModels`. An agent id that is not also a discovered model family
-   is refused here: to stop using a whole agent, leave it out in question 1.
-4. **Summary.** The settings in plain words, one example route per tier (with
-   any warning), the config file path, and a yes/no to save when needed. Only what an
-   answer changed is written; every other key keeps its value and position.
+Choose **Customize settings** or run setup again to open the settings menu.
+Use the arrow keys and Enter. Limited terminals show numbered choices.
 
-Without a terminal (stdin or stdout is not a TTY) `setup` exits 1 and points to
-the chat setup and the individual commands.
+- **Agents** lists configured choices separately from current availability.
+  Space toggles an agent, including one you want to use later. Enter accepts
+  the selection into the draft. In numbered mode enter a number to toggle it.
+  Use **Reset to follow all agents** to remove a previous allowlist or exclusions.
+- **Favorite routes** lets you edit one tier. Choose Automatic to clear it.
+  An inactive favorite stays saved until you change or clear it.
+- **Blocked models** lists families for selected agents. Type a model ID or
+  unblock an entry, even one that is no longer discovered.
+- **Advanced settings** changes the favorite threshold (default 90%).
+  Usage includes reservations and the next worker. Reaching the threshold
+  on any quota triggers automatic selection. The effective cap is 100%.
+- **Preview routing** shows the draft's examples and warnings for every tier.
+  It starts no workers and reserves no quota.
+
+Back returns to settings. **Save & exit** writes the draft once. Cancel,
+Ctrl+C and EOF discard it. Without a terminal, plain setup exits 1.
+Use [the JSON commands](commands.md#setup) for scripts.
 
 ### In chat, through the orchestrator
 
-With the Skill installed, ask your orchestrator (the agent coordinating your
-workers) to "set up OrcaCompass".
-It runs `orcacompass setup --json`, which prints everything the questions need
-(`configPath`, `configExists`, `orcaAgents`, the current `config`, `agents` with
-`preselected`, `tiers` with `pick`/`preferred`/`options`, `families`), asks the
-same three questions in plain words, and applies the answers with
-`orcacompass agents`, `orcacompass prefer` and `orcacompass ban`. It never edits
-the file by hand.
+Ask your orchestrator to “set up OrcaCompass”. It reads a compact summary
+and offers automatic routing or customization. Accepting the recommendation
+saves defaults on first use and preserves existing settings on later runs.
+You can also give direct instructions such as “Disable Grok and prefer Codex
+for daily tasks”. The Skill stages changes together, refreshes related options
+from a preview and saves once. Canceling leaves your config untouched.
 
-It finishes with `orcacompass setup --complete --json`,
-including when every answer kept its default. The command creates an empty
-config if needed. The presence of that file marks setup complete, so later
-conversations do not offer setup again. Existing settings are preserved.
-
-The Skill also offers setup once, before the first route in a conversation,
-when `setup --json` reports `configExists: false`. If you decline, the
-orchestrator runs `orcacompass setup --skip`. This creates an empty config file
-if none exists, so the Skill does not repeat the offer. The orchestrator reports
-which agents it will use; routing still checks installation, model availability,
-and Orca's agent switches.
+The Skill offers setup before the first route if the config is absent.
+Declining this offer runs `orcacompass setup --skip`, which creates an empty
+config and stops future offers. The orchestrator reports which agents it uses.
 
 ### Command by command
 

@@ -31,6 +31,8 @@ export interface Synced {
 }
 
 export interface SyncOptions {
+  /** Reconcile an in-memory copy only, including recovery. */
+  readOnly?: boolean;
   /** The placed models, to reconstruct the buffer row and windows of live workers after a corrupt ledger. */
   discoveries?: readonly PlacedAgent[];
   /** Lock timing, for tests. */
@@ -136,6 +138,12 @@ export function syncReservations(
   const preview = state.ledger;
   const before = JSON.stringify(preview);
   const merged = syncLedger(preview, usage, now, config, workers);
+  if (opts.readOnly) {
+    if (state.corrupt !== undefined && workers) {
+      preview.reservations.push(...recoverReservations(preview.reservations, workers.states, merged, now, config, opts.discoveries).added);
+    }
+    return { usage: merged, reservations: preview.reservations, error: state.error ?? state.corrupt };
+  }
   if (state.corrupt === undefined && state.error === undefined && JSON.stringify(preview) === before) return { usage: merged, reservations: preview.reservations };
   try {
     return withLedger(dir, (ledger, info) => {
