@@ -56,6 +56,14 @@ const config = (extra: object = {}) => writeFileSync(configPath(), JSON.stringif
 const routeArgs = ['route', '--tier', 'light', '--agent', 'antigravity', '--effort', 'high', '--json'];
 
 describe('no-quota', () => {
+  it.each([false, true])('does not recommend a no-quota provider in setup (opt-in %s)', async (allowNoQuotaAgents) => {
+    config({ allowNoQuotaAgents });
+    expect(await main(['setup', '--preview', '--json'], io, withNoQuotaAccount())).toBe(0);
+    const result = JSON.parse(out());
+    expect(result).toMatchObject({ ready: false, availableAgents: [], tiers: { light: { pick: null, options: [] } } });
+    expect(result.agents.find((a: { id: string }) => a.id === 'antigravity').reason).toContain('no quota data');
+  });
+
   it('shows off by default and changes nothing by looking', async () => {
     expect(await main(['no-quota'], io, fakeDeps)).toBe(0);
     expect(out()).toBe('no-quota: off (default; turn on: orcacompass no-quota on)');

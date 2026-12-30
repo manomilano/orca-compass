@@ -124,13 +124,15 @@ To work on OrcaCompass itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 orcacompass setup
 ```
 
-`setup` asks three short questions in the terminal (which agents to use,
-optional favorite routes per tier, models never to use), then shows the
-result with an example route per tier and saves it once you confirm. Press
-Enter to keep any answer; running it again starts from your current settings.
-With the Skill installed you can also just ask your orchestrator to "set up
-OrcaCompass": it asks the same questions in chat (and offers to before your
-first route).
+On a first run with available routes, press **Enter** to start automatic
+routing. Setup follows the agents available in Orca as they change. Run
+`orcacompass setup` again to change agents, favorites, blocked models or
+the favorite usage threshold. **Preview routing** shows a route per tier
+without reserving quota. Choose **Save & exit** to write your changes once.
+
+With the Skill installed, ask your orchestrator to “set up OrcaCompass”.
+It offers recommended settings or lets you customize just what you need.
+See the [setup commands](docs/commands.md#setup) for scripts and JSON patches.
 
 Everything `setup` does is also a command of its own:
 

@@ -16,41 +16,23 @@ agent, model and effort; Orca's skill supplies placement and lifecycle rules.
 
 ## First-time setup
 
-When the user asks for setup, or before the first route in a conversation,
-read `orcacompass setup --json`. If `configExists` is false, offer setup once.
-If declined, run `orcacompass setup --skip`, report the agents it says are
-used, and route with the defaults.
+Read `orcacompass setup --summary --json` once when asked for setup or
+before the first route. Reuse that summary for the first offer if
+`configured` is false. Report available agents and model counts, missing
+tiers and warnings. If no tier can route, offer recovery or customization only.
 
-For chat setup, keep that JSON document and ask each question in a separate
-message, showing the current `config` as defaults. A skipped answer keeps its
-setting:
+Accepting automatic settings takes one more command, `orcacompass setup --yes --json`.
+Report the returned settings. Declining the first-route offer runs
+`orcacompass setup --skip` and reports the agents used with defaults.
 
-1. **Agents:** show every agent's installation, `enabledInOrca`, `orcaUsage`
-   and model count. Start with `preselected: true`. Disable only preselected
-   agents the user dropped and enable only agents they added, using
-   `orcacompass agents disable|enable <id>...`. An added agent whose Orca
-   setting is `no` also needs enabling in Orca's settings.
-2. **Favorites:** for each tier show `pick`, `preferred`, and `options`
-   (agent, model, `usagePercent`, `blocked`). Apply the option's `model` with
-   `orcacompass prefer <tier> <agent> <model>` (naming an effort-variant id
-   honors that variant's encoded effort), clear with
-   `orcacompass prefer clear <tier>`, and change the limit with
-   `orcacompass prefer --risk-limit <percent>`. A favorite is used while its
-   prospective usage stays below `config.preferRiskLimit` (default
-   `defaultPreferRiskLimit`, 90%; capped at 100%, so a favorite is never
-   routed automatically onto a fully reserved or exhausted quota) on every
-   quota it draws on; at or above it, routing goes on without the favorite,
-   with a warning.
-3. **Bans:** show `families` and `config.banModels`. Apply model or family
-   bans with `orcacompass ban <entry>...` and remove them with
-   `orcacompass unban <entry>...`. Use agent selection for whole agents.
-4. **Finish:** run `orcacompass setup --complete --json` even if all defaults
-   were kept. Summarize agents, favorites and their limit, bans, one example
-   route per tier (including warnings), and `configPath`.
-
-Use these commands to write config; do not edit it by hand. The user can
-also run `orcacompass setup` in a terminal. See
-[First-time setup](getting-started.md#first-time-setup).
+For explicit instructions build one [setup patch](commands.md#setup).
+Ask only about ambiguity. Keep interactive changes in memory, showing just
+the requested details. Before presenting choices affected by an edit, pipe
+the complete draft to `orcacompass setup --preview --stdin --json`.
+Use its examples for all tiers without reserving quota. Let the user resolve
+inactive favorites. On approval pipe the patch once to
+`orcacompass setup --apply --stdin --json` and summarize its result. Canceling
+discards the draft. See [First-time setup](getting-started.md#first-time-setup).
 
 ## The five steps for each job {#rate-the-work}
 

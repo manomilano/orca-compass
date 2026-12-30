@@ -163,7 +163,7 @@ describe('SKILL.md', () => {
   });
 
   it.each(commands)('`%s` is a command the CLI accepts', async (command) => {
-    const code = await main(argv(command), io, deps);
+    const code = await main(argv(command), io, { ...deps, stdin: async () => '{"agents":{"disable":["grok"]},"pins":{"daily":{"agent":"codex"}}}' });
     const explained = NOT_RUN_AS_WRITTEN[command];
     if (explained) {
       expect(stderr.join('\n')).toMatch(explained);
@@ -205,6 +205,19 @@ describe('SKILL.md', () => {
     // What the Skill reads when the decision comes back to the coordinator.
     for (const field of ['options', 'reported', 'reserved', 'prospective', 'shortfall']) named(field);
     expect((d.quota as { buckets: object[] }).buckets[0]).toMatchObject({ reported: expect.any(Number), reserved: expect.any(Number), effective: expect.any(Number), buffer: expect.any(Number), prospective: expect.any(Number) });
+  });
+
+  it('uses a compact offer, one approval and read-only examples during setup', async () => {
+    const section = skill.split('## First-time setup')[1].split('## Which providers')[0];
+    expect(section).not.toContain('orcacompass route');
+    for (const mode of ['--summary --json', '--yes --json', '--preview --stdin --json', '--apply --stdin --json']) {
+      expect(section.split('orcacompass setup ' + mode)).toHaveLength(2);
+    }
+    const summary = await runJson(['setup', '--summary', '--json']);
+    for (const field of ['configured', 'availableAgents', 'ready', 'unavailableTiers', 'warnings']) {
+      named(field);
+      expect(summary).toHaveProperty(field);
+    }
   });
 
   it('reads fields the setup output has', async () => {

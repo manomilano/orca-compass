@@ -56,6 +56,10 @@ orcacompass ban [<model-or-family>...] [--json]
 orcacompass unban <model-or-family>... [--json]
 orcacompass refresh [--json]
 orcacompass setup
+orcacompass setup --summary --json
+orcacompass setup --yes --json
+orcacompass setup --preview [--stdin] --json
+orcacompass setup --apply --stdin --json
 orcacompass setup --json
 orcacompass setup --complete [--json]
 orcacompass setup --skip [--json]
@@ -92,6 +96,8 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `refresh` | Evidence and placement caches, always rebuilt |
 | `setup` | The agent, favorite, ban and risk-limit keys above |
 | `setup --json` | Table caches when stale |
+| `setup --summary`, `setup --preview` | Discovery caches only, no config or reservation changes |
+| `setup --yes`, `setup --apply` | Create the config if absent, apply only requested edits, refresh stale caches |
 | `setup --complete` | An empty config if absent; table caches when stale |
 | `setup --skip` | An empty config if absent; table caches when stale |
 | `install`, `update` | Agents' skills folders; a global npm package |
@@ -130,7 +136,7 @@ Unknown agent ids are handled differently by command:
 | Code | Meaning |
 | --- | --- |
 | 0 | Answered. For `route` this covers `ok`, `decide` **and** `none`: check `status` in the output |
-| 1 | Usage error (bad flag, unknown agent, missing argument) or runtime error; also `setup` canceled with Ctrl+C (answering no to "Save" exits 0), and a `route` whose quota could not be reserved (nothing on stdout, nothing routed) |
+| 1 | Usage or runtime error, invalid patch, setup canceled (including Ctrl+C or EOF), or a route whose quota could not be reserved |
 | 2 | Config error: `config error: <path>: <message>` |
 
 ## `install`
@@ -175,17 +181,60 @@ upstream shutdown crash. It does not change your environment or npm's settings.
 
 ## `setup`
 
-First-time setup of agents, favorites and bans. See
-[Getting started](getting-started.md#first-time-setup) for the questions.
+See [Getting started](getting-started.md#first-time-setup) for terminal navigation.
 
 | Form | What it does |
 | --- | --- |
-| `setup` | Interactive questions and a summary in a terminal; nothing is saved until you confirm. Without a terminal it exits 1 |
-| `setup --json` | Prints what the questions need, for an orchestrator asking them in chat |
+| `setup` | Accept recommendations with Enter or edit settings. Repeat runs open the menu. Requires a terminal |
+| `setup --summary --json` | Compact discovery and active overrides |
+| `setup --yes --json` | Save defaults if absent, keep any existing file unchanged and return the summary |
+| `setup --preview --json` | Read-only examples for all tiers, agents, selected families and favorite options. Add `--stdin` to preview a patch |
+| `setup --apply --stdin --json` | Validate one patch, write once and return the effective summary |
+| `setup --json` | Full discovery and settings for compatibility |
 | `setup --complete` | Marks chat setup complete, including unchanged defaults |
 | `setup --skip` | Declines setup: keeps existing settings or defaults and stops the chat offer |
 
-`--complete` and `--skip` cannot be combined.
+Choose one mode per call. Summary and preview use one snapshot per call.
+Setup never launches a worker or writes the reservation ledger. The summary
+includes `configured`, `configPath`, `availableAgents` (IDs and discovered model
+counts after exclusions, including models that may need a manual preference),
+`recommendation`, any `overrides`, `warnings` and `unavailableTiers`. Check
+`ready` for at least one usable tier and `unavailableTiers` for gaps.
+Saving settings can succeed even when there are no usable routes.
+
+For example, save this as `patch.json` to disable Grok, prefer Codex for
+daily tasks, clear the Light favorite and adjust model blocks and the limit.
+
+```json
+{
+  "agents": { "disable": ["grok"] },
+  "pins": { "daily": { "agent": "codex" }, "light": null },
+  "banModels": { "add": ["claude-haiku"], "remove": ["old-model"] },
+  "preferRiskLimit": 85
+}
+```
+
+```sh
+orcacompass setup --preview --stdin --json < patch.json
+orcacompass setup --apply --stdin --json < patch.json
+```
+
+- Omitted fields keep their values. Supply one JSON object. Unknown keys,
+  bad types, empty ID lists and conflicts fail before writing.
+- Use non-empty arrays of known agent IDs in `agents.enable` and
+  `agents.disable`, with no overlap. Use `agents.only` alone for an explicit
+  allowlist. Use `{"agents":{"reset":true}}` alone within `agents` to clear
+  both lists and follow future changes. Selection can include unavailable agents.
+- Each of `pins.light`, `pins.daily`, `pins.advanced` and `pins.frontier`
+  takes null to clear or an object with `agent` and optional `model`.
+  A new pin must use a selected agent and an unblocked model. The model ID
+  must match a base or launch ID when that agent lists models. Existing pins
+  can become inactive. Preview flags them without clearing them.
+- `banModels.add` and `banModels.remove` take disjoint lists of model or family
+  IDs, normalized to lowercase. Use base IDs for effort variants. Unmatched
+  entries produce warnings and can be removed even after a model disappears.
+- `preferRiskLimit` takes a finite non-negative number. The effective limit
+  is capped at 100%. The default comes from `defaultPreferRiskLimit`.
 
 `setup --json` prints one document:
 
@@ -195,7 +244,7 @@ First-time setup of agents, favorites and bans. See
 | `orcaAgents` | Orca's agent switches as read, or why they are unknown |
 | `config` | Current `allowAgents`, `denyAgents`, `pins`, `preferRiskLimit`, `banModels` |
 | `defaultPreferRiskLimit` | 90 |
-| `agents` | `agent`, `installed`, `enabledInOrca`, `orcaUsage`, `models` (count), `chosen`, `preselected` (in the default answer to question 1), `verdict` |
+| `agents` | `agent`, `installed`, `enabledInOrca`, `orcaUsage`, `models` (count), `chosen`, `preselected` (legacy default selection), `verdict` |
 | `tiers` | Per tier: `pick`, `preferred`, `options` (agent, `model` to prefer, `blocked`, `usagePercent`: the route's highest prospective usage, or `null` when unknown, `reason`, and on the pick `note` when its task coverage could not be verified), `warnings`. A tier's explicitly preferred route stays visible here even when `upgraded: true` (automatic structural upgrades stay on their own tier) |
 | `families` | Each discovered family with its models and whether it is banned |
 | `update` | Optional: a newer release is out; see [Update notices](#update-notices) |

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readTextFile } from '../src/placements/agents/deps.js';
 import type { Runner } from '../src/system/run.js';
 import { main, type MainDeps } from '../src/cli.js';
-import { configPath } from '../src/paths.js';
+import { cacheDir, configPath } from '../src/paths.js';
 import { fakeDeps } from './helpers/fakes.js';
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -83,7 +83,7 @@ const CONFIGURED = {
   preferRiskLimit: 120,
   banModels: ['claude-haiku'],
 };
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 
 describe('fake machine', () => {
   it('keeps a Claude catalog in the ambient home out of discovery', async () => {
@@ -225,116 +225,294 @@ describe('setup with a preferred unranked model', () => {
 
   it('shows the informational reason in the wizard next to the favorite and in the example routes', async () => {
     writeFileSync(configPath(), JSON.stringify(PINNED, null, 2));
-    const { code, screen } = await wizard(['', '', '', '', '', '', '', ''], withMystery);
+    const { code, screen } = await wizard(['2', '4', 'back', '5', '6'], withMystery);
     expect(code).toBe(0);
-    expect(screen).toMatch(/^Frontier: now codex · mystery-9 · high; favorite: codex mystery-9$/m);
-    expect(screen).toContain(`  note on 1: ${REASON}`);
-    expect(screen).toMatch(new RegExp(`^ {2}frontier\\s+codex · mystery-9 · high\\n {12}note: ${escape(REASON)}$`, 'm'));
-    // Ranked routes carry no note.
-    expect(screen.match(/note: /g)).toHaveLength(1);
-    expect(screen).toMatch(/^Nothing changed\. Config: /m);
+    expect(screen).toContain('Frontier — Codex mystery-9');
+    expect(screen.match(new RegExp(REASON, 'g'))!.length).toBeGreaterThanOrEqual(2);
+    expect(screen).toContain('codex · mystery-9 · high');
   });
 });
 
-describe('setup wizard', () => {
-  it('exits 1 without a terminal and points to the chat flow and the commands', async () => {
+async function setup(mode: string, patch?: unknown, extra: MainDeps = {}) {
+  stdout = [];
+  stderr = [];
+  const args = ['setup', mode, '--json', ...(patch === undefined ? [] : ['--stdin'])];
+  const code = await main(args, io, { ...deps, ...extra, stdin: async () => typeof patch === 'string' ? patch : JSON.stringify(patch) });
+  expect(code, stderr.join(' ')).toBe(0);
+  expect(stdout).toHaveLength(1);
+  return JSON.parse(stdout[0]);
+}
+
+async function keys(sequence: string, previous = false) {
+  const setRawMode = vi.fn();
+  const input = Object.assign(new PassThrough(), { isRaw: previous, setRawMode });
+  const output = new PassThrough();
+  let screen = '';
+  output.on('data', (chunk) => (screen += String(chunk)));
+  input.end(sequence);
+  const code = await main(['setup'], io, { ...deps, terminal: { input, output } });
+  expect(setRawMode.mock.calls).toEqual([[true], [previous]]);
+  expect(input.listenerCount('data')).toBe(0);
+  return { code, screen };
+}
+
+describe('setup menu', () => {
+  it('prints actionable help immediately without a terminal', async () => {
     expect(await main(['setup'], io, deps)).toBe(1);
-    expect(stderr.join('\n')).toMatch(/orcacompass setup --json/);
-    expect(stderr.join('\n')).toMatch(/orcacompass agents, orcacompass prefer, orcacompass ban/);
+    expect(stderr.join(' ')).toContain('setup --summary --json');
+    expect(stderr.join(' ')).toContain('setup --yes --json');
+    expect(stdout).toEqual([]);
   });
 
-  it('keeps every default on a first run and saves a config that changes nothing', async () => {
-    const { code, screen } = await wizard(['', '', '', '']);
+  it('saves automatic defaults on a single Enter in both terminal modes', async () => {
+    const { code, screen } = await keys('\r');
     expect(code).toBe(0);
-    expect(screen).toMatch(/^ {2}#\s+agent\s+installed\s+enabled in Orca\s+Orca usage\s+models$/m);
-    expect(screen).toMatch(/^ {2}3\s+cursor\s+yes\s+no\s+ok\s+\d+$/m);
-    expect(screen).toMatch(/Use which agents\? Numbers or names, separated by commas \[claude, codex\]: /);
-    expect(screen).toMatch(/stays below 90% \(the default\) on every quota it draws on/);
-    expect(screen).toMatch(/Set favorites\? \[y\/N\]: /);
-    expect(screen).toMatch(/^ {2}\d+\s+claude-haiku\s+claude-haiku-5-5, /m);
-    expect(screen).toMatch(/^Agents used: claude, codex$/m);
-    expect(screen).toMatch(/^Not used: cursor \(not enabled in Orca\), grok \(not signed in or unavailable\), /m);
-    expect(screen).toMatch(/^Favorites: none; every tier takes the route with the most capacity to spare$/m);
-    expect(screen).toMatch(/^Never used: nothing$/m);
-    // Every window is 60% elapsed: Codex's weekly (20% used) scores higher than Claude's (50%), so every tier starts there.
-    expect(screen).toMatch(/^ {2}light\s+codex · gpt-6-luna · low$/m);
-    expect(screen).toMatch(/^ {2}frontier\s+codex · gpt-6-astra · high$/m);
-    expect(screen).toMatch(/^ {2}advanced\s+codex · gpt-6\.1-sol · medium \(standard cost tier\)$/m);
-    expect(screen).toMatch(new RegExp(`Saved ${escape(configPath())}$`, 'm'));
+    expect(screen).toContain('OrcaCompass is ready. Claude Code, Codex');
+    expect(screen).toContain('Run orcacompass setup');
+    expect(screen).not.toMatch(/claude-haiku|Preview routing|gpt-6/);
+    expect(config()).toEqual({});
+    process.env.ORCACOMPASS_HOME = mkdtempSync(join(tmpdir(), 'oc-plain-'));
+    expect((await wizard([''])).code).toBe(0);
     expect(config()).toEqual({});
   });
 
-  it('writes the answers exactly as the agents, prefer and ban commands do, keeping other keys', async () => {
+  it('opens current settings directly, supports Back, edits only the threshold and keeps a no-op byte identical', async () => {
+    const original = JSON.stringify(CONFIGURED);
+    writeFileSync(configPath(), original);
+    const { screen } = await wizard(['1', '2', 'back', '2', 'back', '3', 'back', '6']);
+    expect(screen).toContain('Customize OrcaCompass');
+    expect(screen).not.toContain('Use recommended settings');
+    expect(screen).toContain('not enabled in Orca');
+    expect(screen).toContain('120%');
+    expect(readFileSync(configPath(), 'utf8')).toBe(original);
+    expect((await wizard(['4', '-1', '4', '80%', '6'])).code).toBe(0);
+    expect(config()).toEqual({ ...CONFIGURED, preferRiskLimit: 80 });
+  });
+
+  it('uses arrow keys, Space and Enter to disable an agent in the draft', async () => {
+    writeFileSync(configPath(), '{}');
+    const down = '\x1b[B';
+    expect((await keys('\r' + down + ' \r' + down.repeat(5) + '\r')).code).toBe(0);
+    expect(config()).toEqual({ denyAgents: ['codex'] });
+  });
+
+  it('keeps staged edits when Escape reaches the root menu', async () => {
+    writeFileSync(configPath(), '{}');
+    const down = '\x1b[B';
+    const { code } = await keys(down.repeat(3) + '\r73\r\x1b' + down.repeat(5) + '\r');
+    expect(code).toBe(0);
+    expect(config()).toEqual({ preferRiskLimit: 73 });
+  });
+
+  it('keeps a current favorite on Enter, including an agent-only or inactive one', async () => {
+    const pins = { ...CONFIGURED.pins, daily: { agent: 'codex' }, light: { agent: 'cursor' } };
+    writeFileSync(configPath(), JSON.stringify({ pins }));
+    expect((await wizard(['2', '1', '', '2', '2', '', '2', '3', '', '6'])).code).toBe(0);
+    expect(config()).toEqual({ pins });
+    const down = '\x1b[B';
+    expect((await keys(down + '\r' + down.repeat(2) + '\r\r' + down.repeat(5) + '\r')).code).toBe(0);
+    expect(config()).toEqual({ pins });
+  });
+
+  it('refuses a newly contradictory favorite on save and lets the user keep editing', async () => {
     writeFileSync(configPath(), INITIAL);
-    // Daily and Advanced both offer Sonnet now; keep Daily empty and choose Advanced option 1, limit 120%; bans: family 2 (claude-haiku) and grok-9; save.
-    const { code, screen } = await wizard(['1', 'y', '', '', '1', '', '120%', '2, grok-9', 'y']);
-    expect(code).toBe(0);
-    expect(screen).toMatch(/^Advanced: now claude · claude-sonnet-5-5 · medium; favorite: none$/m);
-    expect(screen).toMatch(/^ {2}1\s+claude claude-sonnet-5-5\s+52% used with one more worker$/m);
-    expect(screen).toMatch(/^Favorites: Advanced claude claude-sonnet-5-5; used while their usage stays below 120%$/m);
-    expect(screen).toMatch(/^Never used: claude-haiku, grok-9$/m);
-    // Haiku is banned and Codex is off; the next cost tier is Daily Sonnet 5.5.
-    expect(screen).toMatch(/^ {2}light\s+claude · claude-sonnet-5-5 · low \(upgraded to standard\)$/m);
-    const fromWizard = config();
-    expect(fromWizard).toEqual({
-      cursorAuto: false, banModels: ['claude-haiku', 'grok-9'], denyAgents: ['codex'],
-      pins: { advanced: { agent: 'claude', model: 'claude-sonnet-5-5' } }, preferRiskLimit: 120,
-    });
-
-    process.env.ORCACOMPASS_HOME = mkdtempSync(join(tmpdir(), 'oc-setup-'));
-    writeFileSync(configPath(), INITIAL);
-    await main(['agents', 'disable', 'codex'], io, deps);
-    await main(['prefer', 'advanced', 'claude', 'claude-sonnet-5-5'], io, deps);
-    await main(['prefer', '--risk-limit', '120'], io, deps);
-    await main(['unban', 'grok-9'], io, deps);
-    await main(['ban', 'claude-haiku', 'grok-9'], io, deps);
-    expect(config()).toEqual(fromWizard);
-  });
-
-  it('starts from the current config and writes nothing when every answer is kept', async () => {
-    const text = JSON.stringify(CONFIGURED, null, 2);
-    writeFileSync(configPath(), text);
-    const { code, screen } = await wizard(['', '', '', '', '', '', '', '']);
-    expect(code).toBe(0);
-    expect(screen).toMatch(/Use which agents\? Numbers or names, separated by commas \[claude\]: /);
-    expect(screen).toMatch(/120% \(the default is 90%\)/);
-    expect(screen).toMatch(/Set favorites\? \[Y\/n\]: /);
-    expect(screen).toMatch(/^Advanced: now claude · claude-sonnet-5-5 · medium; favorite: claude claude-sonnet-5-5$/m);
-    expect(screen).toMatch(/Favorite for Advanced\? Number, 0 for none \[keep\]: /);
-    expect(screen).toMatch(/would reach what percent\? \[120\]: /);
-    expect(screen).toMatch(/"none" for no bans \[claude-haiku\]: /);
-    expect(screen).toMatch(/^Nothing changed\. Config: /m);
-    expect(screen).not.toMatch(/Save to/);
-    expect(readFileSync(configPath(), 'utf8')).toBe(text);
-  });
-
-  it('asks again after a bad answer, notes an agent Orca has switched off, refuses an agent as a ban, and clears', async () => {
-    writeFileSync(configPath(), JSON.stringify(CONFIGURED));
-    const { code, screen } = await wizard(['8', 'gemini', 'claude cursor', 'maybe', 'y', '0', '0', '', 'codex', '99', 'none', 'y']);
-    expect(code).toBe(0);
-    expect(screen).toMatch(/"8" is not one of the agents above\./);
-    expect(screen).toMatch(/"gemini" is not one of the agents above\./);
-    expect(screen).toMatch(/note: cursor is switched off in Orca; switch it on in Orca's settings \(Agents\) to use it\./);
-    expect(screen).toMatch(/Please answer y or n\./);
-    expect(screen).not.toMatch(/more than what percent/);
-    expect(screen).toMatch(/"codex" is an agent, not a model family; leave it out in question 1/);
-    expect(screen).toMatch(/Numbers go from 1 to \d+\./);
-    expect(config()).toEqual({ denyAgents: ['codex'], preferRiskLimit: 120 });
-  });
-
-  it('lets Enter through when no agent can be used', async () => {
-    const allOff: MainDeps = { readOrcaAgents: async () => ({ known: true, disabled: ['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse'], source: '/fake/db' }) };
-    const { code, screen } = await wizard(['', '', '', ''], allOff);
-    expect(code).toBe(0);
-    expect(screen).toMatch(/separated by commas \[none\]: /);
-    expect(screen).toMatch(/^Agents used: none$/m);
-    expect(screen).toMatch(/^ {2}daily\s+no route$/m);
-  });
-
-  it('cancels without saving when the input ends before the last question', async () => {
-    const { code, screen } = await wizard(['1']);
+    const { code, screen } = await wizard(['2', '2', '2', '1', '2', '', '6', '7']);
     expect(code).toBe(1);
-    expect(screen).toMatch(/Setup canceled; nothing was saved\.$/m);
-    expect(() => readFileSync(configPath())).toThrow();
+    expect(screen).toContain('cannot prefer disabled agent codex');
+    expect(screen).toContain('Setup canceled');
+    expect(readFileSync(configPath(), 'utf8')).toBe(INITIAL);
+  });
+
+  it('can remove a fixed agent list and follow future agents from either interface', async () => {
+    for (const method of ['terminal', 'json']) {
+      writeFileSync(configPath(), '{"allowAgents":["codex"],"denyAgents":["cursor"],"cursorAuto":false}');
+      if (method === 'terminal') expect((await wizard(['1', '8', '6'])).code).toBe(0);
+      else await setup('--apply', { agents: { reset: true } });
+      expect(config()).toEqual({ cursorAuto: false });
+    }
+  });
+
+  it.each(['\x03', '\x04', '', '\x1b[A\r'])('discards edits and restores terminal state on interruption or Cancel (%j)', async (end) => {
+    writeFileSync(configPath(), INITIAL);
+    const { code } = await keys('\x1b[B'.repeat(3) + '\r73\r' + end, true);
+    expect(code).toBe(1);
+    expect(readFileSync(configPath(), 'utf8')).toBe(INITIAL);
+  });
+
+  it('discards edits on text EOF and Cancel, including first run', async () => {
+    for (const a of [[], ['3'], ['2', '4', '20'], ['2', '4', '20', '7'], ['2', '4', '20', '\x03']]) {
+      expect((await wizard(a)).code).toBe(1);
+      expect(existsSync(configPath())).toBe(false);
+    }
+  });
+
+  it('matches a single JSON patch with dependent favorites, a ban and an advanced edit', async () => {
+    writeFileSync(configPath(), INITIAL);
+    const { code, screen } = await wizard(['1', '2', '', '2', '3', '2', '4', '120%', '3', '1', 'claude-haiku', '5', '6']);
+    expect(code).toBe(0);
+    expect(screen).toContain('Claude Code claude-sonnet-5-5');
+    expect(screen).toContain('claude · claude-sonnet-5-5 · low (upgraded to standard)');
+    const saved = config();
+    expect(saved).toEqual({ ...CONFIGURED, cursorAuto: false, banModels: ['grok-9', 'claude-haiku'] });
+    writeFileSync(configPath(), INITIAL);
+    await setup('--apply', { agents: { disable: ['codex'] }, pins: CONFIGURED.pins, preferRiskLimit: 120, banModels: { add: ['claude-haiku'] } });
+    expect(config()).toEqual(saved);
+  });
+
+  it('keeps an inactive preference visible until cleared and allows removing unseen bans', async () => {
+    writeFileSync(configPath(), JSON.stringify({ ...CONFIGURED, denyAgents: ['claude'], banModels: ['future-model'] }));
+    const { screen } = await wizard(['2', '3', '1', '3', '2', '6']);
+    expect(screen).toContain('(inactive)');
+    expect(screen).toContain('Unblock future-model');
+    expect(config()).toEqual({ denyAgents: ['claude'], preferRiskLimit: 120 });
+  });
+});
+
+describe('compact setup and drafts', () => {
+  it('reports missing agents and disabled providers without suggesting readiness', async () => {
+    const missing = await setup('--summary', undefined, { find: () => undefined });
+    expect(missing).toMatchObject({ ready: false, availableAgents: [] });
+    expect(missing.warnings.join(' ')).toContain('orcacompass refresh');
+    const disabled = { readOrcaAgents: async () => ({ known: true, disabled: ['claude', 'codex', 'cursor', 'opencode'], source: '/fake/db' }) };
+    const { screen } = await wizard(['1', '6'], disabled);
+    expect(screen).toContain('not enabled in Orca');
+    expect(screen).toContain('No usable route');
+    expect(screen).not.toMatch(/is ready|Use recommended settings/);
+    expect(await setup('--yes', undefined, disabled)).toMatchObject({ configured: true, ready: false, availableAgents: [] });
+  });
+
+  it('distinguishes a temporary quota skip from a favorite needing repair', async () => {
+    const p = await setup('--preview', { pins: { daily: { agent: 'claude' } }, preferRiskLimit: 25 });
+    expect(p.tiers.daily).toMatchObject({ inactive: false, fallback: ['favorite skipped'] });
+    expect(p.warnings.join(' ')).toContain('preferred claude skipped');
+    expect(p.warnings.join(' ')).not.toContain('favorite inactive');
+  });
+
+  it('keeps an echoed inactive pin while changing another tier, but rejects new conflicts', async () => {
+    const pins = { daily: { agent: 'codex' }, advanced: { agent: 'claude', model: 'claude-sonnet-5-5' } };
+    writeFileSync(configPath(), JSON.stringify({ pins, denyAgents: ['codex'] }));
+    const edit = { pins: { ...pins, light: { agent: 'claude' } } };
+    await setup('--apply', edit);
+    expect(config().pins).toEqual(edit.pins);
+    const bytes = readFileSync(configPath());
+    const conflict = { ...edit, banModels: { add: ['claude-sonnet'] } };
+    expect(await main(['setup', '--apply', '--stdin', '--json'], io, { ...deps, stdin: async () => JSON.stringify(conflict) })).toBe(1);
+    expect(readFileSync(configPath())).toEqual(bytes);
+  });
+
+  it('keeps unknown usage distinct from exhausted quota', async () => {
+    const find = (name: string) => name === 'codex' ? '/fake/codex' : undefined;
+    const unknown = await setup('--preview', undefined, { find, run: async () => ({ code: 1, stdout: '', stderr: 'offline' }) });
+    expect(unknown.ready).toBe(true);
+    expect(unknown.warnings.join(' ')).toContain('usage of codex is unknown');
+    const orca = JSON.parse(orcaFixture);
+    orca.result.rateLimits.codex.weekly.usedPercent = 100;
+    const exhausted = await setup('--preview', undefined, { find, run: async () => ({ code: 0, stdout: JSON.stringify(orca), stderr: '' }) });
+    expect(exhausted).toMatchObject({ ready: false, availableAgents: [], tiers: { daily: { pick: null, options: [] } } });
+    expect(exhausted.unavailableTiers).toHaveLength(4);
+  });
+
+  it('identifies uncovered tiers on a machine with one light model', async () => {
+    const cache = JSON.parse(codexCache);
+    cache.models = cache.models.filter((m: { slug: string }) => m.slug === 'gpt-6-luna');
+    const s = await setup('--summary', undefined, {
+      find: (name) => name === 'codex' ? '/fake/codex' : undefined,
+      readFile: (p) => p.endsWith('models_cache.json') ? JSON.stringify(cache) : deps.readFile!(p),
+    });
+    expect(s.ready).toBe(true);
+    expect(s.unavailableTiers).toContain('frontier');
+    expect(s.unavailableTiers).not.toContain('light');
+    expect(s.warnings.join(' ')).toContain('frontier');
+  });
+
+  it('counts a real pending reservation in previews without modifying it', async () => {
+    expect(await main(['route', '--tier', 'daily', '--json'], io, deps)).toBe(0);
+    const ledger = join(cacheDir(), 'reservations.json');
+    const before = readFileSync(ledger);
+    expect(JSON.parse(before.toString()).reservations).toHaveLength(1);
+    await setup('--summary');
+    const p = await setup('--preview');
+    expect(p.tiers.daily.options[0].usagePercent).toBeGreaterThan(20);
+    await wizard(['2', '5', '7']);
+    expect(readFileSync(ledger)).toEqual(before);
+  });
+
+  it('returns compact discovery, accepts defaults and preserves an existing config verbatim', async () => {
+    const s = await setup('--summary');
+    expect(s).toMatchObject({ configured: false, ready: true, recommendation: { routing: 'automatic', agents: 'all_available' } });
+    expect(s.availableAgents.map((a: { id: string }) => a.id)).toEqual(['claude', 'codex']);
+    expect(JSON.stringify(s)).not.toMatch(/families|options|claude-haiku|gpt-6/);
+    expect((await setup('--yes')).configured).toBe(true);
+    expect(config()).toEqual({});
+    writeFileSync(configPath(), INITIAL);
+    expect((await setup('--yes')).overrides.banModels).toEqual(['grok-9']);
+    expect(readFileSync(configPath(), 'utf8')).toBe(INITIAL);
+  });
+
+  it('uses one snapshot per call without creating config or writing a fresh, populated or corrupt ledger', async () => {
+    const ledger = join(cacheDir(), 'reservations.json');
+    const run = vi.fn(runner);
+    await setup('--summary', undefined, { run });
+    expect(existsSync(ledger)).toBe(false);
+    expect(run.mock.calls.filter(([, a]) => a[0] === 'account')).toHaveLength(1);
+    for (const contents of ['{"version":2,"reservations":[],"snapshots":{}}', 'corrupt']) {
+      writeFileSync(ledger, contents);
+      await setup('--summary');
+      const p = await setup('--preview', { agents: { disable: ['codex'] } });
+      expect(Object.keys(p.tiers)).toHaveLength(4);
+      expect(JSON.stringify(p.tiers)).not.toContain('reservation.id');
+      expect(readFileSync(ledger, 'utf8')).toBe(contents);
+      expect(existsSync(ledger + '.corrupt')).toBe(false);
+      expect(existsSync(configPath())).toBe(false);
+    }
+  });
+
+  it('refreshes examples, families and favorite options after exclusions', async () => {
+    const patch = { agents: { disable: ['codex'] }, banModels: { add: ['claude-haiku'] } };
+    const p = await setup('--preview', patch);
+    expect(p.tiers.light.pick.model).toBe('claude-sonnet-5-5');
+    expect(p.tiers.light.fallback).toContain('upgraded to standard');
+    for (const t of Object.values(p.tiers) as { pick: unknown; options: unknown[] }[]) {
+      expect(JSON.stringify([t.pick, t.options])).not.toMatch(/codex|claude-haiku/);
+    }
+    expect(JSON.stringify(p.families)).not.toMatch(/"agent":"codex"/);
+    expect(existsSync(configPath())).toBe(false);
+  });
+
+  it('applies only, enable, clear, ban edits and an agent-only pin idempotently, preserving unrelated data', async () => {
+    writeFileSync(configPath(), JSON.stringify({ ...CONFIGURED, custom: { future: true } }));
+    const patch = { agents: { only: ['codex'] }, pins: { advanced: null, daily: { agent: 'codex' } }, banModels: { add: ['future-model'], remove: ['claude-haiku'] } };
+    const result = await setup('--apply', patch);
+    expect(result.overrides).toEqual({ allowAgents: ['codex'], pins: { daily: { agent: 'codex' } }, preferRiskLimit: 120, banModels: ['future-model'] });
+    expect(result.warnings.join(' ')).toContain('matches no model');
+    expect(config().custom).toEqual({ future: true });
+    const bytes = readFileSync(configPath());
+    await setup('--apply', patch);
+    expect(readFileSync(configPath())).toEqual(bytes);
+    await setup('--apply', { agents: { enable: ['claude'], disable: ['codex'] } });
+    expect(config().allowAgents).toEqual(['claude']);
+    expect((await setup('--preview')).tiers.daily.inactive).toBe(true);
+  });
+
+  it.each([
+    '{', 'null', '[]', '{"__proto__":{}}', '{"agents":{"only":[]}}', '{"agents":{"only":["claude"],"enable":["codex"]}}',
+    '{"agents":{"enable":["cursor"],"disable":["cursor"]}}', '{"agents":{"disable":["nope"]}}', '{"agents":{"allow":["codex"]}}',
+    '{"banModels":{"add":["codex"]}}', '{"banModels":{"add":["X"],"remove":["x"]}}', '{"banModels":{"add":[""]}}',
+    '{"pins":{"light":{"agent":"claude","extra":1}}}', '{"pins":{"daily":{"agent":"codex","model":"not-a-model"}}}',
+    '{"pins":{"bad":null}}', '{"pins":{"daily":{"agent":"codex"}},"agents":{"disable":["codex"]}}',
+    '{"pins":{"daily":{"agent":"claude","model":"claude-haiku-5-5"}},"banModels":{"add":["claude-haiku"]}}',
+    '{"preferRiskLimit":-1}', '{"preferRiskLimit":"50"}', '{"unexpected":true}',
+    '{"agents":{"reset":false}}', '{"agents":{"reset":true,"only":["codex"]}}',
+  ])('rejects %s without touching the original', async (patch) => {
+    writeFileSync(configPath(), INITIAL);
+    expect(await main(['setup', '--apply', '--stdin', '--json'], io, { ...deps, stdin: async () => patch })).toBe(1);
+    expect(stderr.join(' ')).toMatch(/error:/);
+    expect(stdout).toEqual([]);
+    expect(readFileSync(configPath(), 'utf8')).toBe(INITIAL);
+  });
+
+  it.each([['--apply'], ['--stdin'], ['--preview', '--yes'], ['--complete', '--summary'], ['--yes', '--stdin']])('rejects invalid flags %s', async (...args) => {
+    expect(await main(['setup', ...args, '--json'], io, deps)).toBe(1);
+    expect(existsSync(configPath())).toBe(false);
   });
 });
