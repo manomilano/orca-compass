@@ -10,14 +10,37 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  changes:
+    name: Check changed files
+    runs-on: ubuntu-latest
+    outputs:
+      evidence_only: ${{ steps.diff.outputs.evidence_only }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: diff
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the PR merge result or main push against its actual base.
+          # Unknown bases (e.g. a multi-commit push) default to full CI.
+          if git cat-file -e "$BASE^{commit}" &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . \
+               ':(exclude)data/llmbenchmark/dataset.json' \
+               ':(exclude)data/evidence-archive.json' \
+               ':(exclude)data/evidence-snapshot.json' \
+               ':(exclude)data/evidence-manifest.json'; then
+            echo "evidence_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    name: Tests (ubuntu-latest)
+    needs: changes
+    if: "!cancelled()"
+    runs-on: ubuntu-latest
+    steps: &test-steps
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -31,21 +54,37 @@ jobs:
       - name: Check package during a publish preview
         run: npm --dry-run run test:package
       - name: Build user guide (checks internal links)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.changes.outputs.evidence_only != 'true'
         run: npm run docs:build
       - name: Verify user guide site
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.changes.outputs.evidence_only != 'true'
         run: node scripts/check-site.mjs
       - name: Save compiled CLI for the minimum-runtime check
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.changes.outputs.evidence_only != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: compiled-cli
           path: dist/
 
+  # Keep individual required check names even when the jobs are skipped.
+  windows:
+    name: Tests (windows-latest)
+    needs: changes
+    if: &full-ci ${{ !cancelled() && needs.changes.outputs.evidence_only != 'true' }}
+    runs-on: windows-latest
+    steps: *test-steps
+
+  macos:
+    name: Tests (macos-latest)
+    needs: changes
+    if: *full-ci
+    runs-on: macos-latest
+    steps: *test-steps
+
   node20:
     name: Packaged CLI (Node 20)
-    needs: test
+    needs: [changes, test, windows, macos]
+    if: needs.changes.outputs.evidence_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +99,8 @@ jobs:
       - run: npm run test:package
 
   install:
+    needs: changes
+    if: *full-ci
     name: Installer (${{ matrix.os }})
     strategy:
       fail-fast: false

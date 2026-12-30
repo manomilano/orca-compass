@@ -4,7 +4,7 @@ import { coverage, cutFor, EVIDENCE_ORDER, jobEvidence, needWeightedScore } from
 import { needsFromTier, tierOfNeeds, type Needs } from './needs.js';
 import { DEMAND_EFFORT, EFFORT_LADDER } from './effort.js';
 import {
-  bufferEffortOf, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, displayPool, duration, percentText, pointsText, poolKey, scopeOf, scoreText, statusText,
+  bufferEffortOf, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, displayPool, duration, percentText, pointsText, poolKey, quotaless, scopeOf, scoreText, statusText,
   type BufferEffort, type BufferTier, type CandidateBucket, type CandidateQuota, type QuotaStatus,
 } from './quota.js';
 import { unblockCommand, type Rejection } from './rejection.js';
@@ -16,6 +16,7 @@ import {
   DEMANDS,
   TIERS,
   type AgentId,
+  type AgentUsage,
   type Alternative,
   type Quality,
   type Config,
@@ -202,15 +203,91 @@ export function planRoute(req: RouteRequest, env: Environment, config: Config): 
   return plan;
 }
 
+/** Why an agent without quota data is left out of a route that does not name it. */
+export const NO_QUOTA_COMMAND = 'orcacompass no-quota on';
+export const NO_QUOTA_SKIP = 'no quota data: used only when named with --use or as the only --agent';
+/** Why it is skipped while `allowNoQuotaAgents` is off: Orca reports no quota, which is not a sign-out. */
+export const NO_QUOTA_OFF_SKIP = `Orca has no quota data for this account, which may be billed per use: check with the user before allowing it with ${NO_QUOTA_COMMAND}`;
+const LAST_RESORT_SKIP = 'last resort: used only when no other agent can take the job';
+
+/** Agents left out of one pass, each with the reason shown under `skipped`. */
+type LeftOut = ReadonlyMap<AgentId, string>;
+const leftOut = (gated: readonly AgentId[], deferred: readonly AgentId[]): LeftOut =>
+  new Map([...deferred.map((a): [AgentId, string] => [a, LAST_RESORT_SKIP]), ...gated.map((a): [AgentId, string] => [a, NO_QUOTA_SKIP])]);
+
+/** What a route without quota data may cost, worded so that it never claims a subscriber is being billed. */
+const noQuotaNote = (usage: AgentUsage | undefined): string =>
+  `no quota data${usage?.error ? ` (${usage.error})` : ''}: if the account is billed per use (Google Cloud pay-as-you-go), this worker costs money`;
+
+/**
+ * An agent without quota data (see `quotaless`) is never taken on OrcaCompass's own choice, nor by a stored
+ * preference: only when this request names it, with --use or as its only --agent. Otherwise it is left out, and
+ * when nothing is routed without it, its best route is offered under `options.use` (`noQuota: true`).
+ */
 function selectRoute(req: RoutingRequest, env: Environment, config: Config): RoutePlan {
+  const named = (a: AgentId) => req.use?.agent === a || (req.agents?.length === 1 && req.agents[0] === a);
+  const gated = env.discoveries
+    .filter((d) => !named(d.agent) && quotaless(env.usage[d.agent], config) && !agentSkipReason(d, env, config, req))
+    .map((d) => d.agent);
+  const plan = routeAmong(req, env, config, gated);
+  if (gated.length === 0 || req.use || plan.decision.status === 'ok') return plan;
+  // Routed again with them in and the last-resort agents still held back: what was not `ok` without them can
+  // only become `ok` through one of them.
+  const offered = routeOnce(req, env, config, leftOut([], deferredAgents(req, config, gated))).decision;
+  const { decision } = plan;
+  if (decision.status === 'none' && offered.status === 'decide') {
+    // Nothing else can take the job: the agent without quota data only has options for the Orchestrator.
+    const mine = [...(offered.options?.use ?? []), ...(offered.options?.lower ?? [])].filter((o) => gated.includes(o.agent));
+    if (mine.length === 0) return plan;
+    const names = [...new Set(mine.map((o) => o.agent))];
+    offered.warnings.push(`${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} offered, not routed: no quota data, may be billed per use. Ask the user before taking one of these routes`);
+    return { decision: offered };
+  }
+  // The route it would have taken, or, when an earlier snapshot puts it at high risk, its first USE option.
+  let option: RouteOption | undefined;
+  if (offered.status === 'ok' && offered.route && gated.includes(offered.route.agent)) {
+    const { agent, model, effort } = offered.route;
+    const preferred = isPreferredRoute(offered, config.pins[req.tier], env);
+    option = {
+      agent, model, effort, tier: offered.tier ?? null, quota: offered.quota ?? null,
+      reason: `${preferred ? 'preferred route, ' : ''}${noQuotaNote(env.usage[agent])}; ask the user first${offered.downgraded ? '; does not cover the job' : ''}`,
+      use: useFlag(agent, model), noQuota: true, ...(preferred ? { preferred: true as const } : {}),
+      ...(offered.coverageNote ? { coverageNote: offered.coverageNote } : {}),
+    };
+  } else option = offered.options?.use.find((o) => gated.includes(o.agent));
+  if (option) {
+    const { agent, preferred } = option;
+    const options = decision.options ?? { wait: null, use: [], lower: [] };
+    // The user's preference comes first, as a preference held by preferRiskLimit does.
+    if (preferred) options.use.unshift(option);
+    else options.use.push(option);
+    decision.status = 'decide';
+    decision.options = options;
+    // The text output lists the options from the reasons: they are written again, in their usual order.
+    // "no usable agent" is no longer the whole story once one is offered.
+    const reasons = decision.reasons.filter((line) => line !== 'no usable agent' && !/^(WAIT: |USE: |LOWER: |to LOWER, )/.test(line));
+    const skippedAt = reasons.findIndex((line) => line.startsWith('skipped: '));
+    reasons.splice(skippedAt >= 0 ? skippedAt : reasons.length, 0, ...optionLines(options, env.now));
+    decision.reasons = reasons;
+    decision.warnings.push(`${agent} is offered, not routed: it has no quota data and may be billed per use. Ask the user before taking it with ${option.use} or --agent ${agent}`);
+  }
+  return plan;
+}
+
+/** The last-resort agents held back for this request: those it neither names nor prefers for the tier. */
+function deferredAgents(req: RoutingRequest, config: Config, gated: readonly AgentId[]): AgentId[] {
   const pinned = config.pins[req.tier]?.agent;
   const lifted = (a: AgentId) => req.agents?.includes(a) || a === pinned || req.use?.agent === a;
-  const deferred = config.lastResortAgents.filter((a) => !lifted(a));
+  return config.lastResortAgents.filter((a) => !lifted(a) && !gated.includes(a));
+}
+
+function routeAmong(req: RoutingRequest, env: Environment, config: Config, gated: readonly AgentId[]): RoutePlan {
+  const deferred = deferredAgents(req, config, gated);
   const usable = (a: AgentId) => env.discoveries.some((d) => d.agent === a && !agentSkipReason(d, env, config, req));
-  if (!deferred.some(usable)) return routeOnce(req, env, config, []);
-  const first = routeOnce(req, env, config, deferred);
+  if (!deferred.some(usable)) return routeOnce(req, env, config, leftOut(gated, []));
+  const first = routeOnce(req, env, config, leftOut(gated, deferred));
   if (first.decision.status === 'ok') return first;
-  const second = routeOnce(req, env, config, []);
+  const second = routeOnce(req, env, config, leftOut(gated, []));
   if (first.decision.status === 'none' && second.decision.status === 'decide') {
     // Nothing else can take the job and the last resort cannot take it automatically either (high risk, lower
     // requirements): its WAIT, USE and LOWER go to the Orchestrator instead of "nothing can take the job".
@@ -271,9 +348,9 @@ type Standing = QuotaStatus | 'untracked';
 const STANDING_ORDER: readonly Standing[] = ['available', 'caution', 'unknown', 'untracked', 'high', 'reserved', 'exhausted'];
 const standing = (c: Candidate): Standing => (c.quota === null ? 'untracked' : c.quota.status);
 
-function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferred: readonly AgentId[]): RoutePlan {
+function routeOnce(req: RoutingRequest, env: Environment, config: Config, out: LeftOut): RoutePlan {
   const skipped: Skipped = [];
-  const agents = eligibleAgents(req, env, config, skipped, deferred);
+  const agents = eligibleAgents(req, env, config, skipped, out);
   const plan = effortPlan(req, config);
   const { candidates: all, fallback } = collectCandidates(agents, env, config, req, plan, skipped);
   // Ranked models that compete automatically; older releases kept for a preference or --use stay out.
@@ -373,7 +450,10 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
       if (b.prospectiveStatus === 'available' || b.prospectiveStatus === 'unknown') continue;
       warnings.push(`${displayPool(b.pool)} quota would be ${percentText(b.prospective!)} used with this worker (${statusText(b.prospectiveStatus)}); ${resetText(b, env.now)}`);
     }
-    if (state === 'unknown') {
+    const unmetered = quotaless(env.usage[cand.model.agent], config);
+    if (unmetered) {
+      warnings.push(`${cand.model.agent} was routed because you named it, without a quota check or reservation: ${noQuotaNote(env.usage[cand.model.agent])}`);
+    } else if (state === 'unknown') {
       const partial = cand.quota?.buckets.some((b) => b.reported !== null) ?? false;
       warnings.push(`usage of ${cand.model.agent} is unknown: ${cand.usageNote ?? 'not reported'}; routed without a ${partial ? 'complete ' : ''}quota check`);
     }
@@ -403,7 +483,7 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
         quota: cand.quota, reasons,
         alternatives: others.slice(0, 5).map((c) => alternative(c, env.now)),
       },
-      ...(pools.length > 0 ? {
+      ...(pools.length > 0 && !unmetered ? {
         reserve: {
           agent: cand.model.agent, model: chosen.model, tier: cand.bufferTier, effort: cand.bufferEffort,
           scope: scopeOf(usage), pools, snapshotAt: usage?.updatedAt ?? null,
@@ -451,7 +531,8 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
     if (!match && mine.length > 0) warnings.push(`${label} skipped: ${mine[0].effortShort}`);
     else if (!match) {
       const gone = skipped.find((s) => s.agent === pin.agent && (!s.model || !pin.model || s.model === pin.model));
-      const none = !pin.model && named.some((c) => c.model.agent === pin.agent) ? 'none of its models is eligible for the job' : `not available${gone ? ` (${gone.reason})` : ''}`;
+      const none = gone?.reason === NO_QUOTA_SKIP ? `${noQuotaNote(env.usage[pin.agent])}, so a preference does not start it; name it with --use`
+        : !pin.model && named.some((c) => c.model.agent === pin.agent) ? 'none of its models is eligible for the job' : `not available${gone ? ` (${gone.reason})` : ''}`;
       warnings.push(`${label} skipped: ${none}`);
     } else if (match.blocked) warnings.push(`${label} skipped: quota exhausted (${blockers(match, env.now)})`);
     else {
@@ -492,9 +573,14 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
   };
 
   function decisionOptions(suitable: Candidate[], lowerCandidates: Candidate[], auto: Candidate | undefined): DecisionOptions {
-    const option = (c: Candidate, reason: string): RouteOption => ({
-      agent: c.model.agent, model: c.launch.model, effort: c.launch.effort, tier: c.tier, quota: c.quota, reason, use: useFlag(c.model.agent, c.launch.model),
-    });
+    const option = (c: Candidate, reason: string): RouteOption => {
+      const unmetered = quotaless(env.usage[c.model.agent], config);
+      return {
+        agent: c.model.agent, model: c.launch.model, effort: c.launch.effort, tier: c.tier, quota: c.quota,
+        reason: unmetered ? `${reason}; ${noQuotaNote(env.usage[c.model.agent])}; ask the user first` : reason,
+        use: useFlag(c.model.agent, c.launch.model), ...(unmetered ? { noQuota: true as const } : {}),
+      };
+    };
     const others = suitable.filter((c) => c !== heldModel());
     const use = others.filter((c) => !c.blocked && !AUTOMATIC.includes(standing(c))).map((c) => option(c, summary(c)));
     if (held) {
@@ -569,13 +655,13 @@ export function formatLaunch(d: Decision): string | undefined {
 
 // --- candidate collection -------------------------------------------------------------------
 
-function eligibleAgents(req: RoutingRequest, env: Environment, config: Config, skipped: Skipped, deferred: readonly AgentId[]): PlacedAgent[] {
+function eligibleAgents(req: RoutingRequest, env: Environment, config: Config, skipped: Skipped, out: LeftOut): PlacedAgent[] {
   const known = new Set(env.discoveries.map((d) => d.agent));
   for (const agent of req.agents ?? []) {
     if (!known.has(agent)) skipped.push({ agent, reason: 'unknown agent' });
   }
   return env.discoveries.filter((d) => {
-    const reason = agentSkipReason(d, env, config, req) ?? (deferred.includes(d.agent) ? 'last resort: used only when no other agent can take the job' : undefined);
+    const reason = agentSkipReason(d, env, config, req) ?? out.get(d.agent);
     if (reason) skipped.push({ agent: d.agent, reason });
     return reason === undefined;
   });
@@ -597,6 +683,7 @@ export function agentSkipReason(
   if (config.denyAgents.includes(agent) || (config.allowAgents && !config.allowAgents.includes(agent))) return 'excluded by config';
   if ((req.agents && !req.agents.includes(agent)) || req.excludeAgents?.includes(agent)) return 'excluded by request';
   if (env.orcaAgents?.known && env.orcaAgents.disabled.includes(agent)) return 'not enabled in Orca';
+  if (usage?.status === 'unavailable' && usage.noQuota) return NO_QUOTA_OFF_SKIP;
   if (usage?.status === 'unavailable') return `not signed in or unavailable${usage.error ? `: ${usage.error}` : ''}`;
   if (!d.installed) return 'not installed';
   if (d.signedOut) return d.note ?? 'not signed in';

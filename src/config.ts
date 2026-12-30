@@ -24,6 +24,7 @@ export const DEFAULT_CONFIG: Config = {
   rejectionTtlHours: 1,
   excludeNoZdr: false,
   cursorAuto: true,
+  allowNoQuotaAgents: false,
   preferRiskLimit: 90,
   riskThresholds: { cautionPercent: 85, highPercent: 90 },
   reservations: {
@@ -307,6 +308,10 @@ function merge(raw: unknown, warn?: (message: string) => void): Config {
     if (typeof r.cursorAuto !== 'boolean') throw new Invalid('cursorAuto must be a boolean');
     c.cursorAuto = r.cursorAuto;
   }
+  if (r.allowNoQuotaAgents !== undefined) {
+    if (typeof r.allowNoQuotaAgents !== 'boolean') throw new Invalid('allowNoQuotaAgents must be a boolean');
+    c.allowNoQuotaAgents = r.allowNoQuotaAgents;
+  }
   if (r.preferRiskLimit !== undefined) c.preferRiskLimit = num(r.preferRiskLimit, 'preferRiskLimit');
   if (r.banModels !== undefined) c.banModels = strings(r.banModels, 'banModels');
   if (r.lastResortAgents !== undefined) c.lastResortAgents = strings(r.lastResortAgents, 'lastResortAgents');
@@ -382,6 +387,12 @@ export function parsePercent(text: string): number | undefined {
 export function setPreferRiskLimit(raw: Obj, percent: number): void {
   if (percent === DEFAULT_CONFIG.preferRiskLimit) delete raw.preferRiskLimit;
   else raw.preferRiskLimit = percent;
+}
+
+/** Turns `allowNoQuotaAgents` on, or off by removing the key (off is the default). */
+export function setAllowNoQuotaAgents(raw: Obj, on: boolean): void {
+  if (on) raw.allowNoQuotaAgents = true;
+  else delete raw.allowNoQuotaAgents;
 }
 
 /** Sets `update.mode`, keeping the section's other keys and their order. */

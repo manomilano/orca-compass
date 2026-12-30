@@ -9,7 +9,7 @@ import { VERSION } from '../version.js';
 import { syncReservations, workerStatesFor, type Workers } from './allocate.js';
 import { isLive, type Reservation } from './quota.js';
 import { readOrcaAgents } from './orca-settings.js';
-import { readOrcaUsage } from './orca-usage.js';
+import { readOrcaUsage, withNoQuotaOptIn } from './orca-usage.js';
 import { activeRejections } from './rejection.js';
 import { readRejections } from './rejections.js';
 
@@ -80,7 +80,7 @@ export async function gather(config: Config, deps: GatherDeps = {}): Promise<Gat
   ]);
   const { table } = placements;
   // Reported usage is never adjusted. Reservations travel next to it and the quota view is rebuilt from both.
-  const synced = syncReservations(reported, now, config, dir, workers, { discoveries: table.agents });
+  const synced = syncReservations(withNoQuotaOptIn(reported, config), now, config, dir, workers, { discoveries: table.agents });
   const rejections = activeRejections(readRejections(deps.readFile ?? readTextFile, deps.cacheDir ?? cacheDir()), now, config.rejectionTtlHours);
   const env: Environment = {
     now,

@@ -106,6 +106,13 @@ export interface AgentUsage {
   standIn?: true;
   /** Set when Orca itself could not be read (not running, CLI error), as opposed to Orca reporting no usage. */
   unreachable?: true;
+  /**
+   * Orca reports the account signed in but with no quota to read (Antigravity: `unavailable` with
+   * `failureKind: "usage-unavailable"`, e.g. a Google Cloud pay-as-you-go account). Only a marker: with
+   * `allowNoQuotaAgents` on, such an agent is routed only when the request names it (see `quotaless`); off, it
+   * stays `unavailable`. Never stored.
+   */
+  noQuota?: true;
 }
 
 export type Launch =
@@ -288,7 +295,9 @@ export interface RouteOption {
   /** The flag that makes this choice on the same route call: `--use <agent>/<model>`. */
   use: string;
   lastResort?: true;
-  /** The tier's preferred route, held back only by preferRiskLimit. */
+  /** The agent has no quota data and may be billed per use: offered, never routed unless the request names it. */
+  noQuota?: true;
+  /** The tier's preferred route, held back only by preferRiskLimit, or because it has no quota data. */
   preferred?: true;
   /** Set when benchmark data is missing on a needed axis, so task coverage could not be verified. */
   coverageNote?: string;
@@ -398,6 +407,11 @@ export interface Config {
   excludeNoZdr: boolean;
   /** Offer Cursor's `auto` as a fallback when no named model can be routed. */
   cursorAuto: boolean;
+  /**
+   * Opt-in, off by default: an Antigravity account Orca reports no quota for (it may be billed per use) can be
+   * run when a request names it, and is offered otherwise, never taken automatically.
+   */
+  allowNoQuotaAgents: boolean;
   /** Whether OrcaCompass looks for newer releases and tells the user about them. */
   update: UpdateConfig;
 }

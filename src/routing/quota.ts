@@ -354,6 +354,15 @@ function validPercent(n: number | null): number | null {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.min(100, n) : null;
 }
 
+/**
+ * Whether an agent is one Orca reports no quota for (`noQuota`) while `allowNoQuotaAgents` is on. Such an agent
+ * is only offered, never routed on OrcaCompass's own choice, for as long as Orca's current reading has no quota
+ * data: an earlier snapshot standing in does not change that, it only keeps a known exhausted quota blocking.
+ */
+export function quotaless(usage: AgentUsage | undefined, config: Pick<Config, 'allowNoQuotaAgents'>): boolean {
+  return config.allowNoQuotaAgents && usage?.noQuota === true;
+}
+
 /** Every bucket of every agent with a readable snapshot, highest pace score first. */
 export function buildQuotaView(usage: Record<AgentId, AgentUsage>, reservations: readonly Reservation[], config: Config, now: number): QuotaView {
   const buckets: BucketQuota[] = [];
