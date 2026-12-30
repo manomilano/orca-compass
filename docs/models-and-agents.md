@@ -134,7 +134,7 @@ for example, `claude-opus-4-6-thinking` is classified as `claude-opus-4-6`.
 When Orca reports Antigravity quota groups, Gemini and Claude/GPT pools are evaluated separately.
 
 ::: tip Antigravity usage needs a current Orca
-Orca **v1.4.280** to v1.4.286 have no Antigravity usage meter (`stablyai/orca#50137`). v1.4.287 brought it back switched off, and from **v1.4.288** it is on by default: Orca reads it while you are signed in to Antigravity and its item is shown in the status bar. Use Orca 1.4.288 or newer. If Orca reports no Antigravity usage, the models stay discovered and selectable (`prefer`, `--agent antigravity`, or the low-confidence fallback), but they are routed without quota or reservation calculations.
+Orca **v1.4.280** to v1.4.286 have no Antigravity usage meter (`stablyai/orca#50137`). v1.4.287 brought it back switched off, and from **v1.4.288** it is on by default: Orca reads it while you are signed in to Antigravity and its item is shown in the status bar. Use Orca 1.4.288 or newer. If Orca reports no Antigravity usage, the models stay discovered and selectable (`prefer`, `--agent antigravity`, or the low-confidence fallback), but they are routed without quota or reservation calculations. An account Orca reports as signed in but with no quota to read is different: it is skipped unless you turn on [`no-quota`](tiers-and-routing.md#agents-without-quota-data).
 :::
 
 ## Your preferences and bans

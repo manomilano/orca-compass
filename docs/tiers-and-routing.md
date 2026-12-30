@@ -181,7 +181,7 @@ on the day it appears.
 1. **Agents.** An agent is left out, and listed under `skipped`, when the
    config excludes it (`denyAgents`, `allowAgents`), the request excludes it
    (`--agent`, `--exclude-agent`), it is switched off in Orca, Orca reports
-   its usage as unavailable, it is not installed, it is signed out, or it has
+   its usage as unavailable (with `no-quota` on, an Antigravity account Orca reports no quota for is the exception: see [Agents without quota data](#agents-without-quota-data)), it is not installed, it is signed out, or it has
    no models. Agents in `lastResortAgents` (OpenCode by default) are held back
    unless named with `--agent` or set as the preference for the requested tier
    (see [Last-resort agents](#last-resort-agents)).
@@ -547,6 +547,36 @@ back to the Orchestrator with a safe last-resort route appended to
 `options.use` (`lastResort: true`) and listed as a `USE:` line in text
 `reasons`. `--agent`, `--use` or a preference for the requested tier makes
 such an agent an ordinary one for that route.
+
+## Agents without quota data {#agents-without-quota-data}
+
+Orca can report an Antigravity account as `unavailable` with the failure kind
+`usage-unavailable`: signed in, but with no quota to read. Such an account may be
+billed per use (Google Cloud pay-as-you-go), though a subscriber can get the same
+reading. A regular subscription, which Orca reports as `ok` with quota windows,
+is not affected.
+
+- **Off (the default).** The account is skipped on every path, `--use` and
+  `--agent` included, as a signed-out one is, and is never offered. Stored
+  snapshots and reservations behave as before. Only the reason differs: `Orca
+  has no quota data for this account, which may be billed per use: check with the
+  user before allowing it with orcacompass no-quota on`.
+- **On** ([`orcacompass no-quota on`](commands.md#no-quota), config key
+  `allowNoQuotaAgents`). `--use antigravity/<model>`, or `--agent antigravity` as
+  the only agent, runs the route with a warning that it may be billed, at `low`
+  confidence and without a reservation (so `verify` ends with `reservation: none
+  matched this worker` and `release` has nothing to release). A known exhausted
+  quota of the same account that is still valid keeps blocking it. In every other
+  case it is never taken: not when all subscriptions are exhausted, not when no
+  other model covers the job, not through `prefer`. It is offered under
+  `options.use` with `noQuota: true` and `ask the user first` in its reason (a
+  preferred one first), or under `options.lower` when only routes with lower
+  requirements exist. While Orca's current reading has no quota data this holds
+  even when an earlier snapshot of the account is still stored; when Orca reports
+  `ok` with windows again, the account routes as an ordinary subscription.
+
+Signed-out Antigravity, other agents, unknown usage without this marker,
+OpenCode and `lastResortAgents` are unchanged.
 
 ## Cursor auto {#cursor-auto-fallback}
 

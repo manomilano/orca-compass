@@ -110,6 +110,7 @@ the matching action below.
 | `not installed` | The executable was not found. `status` names it, such as `claude not found on PATH`. See below |
 | `not signed in` | The agent's model listing asked you to sign in. Sign in with that agent's CLI, then try again |
 | `not signed in or unavailable` | Orca reports the agent's usage as `unavailable` (signed out, or its CLI is missing in Orca). Sign in to it in Orca |
+| `Orca has no quota data for this account…` | Antigravity is signed in, but Orca reports no quota for the account (it may be billed per use). If you accept possible charges, run `orcacompass no-quota on` (an agent should check with you first) and name it in the request; it is never taken on its own |
 | `not enabled in Orca` | The agent is switched off in Orca's settings. Turn it on there, or leave it off |
 | `excluded by config` | `denyAgents` or `allowAgents` leaves it out. `orcacompass agents enable <id>`, or `agents reset` |
 | `no models` | The agent was found but listed no models; `status` shows the listing's error |
