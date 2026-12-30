@@ -6,10 +6,10 @@ name: Refresh evidence snapshot
 on:
   workflow_dispatch:
   pull_request:
-    paths: [data/llmbenchmark/dataset.json, data/evidence-curated.json, data/evidence-archive.json, data/evidence-snapshot.json, src/evidence/**, scripts/refresh-evidence.mjs, .github/workflows/refresh-evidence.yml]
+    paths: [data/llmbenchmark/dataset.json, data/evidence-manifest.json, data/evidence-curated.json, data/evidence-archive.json, data/evidence-snapshot.json, src/evidence/**, scripts/refresh-evidence.mjs, .github/workflows/refresh-evidence.yml]
   push:
     branches: [main]
-    paths: [data/llmbenchmark/dataset.json, data/evidence-curated.json, data/evidence-archive.json]
+    paths: [data/llmbenchmark/dataset.json, data/evidence-manifest.json, data/evidence-curated.json, data/evidence-archive.json, data/evidence-snapshot.json]
 
 permissions:
   contents: read

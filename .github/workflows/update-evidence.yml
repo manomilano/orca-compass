@@ -2,7 +2,7 @@ name: Update evidence data
 
 # Every morning, download LLMBenchmark's dataset and rebuild the evidence snapshot. When the scores
 # changed, open one pull request for the maintainer to merge; when nothing changed, do nothing.
-# Pull requests opened by this workflow get no CI run of their own, so the tests run here first.
+# Test before opening the PR because its workflows may need maintainer approval.
 # Needs the repository setting "Allow GitHub Actions to create and approve pull requests".
 on:
   schedule:
