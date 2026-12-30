@@ -28,6 +28,7 @@ Code: `src/cli.ts`.
 | `update` | Fetches the latest release and runs its installer; `--check` only looks | [`update`](#update) |
 | `auto-update` | Inspect eligibility or enable unattended CLI installation after confirmation | [`auto-update`](#auto-update) |
 | `update-mode` | Shows or sets whether OrcaCompass looks for new releases | [`update-mode`](#update-mode) |
+| `no-quota` | Shows or sets whether an Antigravity account Orca reports no quota for may run when you name it | [`no-quota`](#no-quota) |
 | `uninstall` | Removes the Skill; a full `--global` run also removes the CLI | [`uninstall`](#uninstall) |
 
 Also: `--help` (aliases `help`, `-h`) prints the usage text, and `--version`
@@ -62,6 +63,7 @@ orcacompass install [-g|--global | -l|--local] [-y|--yes] [-a|--agent <name>]...
 orcacompass update [same options as install]
 orcacompass update --check [--json]
 orcacompass update-mode [notify|off] [--json]
+orcacompass no-quota [on|off] [--json]
 orcacompass auto-update [enable|disable] [--accept-risk] [--json]
 orcacompass uninstall [same options as install]
 orcacompass --help
@@ -98,13 +100,14 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | Automatic worker | The waiter and install locks in the same profile, account install locks, a recovery journal, private `install-*` staging folders, the global package and matching user Skills. See [Updates](configuration.md#updates) for paths. |
 | `update --check` | `update.json` in the cache folder |
 | `update-mode notify`, `update-mode off` | `update.mode` in the config (list writes nothing) |
+| `no-quota on`, `no-quota off` | `allowNoQuotaAgents` in the config (`off` removes the key) |
 | every other command, at most once per `update.checkIntervalHours` | `update.json` in the cache folder, from the [update check](#the-update-check), with the short-lived locks `update.json.lock` and `update.lock` |
 | `route`, `setup` when they pass an update notice on | `update.json` (not with `--dry-run`) |
 | `uninstall` | Selected Skill files. Full global removal also removes the CLI and matching account consent receipts, changes saved `auto` to `notify` in this profile, and clears obsolete failure notices and downgrade-pause state in `update.json`. |
 
 A command that edits the config creates the file when none exists, even when
 it has nothing to remove (`agents reset`, `prefer clear`, `unban`,
-`update-mode`). The Skill
+`update-mode`, `no-quota off`). The Skill
 offers setup only while there is no config file, so it stops offering it then;
 run `orcacompass setup` yourself if you still want it.
 
@@ -291,7 +294,7 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 | `quota` | The route's quota: `status` (the most restrictive prospective status), `binding` (the bucket with the lowest [pace score](tiers-and-routing.md#pace-score)), `score` (that score, before this worker: what the route is ranked by), `remaining`, `prospective`, and `buckets`: for every bucket the route draws on `id`, `pool`, `reported`, `reserved`, `workers`, `effective`, `remaining`, `elapsed` (percent of the window elapsed at the snapshot, or `null` without a reset time or a window length), `score`, `buffer`, `prospective`, `prospectiveStatus`, `resetsAt` (or `null`), `snapshotAt`, `stale`. `null` for a route without a usage window |
 | `reservation` | With `ok`: `{ id, state: "pending", buckets: [{ bucket, percentPoints }], expiresAt }`. Absent with `--dry-run` and for a route without a usage window |
 | `buckets` | Every quota bucket of the agents considered, highest pace score first, with the same reported, reserved, effective, `elapsed` and `score` fields |
-| `options` | With `decide`: `wait` (`{ until?, reason }` or `null`; `until` only when a reset time is reported), `use` and `lower` (routes with `agent`, `model`, `effort`, `tier` (the model's cost tier, or `null`), `quota`, `reason`, the `use` flag that takes them, optional `lastResort: true` for last-resort agents, and for `lower` the `shortfall`). A preference held back only by `preferRiskLimit` that automatic routing never offers (unranked, older release, or effort variant) comes first under `use` with `preferred: true`, plus `coverageNote` when its coverage is unknown |
+| `options` | With `decide`: `wait` (`{ until?, reason }` or `null`; `until` only when a reset time is reported), `use` and `lower` (routes with `agent`, `model`, `effort`, `tier` (the model's cost tier, or `null`), `quota`, `reason`, the `use` flag that takes them, optional `lastResort: true` for last-resort agents, optional `noQuota: true` for an agent Orca reports no quota for (only with `no-quota` on; ask the user first), and for `lower` the `shortfall`). A preference held back only by `preferRiskLimit` that automatic routing never offers (unranked, older release, or effort variant) comes first under `use` with `preferred: true`, plus `coverageNote` when its coverage is unknown |
 | `reasons` | One line per fact behind the choice; the first names the route and, for each bucket it draws on, reported usage, what is reserved, this worker's buffer and the prospective result; the needs line includes `eligible routes: 3 across all cost tiers`, a route adds `cost: standard ($4.00/M blended, maker price)`, and an automatic pick adds a `selection:` line with its bucket's rank and the threshold it passed; a `decide` adds `WAIT:`, `USE:` (including any appended last-resort option) and `LOWER:` lines |
 | `warnings` | Downgrade, upgrade, skipped preference (with `(limit 100%: preferRiskLimit <N>% never takes a fully reserved quota)` when `preferRiskLimit > 100` hits a fully reserved quota), last-resort use or handoff (`<agent> is a last-resort agent (lastResortAgents), offered as nothing else can take the job`), and on the picked route: a bucket in the caution range or above (`weekly quota would be 87.5% used with this worker (caution); resets in 14h`) or unknown usage (`usage of codex is unknown: …; routed without a quota check`) |
 | `alternatives` | Up to five other eligible routes in rank order, from all cost tiers: `agent`, `model`, `effort`, `tier` (the model's cost tier), `quota`, `confidence`, `blocked` (a quota is exhausted), `reason` |
@@ -590,7 +593,12 @@ muse         no         yes              unknown      yes     not used: not inst
 
 The verdict's reason is the strongest one that applies: `excluded by config`,
 `excluded by request`, `not enabled in Orca`, `not signed in or unavailable`,
-`not installed`, `not signed in`, `no models`.
+`not installed`, `not signed in`, `no models`. An Antigravity account Orca
+reports no quota for shows `not used: Orca has no quota data for this account, which may be billed per use: check with the user before allowing it with orcacompass no-quota on`
+while [`no-quota`](#no-quota) is off, and `offered only: no quota data: used
+only when named with --use or as the only --agent` while it is on. The text
+output also prints a `no-quota: on|off` line, and `--json` carries
+`allowNoQuotaAgents`.
 
 `agents --json` (the list) returns `orcaAgents`, `configPath`, `allowAgents`,
 `denyAgents` and `agents`: one row per agent with `agent`, `installed`,
@@ -801,6 +809,24 @@ the top-level message and commands refer to the mismatch. The claim tracks
 the last eight CLI/Skill pairs independently of releases, with the same seven-day
 repeat, dry-run preview and off switches. Only the agent knows which file it
 loaded, so `setup` and `status` do not infer or report a Skill mismatch.
+
+## `no-quota`
+
+Shows or sets whether an Antigravity account that Orca reports no quota for (it
+may be billed per use, for example Google Cloud pay-as-you-go) may run when you
+name it. Off by default; nothing turns it on for you, `setup` does not ask about
+it, and the Skill tells the agent to check with you before running it.
+
+| Form | What it does |
+| --- | --- |
+| `no-quota` | Prints whether it is on |
+| `no-quota on` | Turns it on and prints a sentence about possible charges and checking with the user |
+| `no-quota off` | Turns it off (the default) |
+
+It is saved as `allowNoQuotaAgents` in the config, keeping every other key, and
+`off` removes the key. `--json` returns `{ configPath, allowNoQuotaAgents }`.
+See [Agents without quota data](tiers-and-routing.md#agents-without-quota-data)
+for what it changes in routing.
 
 ## `update-mode`
 

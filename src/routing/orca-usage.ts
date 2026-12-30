@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AgentId, AgentUsage, UsagePool } from '../types.js';
+import type { AgentId, AgentUsage, Config, UsagePool } from '../types.js';
 import type { Runner } from '../system/run.js';
 import { poolKey } from './quota.js';
 
@@ -161,6 +161,10 @@ function readAgent(agent: AgentId, rateLimits: Record<string, unknown>, account:
   // 'error' with no window left to keep is such an unknown, with the account it was read for: a failed fetch,
   // not a sign-out, so the ledger lets its last valid snapshot of that account stand in (see `mergeReading`).
   const kept = source.status === 'error' && Object.keys(pools).length > 0;
+  // Orca also says 'unavailable' for a signed-in Antigravity account it can read no quota for (failure kind
+  // `usage-unavailable`, e.g. Google Cloud pay-as-you-go). The reading stays 'unavailable' and is only marked;
+  // `allowNoQuotaAgents` decides whether it counts (see `withNoQuotaOptIn`).
+  const noQuota = agent === 'antigravity' && source.status === 'unavailable' && record(source.usageMetadata).failureKind === 'usage-unavailable';
   const status = source.status === 'ok' || kept ? 'ok' : source.status === 'unavailable' ? 'unavailable' : 'unknown';
   const plan = text(source.planType);
   const from = text(record(source.usageMetadata).source);
@@ -174,6 +178,7 @@ function readAgent(agent: AgentId, rateLimits: Record<string, unknown>, account:
     ...(from ? { source: from } : {}),
     ...(isNumber(source.updatedAt) ? { updatedAt: source.updatedAt } : {}),
     ...(kept ? { retained: true as const } : {}),
+    ...(noQuota ? { noQuota: true as const } : {}),
     ...(status !== 'ok' || kept
       ? { error: text(source.error) ?? (rateLimits[agent] ? `Orca usage ${source.status ?? 'status missing'}` : `Orca reports no usage for ${agent}`) }
       : {}),
@@ -220,4 +225,14 @@ export async function readOrcaUsage(run: Runner): Promise<Record<AgentId, AgentU
       }];
     }
   }));
+}
+
+/**
+ * With `allowNoQuotaAgents` on, a reading marked `noQuota` is unknown usage of a signed-in account instead of
+ * `unavailable`, so it is not skipped as signed out; the router then only offers it (see `quotaless`). Off,
+ * nothing changes.
+ */
+export function withNoQuotaOptIn(usage: Record<AgentId, AgentUsage>, config: Pick<Config, 'allowNoQuotaAgents'>): Record<AgentId, AgentUsage> {
+  if (!config.allowNoQuotaAgents) return usage;
+  return Object.fromEntries(Object.entries(usage).map(([agent, u]) => [agent, u.noQuota && u.status === 'unavailable' ? { ...u, status: 'unknown' as const } : u]));
 }

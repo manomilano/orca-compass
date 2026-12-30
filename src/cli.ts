@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { bindDispatch, clearReservations, endWorker, markRunning, routeAndReserve, type LifecycleChange } from './routing/allocate.js';
-import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, isLive, pointsText, poolKey, scopeOf, type Reservation } from './routing/quota.js';
+import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, isLive, pointsText, poolKey, quotaless, scopeOf, type Reservation } from './routing/quota.js';
 import { LedgerError, type ReleaseOutcome } from './routing/reservations.js';
 import { cacheDir } from './paths.js';
 import { createInterface } from 'node:readline';
@@ -19,11 +19,11 @@ import { parseNeeds } from './routing/needs.js';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
-  applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setBans, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
+  applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setAllowNoQuotaAgents, setBans, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
 } from './config.js';
 import { parseDemand, parseEffort } from './routing/effort.js';
 import { activeRejections, splitRejections, unblockCommand, type RejectionFilter } from './routing/rejection.js';
-import { agentNotFamily, agentSkipReason, banMatches, enabledInOrca, formatLaunch, isPreferredRoute, launchIds, rejectedText, route } from './routing/router.js';
+import { agentNotFamily, agentSkipReason, banMatches, enabledInOrca, formatLaunch, isPreferredRoute, launchIds, NO_QUOTA_SKIP, rejectedText, route } from './routing/router.js';
 import {
   AGENT_IDS, COST_TIERS, costTierOf, DEMANDS, TIERS, type AgentId, type AgentUsage, type CostTier, type Demand, type Alternative, type Config, type Decision, type Effort, type Environment,
   type OrcaAgents, type PlacementTable, type Preference, type RouteRequest, type Tier,
@@ -85,6 +85,7 @@ commands:
   update [same options as install]     get the latest release and matching Skill
   update --check [--json]              look up the latest release now; installs nothing
   update-mode [notify|off] [--json]    whether to look for new releases and tell you about them
+  no-quota [on|off] [--json]           whether an Antigravity account Orca reports no quota for may run when you name it (it may be billed per use)
   auto-update [enable|disable] [--accept-risk] [--json]  inspect or configure unattended CLI updates
   uninstall [same options as install]  remove the selected Skill; --global also removes the shared CLI
   route --need coding=<l>,agentic=<l>,reasoning=<l> | --tier <light|daily|advanced|frontier> [--agent <id>]...
@@ -136,7 +137,7 @@ function readConfig(io: IO): Config {
 /** Commands after which no update check starts: the installer's own, help, the version, and the check itself. */
 const NO_CHECK_AFTER = new Set(['install', 'update', 'uninstall', 'help', '--help', '-h', 'version', '--version', '-v', BACKGROUND_COMMAND]);
 const COMMANDS = new Set([
-  'route', 'verify', 'release', 'rejected', 'status', 'ranking', 'tiers', 'agents', 'prefer', 'ban', 'unban', 'refresh', 'setup', 'update-mode',
+  'route', 'verify', 'release', 'rejected', 'status', 'ranking', 'tiers', 'agents', 'prefer', 'ban', 'unban', 'refresh', 'setup', 'update-mode', 'no-quota',
 ]);
 
 /** Runs one command and returns the exit code: 0 answered, 1 usage error, 2 config error. */
@@ -181,6 +182,7 @@ async function runMain(argv: string[], io: IO, deps: MainDeps): Promise<number> 
     if (command === 'setup') return await setupCommand(rest, io, deps);
     if (command === 'auto-update') return await autoUpdateCommand(rest, io, deps);
     if (command === 'update-mode') return await updateModeCommand(rest, io, deps);
+    if (command === 'no-quota') return await noQuotaCommand(rest, io);
     if (command === BACKGROUND_COMMAND) return await backgroundCommand(rest, deps);
     if (command === 'install' || command === 'update' || command === 'uninstall') return await installCommand(command, rest, io, deps);
     throw new UsageError(command ? `unknown command: ${command}` : 'missing command');
@@ -803,7 +805,7 @@ function statusText(s: Status, sources: SnapshotSource[]): string[] {
 type UseOption = NonNullable<Decision['options']>['use'][number];
 
 /** Whether a USE option is one because its quota is in the high-risk range or fully reserved. */
-const aboveRiskThreshold = (u: UseOption): boolean => u.quota?.status === 'high' || u.quota?.status === 'reserved';
+const aboveRiskThreshold = (u: UseOption): boolean => !u.noQuota && (u.quota?.status === 'high' || u.quota?.status === 'reserved');
 
 /**
  * The USE part of a tier's decision line, saying why each route is the Orchestrator's call: above the risk
@@ -815,13 +817,15 @@ function useText(use: UseOption[]): string | undefined {
   const above = use.filter(aboveRiskThreshold).length;
   if (above === use.length) return `use ${routes} above the risk threshold`;
   const rest = use.filter((u) => !aboveRiskThreshold(u));
-  const preferred = rest.filter((u) => u.preferred).length;
-  const lastResort = rest.filter((u) => !u.preferred && u.lastResort).length;
+  const noQuota = rest.filter((u) => u.noQuota).length;
+  const preferred = rest.filter((u) => u.preferred && !u.noQuota).length;
+  const lastResort = rest.filter((u) => !u.preferred && !u.noQuota && u.lastResort).length;
   const kinds: [count: number, what: string][] = [
     [above, 'above the risk threshold'],
     [preferred, 'held only by preferRiskLimit'],
     [lastResort, 'last resort'],
-    [rest.length - preferred - lastResort, 'not routed automatically'],
+    [noQuota, 'no quota data, ask first'],
+    [rest.length - preferred - lastResort - noQuota, 'not routed automatically'],
   ];
   const named = kinds.filter(([count]) => count > 0).map(([count, what]) => (use.length === 1 ? what : `${count} ${what}`));
   return `use ${routes} (${named.join(', ')})`;
@@ -914,12 +918,13 @@ async function listAgents(json: boolean, io: IO, deps: MainDeps): Promise<number
       ...(usage && usage.status !== 'ok' && usage.error ? { orcaUsageError: usage.error } : {}),
       chosen: isChosen(d.agent, config),
       used: reason === undefined,
-      verdict: reason !== undefined ? `not used: ${reason}` : config.lastResortAgents.includes(d.agent) ? 'used as last resort' : 'used',
+      verdict: reason !== undefined ? `not used: ${reason}` : quotaless(usage, config) ? `offered only: ${NO_QUOTA_SKIP}`
+        : config.lastResortAgents.includes(d.agent) ? 'used as last resort' : 'used',
     };
   });
   if (json) {
     const choice = { configPath: configPath(), allowAgents: config.allowAgents ?? null, denyAgents: config.denyAgents };
-    io.out(JSON.stringify({ orcaAgents: env.orcaAgents ?? null, ...choice, agents }, null, 2));
+    io.out(JSON.stringify({ orcaAgents: env.orcaAgents ?? null, ...choice, allowNoQuotaAgents: config.allowNoQuotaAgents, agents }, null, 2));
     return 0;
   }
   const yes = (b: boolean) => (b ? 'yes' : 'no');
@@ -928,7 +933,7 @@ async function listAgents(json: boolean, io: IO, deps: MainDeps): Promise<number
     ...agents.map((a) => [a.agent, yes(a.installed), a.enabledInOrca, a.orcaUsage, yes(a.chosen), a.verdict]),
   ];
   const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
-  const lines = [orcaAgentsLine(env.orcaAgents), `config: ${configPath()}`, ''];
+  const lines = [orcaAgentsLine(env.orcaAgents), `config: ${configPath()}`, noQuotaLine(config.allowNoQuotaAgents), ''];
   for (const r of rows) lines.push(r.map((cell, i) => (i === r.length - 1 ? cell : cell.padEnd(widths[i]))).join('  '));
   io.out(lines.join('\n'));
   return 0;
@@ -1607,6 +1612,28 @@ async function autoUpdateCommand(args: string[], io: IO, deps: MainDeps): Promis
     `Automatic updates are ${on ? 'on' : 'off'}. ${app.eligible ? 'This installation is eligible.' : reason}${mode.variable ? ' (' + mode.variable + ' is set)' : ''}`);
   return 0;
 }
+
+/** `no-quota [on|off]`: the opt-in for an agent Orca reports no quota for. Without an argument it shows the state. */
+async function noQuotaCommand(args: string[], io: IO): Promise<number> {
+  const { values, positionals } = parsePositionals(args, { json: { type: 'boolean' } });
+  const json = values.json === true;
+  if (positionals.length > 1) throw new UsageError('use "no-quota [on|off]"');
+  const wanted = positionals[0]?.toLowerCase();
+  if (wanted !== undefined && wanted !== 'on' && wanted !== 'off') throw new UsageError(`unknown no-quota setting "${positionals[0]}" (expected on or off)`);
+  if (wanted !== undefined) {
+    readConfig(io);
+    updateConfigFile((raw) => setAllowNoQuotaAgents(raw, wanted === 'on'));
+    if (!json) io.out(`wrote ${configPath()}`);
+    if (!json && wanted === 'on') io.out('Antigravity accounts Orca reports no quota for may be billed per use: OrcaCompass runs one only when you name it, with a warning, and never on its own. If the user has not agreed to possible charges, check with them first.');
+  }
+  const on = readConfig(io).allowNoQuotaAgents;
+  if (json) io.out(JSON.stringify({ configPath: configPath(), allowNoQuotaAgents: on }, null, 2));
+  else io.out(noQuotaLine(on));
+  return 0;
+}
+
+const noQuotaLine = (on: boolean): string =>
+  on ? 'no-quota: on (turn off: orcacompass no-quota off)' : 'no-quota: off (default; turn on: orcacompass no-quota on)';
 
 async function updateModeCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
   const { values, positionals } = parsePositionals(args, { json: { type: 'boolean' } });

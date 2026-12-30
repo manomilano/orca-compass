@@ -16,6 +16,7 @@
   "usageStaleMinutes": 30,
   "excludeNoZdr": false,
   "cursorAuto": true,
+  "allowNoQuotaAgents": false,
   "preferRiskLimit": 90,
   "riskThresholds": { "cautionPercent": 85, "highPercent": 90 },
   "reservations": {

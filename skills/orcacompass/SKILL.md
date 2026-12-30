@@ -78,6 +78,12 @@ Use the commands above to write the config; never edit the file yourself.
 - When the user says never to use a model or model family, run
   `orcacompass ban <model-or-family>...` (`orcacompass unban` lifts it). For a
   whole agent use `orcacompass agents disable <id>` instead.
+- When the user asks for or agrees to allowing an Antigravity account that Orca
+  reports no quota for (it may be billed per use), run `orcacompass no-quota on`
+  and repeat the sentence about charges it prints; `orcacompass no-quota off`
+  turns it off and `orcacompass no-quota` shows the state. When a
+  skipped agent is the reason to turn it on, explain the possible charges and
+  check with the user first.
 - When the user asks to unblock, retry or stop skipping a model an agent
   refused at launch, run
   `orcacompass rejected --clear --agent <agent> --model <model>` with the
@@ -232,6 +238,13 @@ Ask the user before relaxing or removing their explicit effort requirement.
    Pass `--agent opencode` only when the user asks for OpenCode. An OpenCode
    route needs `--worktree current` or an existing worktree; Orca refuses
    `--model` for OpenCode in a new worktree.
+   An Antigravity account Orca reports no quota for (it may be billed per use,
+   for example Google Cloud pay-as-you-go) is skipped, with a reason that says
+   so, unless the user turned on `orcacompass no-quota on`. You may turn it
+   on for the user, but it can lead to charges: check with them first. When it is on, such an
+   account is run only when the request names it (`--use antigravity/<model>`,
+   or `--agent antigravity` as the only agent), and only when the user asked for
+   Antigravity; it is otherwise only offered (see USE under `decide`).
    If the user specifies an exact model, honor that choice directly; the CLI
    has no model selection flag.
 
@@ -284,6 +297,13 @@ Ask the user before relaxing or removing their explicit effort requirement.
    ```sh
    orcacompass release --reservation <reservation.id> --outcome failed-before-launch
    ```
+
+   A route with the warning `without a quota check or reservation` (an
+   Antigravity account without quota data that the user named) has no
+   `reservation`: there is nothing to release. Verify it with
+   `verify --dispatch <dispatchId>` and no `--reservation`; it ends with
+   `reservation: none matched this worker`, which is expected. Tell the user
+   the warning before launching: the worker may be billed per use.
 5. Right after `worker-start` returns a `dispatchId`, check that the agent
    accepted the model:
 
@@ -395,6 +415,11 @@ Ask the user before relaxing or removing their explicit effort requirement.
     `--use claude/claude-opus-5-5`. It is refused when the quota is exhausted.
     An entry with `preferred: true` is the user's preference for the tier,
     held back by their own `preferRiskLimit` (capped at 100%).
+    An entry with `noQuota: true` is an agent Orca reports no quota for, which
+    may be billed per use. Never take it on your own, however long the other
+    routes would make you wait: tell the user that it may cost money, ask, and
+    only after they agree route again with its `use` flag. If they say no,
+    choose WAIT or another option.
   - **LOWER** (`options.lower`): routes that take the job with lower
     requirements (including last-resort routes marked `lastResort: true` when
     nothing else can take the job); `shortfall` says what each lacks. Route
