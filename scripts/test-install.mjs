@@ -234,8 +234,12 @@ async function automaticScenarios() {
             child.stdout.on('data', bytes => output += bytes);
             child.on('error', reject);
             child.on('close', code => {
-              if (code === 0 && ![newVersion, patchVersion].includes(output.trim())) reject(Error('Wrong shim output: ' + output));
-              else finish(code);
+              const versions = output.split(/\r?\n/).filter(Boolean);
+              if (code !== 0 || (versions.length === 1 && [newVersion, patchVersion].includes(versions[0]))) finish(code);
+              // cmd.exe reads a .cmd as it runs it. While npm rewrites the shim, a call can find it empty and
+              // exit 0 with no output, or run its last line twice: a failed call, not a wrong answer.
+              else if (probe === 'shim' && process.platform === 'win32' && versions.every(v => [newVersion, patchVersion].includes(v))) finish('torn');
+              else reject(Error('Wrong shim output: ' + output));
             });
           });
           probes.push({ start, end: Date.now(), code });
@@ -248,6 +252,8 @@ async function automaticScenarios() {
       const { start, end } = JSON.parse(readFileSync(join(cacheDir, 'swap-timing.json'), 'utf8'));
       const overlap = probes.filter(p => p.start <= end && p.end >= start);
       assert.ok(overlap.length);
+      // Only npm's rewrite may tear a call; a rollback after EBUSY rewrites the shim again, outside this window.
+      assert.ok(shimBusy || probes.every(p => p.code !== 'torn' || overlap.includes(p)), 'a shim call gave no single version outside the npm install');
       const gap = missing.length ? `entry absence bracketed between ${missing.at(-1) - missing[0]} and ${firstPresentAfterGap - lastPresentBeforeGap} ms (${missing.length} missing samples)` : 'no missing entry sampled at 5 ms intervals';
       console.log(`PASS: ${probe} swap probe on ${process.platform}: ${overlap.filter(p => p.code !== 0).length}/${overlap.length} overlapping calls failed, ${probes.filter(p => p.code !== 0).length}/${probes.length} total; npm install took ${end - start} ms; ${gap}; ${shimBusy ? 'npm returned EBUSY and rolled back' : 'installed'}`);
     }
