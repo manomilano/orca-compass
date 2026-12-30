@@ -4,7 +4,7 @@ name: Update site stats
 # Needs the repository setting "Allow GitHub Actions to create and approve pull requests".
 on:
   schedule:
-    - cron: '30 5 * * *' # 05:30 UTC
+    - cron: '30 5 * * 3' # Wednesdays at 05:30 UTC
   workflow_dispatch:
 
 permissions:
@@ -16,8 +16,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
+  schedule:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      due: ${{ steps.check.outputs.due }}
+    steps:
+      - id: check
+        name: Check whether the fortnightly update is due
+        run: |
+          # Count weeks from the last daily update so year boundaries don't reset the cadence.
+          anchor=$(date -u -d '2026-12-30' +%s)
+          weeks=$(( ($(date -u +%s) - anchor) / 604800 ))
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || (( weeks % 2 == 0 )); then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  update:
+    needs: schedule
+    if: needs.schedule.outputs.due == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
