@@ -29,7 +29,8 @@ lists what every call reads and caches.
   That prospective usage is checked on each bucket separately. Nothing is
   forecast.
 - **Route quota first.** Give each bucket a **pace score**: the share of its
-  window that has elapsed, minus the usage reported and reserved on it.
+  window that has elapsed, minus the usage reported and reserved on it. A
+  5-hour window counts by the capacity it has left.
   Capacity that would go unused at the reset scores high; a bucket used faster
   than its clock scores below zero. In the best bucket, take the most
   economical eligible route
@@ -171,10 +172,9 @@ workers already routed, and their sum, the **effective** usage. For a route
 it adds the buffer this worker would reserve, in percentage points by cost
 tier and effort: the **prospective** usage.
 
-A week, a month and a five-hour session cannot be compared by the percentage
-left alone: 30% left of a week that ends tonight is capacity about to be lost,
-and 30% left of a month that began yesterday has to last. So each bucket gets
-a **pace score**:
+A week and a month cannot be compared by the percentage left alone: 30% left
+of a week that ends tonight is capacity about to be lost, and 30% left of a
+month that began yesterday has to last. So each bucket gets a **pace score**:
 
 ```text
 score = share of the window that has elapsed (%) - reported usage (%) - reserved (pp)
@@ -217,11 +217,13 @@ Carbon, twelve days before its month ends:
   after every available route although Fable scores lower. From 90% a route
   is never picked automatically. A score below zero holds nothing back: the
   Claude routes stay available and are taken when Codex cannot do the job.
-- **A window without a clock is scored on what it has left.** Before a window
-  has started, Orca reports it without a reset time, or not at all. Without a
-  reset time it counts as fully elapsed, so an untouched window scores +100
-  and does not hold its route back; a window that is not reported is not
-  counted.
+- **A 5-hour window is scored on what it has left.** It renews within hours,
+  so its clock says nothing about waste: it only has to have room. An
+  untouched one scores +100, one at 82% scores +18, and the week or month
+  beside it ranks the route until the 5-hour window runs low.
+- **A longer window without a clock is scored the same way.** Without a reset
+  time a window counts as fully elapsed, so it does not hold its route back; a
+  window that is not reported is not counted.
 - A bucket is **exhausted**, and its routes cannot be used, only when Orca
   reports it as 100% used. A bucket that reaches 100% only through
   reservations is *fully reserved*: nothing is used up, and it frees itself.

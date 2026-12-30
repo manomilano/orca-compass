@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.3
+
+- **A 5-hour window no longer hides a week that is about to go unused.** A route
+  is ranked by its lowest-scoring window, and a 5-hour window that had just
+  started scored about 0 against its clock. A Claude week ending in a day with
+  92% left dropped from +73 to +1 as soon as a session started, and the job went
+  to a Codex week that had only begun. An untouched Antigravity Gemini quota
+  stayed at 0, because its 5-hour window reports a reset that keeps moving until
+  it is used. A 5-hour window is now scored on the capacity it has left
+  (`100 - reported - reserved`), so the week or month ranks the route until the
+  5-hour window runs low.
+- The 85%, 90% and 100% limits still apply to every window, and weekly and
+  monthly scores are unchanged. A 5-hour window that is used up faster than its
+  clock now lowers its route later than before.
+- In `--json`, `elapsed` is `null` for a 5-hour window, and the text output says
+  `short window (scored on the capacity left)`.
+
 ## 0.3.2
 
 - **Setup takes one step.** On a first run with a usable route, `orcacompass

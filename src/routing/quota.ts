@@ -10,6 +10,8 @@ import type { AgentId, AgentUsage, Config, CostTier, Effort, ReservationConfig, 
 // Buckets are ranked by a pace score, which compares usage with the clock of the window:
 //   elapsed    percent of the window that had passed when the snapshot was taken
 //   score      elapsed - effective
+// A session (5-hour) window is scored on the capacity it has left, 100 - effective, not on its clock: it renews
+// within hours, so it only has to have room, and the longer windows say which quota would go unused.
 // The score belongs to the bucket, so every route in it shares it: the buffer of the worker being routed is
 // not part of it. That buffer orders the routes inside a bucket and counts for the thresholds.
 // A positive score is capacity that would go unused at the reset; a negative one is usage ahead of the clock.
@@ -225,13 +227,13 @@ export interface BucketQuota {
   /** 100 - effective; null when unknown. */
   remaining: number | null;
   /**
-   * Percent of the window that had elapsed when the snapshot was taken, 0..100. Null when Orca reports no reset
-   * time or no window length: the window has no clock.
+   * Percent of the window that had elapsed when the snapshot was taken, 0..100. Null when the score uses no clock:
+   * a session window, or one Orca reports no reset time or no length for.
    */
   elapsed: number | null;
   /**
-   * Pace score, `elapsed - effective`: what ranks the bucket. A window without a clock counts as fully elapsed,
-   * so it scores the capacity it has left. Null when usage is unknown.
+   * Pace score, `elapsed - effective`: what ranks the bucket. A window without a clock, and every session window,
+   * counts as fully elapsed, so it scores the capacity it has left. Null when usage is unknown.
    */
   score: number | null;
   status: QuotaStatus;
@@ -263,8 +265,8 @@ export function elapsedPercent(windowMinutes: number | null, resetsAt: number | 
 
 /**
  * Pace score of a bucket at `used` percent (effective or prospective usage): `elapsed - used`. A window with
- * no clock (`elapsed` null: not started, or its reset is unknown) counts as fully elapsed, so it is scored by
- * the capacity it has left, as a bucket was ranked before pace scores. Null when usage is unknown.
+ * no clock (`elapsed` null: a session window, one not started, or one whose reset is unknown) counts as fully
+ * elapsed, so it is scored by the capacity it has left. Null when usage is unknown.
  */
 export function paceScore(elapsed: number | null, used: number | null): number | null {
   return used === null ? null : (elapsed ?? 100) - used;
@@ -340,7 +342,9 @@ export function bucketQuota(usage: AgentUsage, pool: UsagePool, reservations: re
   if (reported !== null && snapshotAt === null) note = note === undefined ? 'snapshot time not reported' : `${note}; snapshot time not reported`;
   const effective = reported === null ? null : clampPercent(reported + reserved);
   // The clock is read at the snapshot, like the usage: time passing since then must not flatter an old reading.
-  const elapsed = elapsedPercent(pool.windowMinutes, resetsAt, snapshotAt ?? now);
+  // A session gets none. Read against its clock, a session that has just started scores about 0 and would hide a
+  // week that is about to end unused; Antigravity also reports a moving reset for a session that has not started.
+  const elapsed = pool.kind === 'session' ? null : elapsedPercent(pool.windowMinutes, resetsAt, snapshotAt ?? now);
   return {
     id: bucketId(usage.agent, scope, pool.name), agent: usage.agent, scope, pool: pool.name, kind: pool.kind, windowMinutes: pool.windowMinutes,
     reported, reserved, workers: mine.length, effective, remaining: effective === null ? null : 100 - effective,
@@ -614,9 +618,9 @@ export const scoreText = (n: number): string => {
   const rounded = Number(n.toFixed(2));
   return `${rounded > 0 ? '+' : ''}${rounded === 0 ? 0 : rounded}`;
 };
-/** e.g. "56% of the window elapsed"; a window Orca reports no reset time or length for has no clock. */
-const clockText = (b: Pick<BucketQuota, 'elapsed'>): string =>
-  (b.elapsed === null ? 'no window clock (scored on the capacity left)' : `${percentText(b.elapsed)} of the window elapsed`);
+/** e.g. "56% of the window elapsed"; a session, or a window without a reset time or length, is scored without a clock. */
+const clockText = (b: Pick<BucketQuota, 'elapsed' | 'kind'>): string =>
+  (b.elapsed === null ? `${b.kind === 'session' ? 'short window' : 'no window clock'} (scored on the capacity left)` : `${percentText(b.elapsed)} of the window elapsed`);
 
 export function duration(ms: number): string {
   if (ms <= 0) return '0m';

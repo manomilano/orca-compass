@@ -230,7 +230,8 @@ ordered by:
    exhausted come last and are never picked automatically.
 2. **Pace score.** The quota bucket with the highest
    [pace score](#pace-score) comes first: the share of its window that has
-   elapsed minus the usage reported and reserved on it. A route that draws on
+   elapsed minus the usage reported and reserved on it (a 5-hour window is
+   scored on the capacity it has left). A route that draws on
    several windows is ranked by its lowest-scoring one, its **binding
    bucket**.
 3. **Least cost, inside one bucket.** The route that reserves the fewest
@@ -293,11 +294,11 @@ old, and a window Orca gave no number for are **unknown**.
 
 ### Pace score {#pace-score}
 
-Windows differ in length: Claude and Codex have a five-hour session and a
-week, Cursor a month. The percentage left does not compare them. 30% left of a
-week that ends tonight is about to be lost; 30% left of a month that began
-yesterday has to last. The pace score puts every window on one scale by
-comparing its usage with its clock:
+Long windows differ in length: Claude and Codex have a week, Cursor a month.
+The percentage left does not compare them. 30% left of a week that ends
+tonight is about to be lost; 30% left of a month that began yesterday has to
+last. The pace score puts weeks and months on one scale by comparing their
+usage with their clock:
 
 ```text
 elapsed = 100 × (1 - time until the reset / length of the window)
@@ -313,18 +314,18 @@ buffer decides which route goes first inside the bucket, and it counts for the
 | Score | Meaning |
 | --- | --- |
 | Above 0 | Used more slowly than the clock runs. The difference is capacity that would go unused at the reset: the higher, the sooner it should be used |
-| 0 | Exactly on pace, for example an untouched window whose clock has just started |
+| 0 | Exactly on pace, for example an untouched week whose clock has just started |
 | Below 0 | Used faster than the clock runs. Still usable, and ranked after the buckets that have capacity to spare |
 
 Three windows side by side:
 
 | Window | Time until the reset | Elapsed | Reported and reserved | Score |
 | --- | --- | ---: | ---: | ---: |
-| 5-hour session | 5 hours | 0% | 0% | 0 |
-| Week | 11.8 hours | 93% | 13% | +80 |
+| Week that is ending | 11.8 hours | 93% | 13% | +80 |
+| Week that just began | 7 days | 0% | 0% | 0 |
 | 30-day month | 705.6 hours | 2% | 25% | -23 |
 
-The week is taken first, then the session, then the month.
+The ending week is taken first, then the new week, then the month.
 
 - **It is a difference, not a forecast.** It stays between -100 and 100. It is
   never a ratio such as "on pace for 300%", which early in a window turns a
@@ -335,19 +336,25 @@ The week is taken first, then the session, then the month.
   is still high risk. [Risk thresholds](#risk-thresholds) read the usage alone.
 - **The clock is read at the snapshot,** like the usage, so time passing since
   Orca's last reading does not make an old number look better.
-- **A window without a clock is scored on the capacity it has left.** When
+- **A 5-hour window is scored on the capacity it has left,** not on its
+  clock: `score = 100 - reported - reserved`. It renews within hours, so it
+  only has to have room; the week or month beside it says which quota would go
+  unused. A Claude session that has just started (4% used, +96) leaves the
+  route to its week, and one at 82% (+18) ranks the route itself. This covers
+  Claude's and Codex's session and the 5-hour window of each Antigravity
+  group.
+- **A longer window without a clock is scored the same way.** When
   Orca reports a window without a reset time or without a length, it counts as
-  fully elapsed: `score = 100 - reported - reserved`, the capacity left,
-  which is how every bucket was ranked before pace scores. An untouched
-  window that has not started scores close to +100, so it does not hold its
-  route back and the route's other windows rank it. A window Orca does not
-  report at all (Codex's session between two sessions, for example) is not
-  counted.
+  fully elapsed. An untouched window that has not started scores close to
+  +100, so it does not hold its route back and the route's other windows rank
+  it. A window Orca does not report at all (Codex's session between two
+  sessions, for example) is not counted.
 - A bucket whose usage is **unknown** has no score. Its route is ranked by
   the buckets that have one and counts as unknown.
 
 `orcacompass status` prints the clock and the score of every bucket, and the
-JSON carries them as `elapsed` and `score` on every bucket; a route's
+JSON carries them as `elapsed` (`null` when the score uses no clock) and
+`score` on every bucket; a route's
 `quota.score` is the score of its binding bucket.
 
 ### Reservations {#reservations}

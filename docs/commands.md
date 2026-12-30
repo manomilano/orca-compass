@@ -513,8 +513,9 @@ Text output contains:
   such as `weekly 50% reported + 3 pp reserved (2 workers) = 53% effective,
   available; 91.67% of the window elapsed, score +38.67; resets in 14h`: the
   clock of the window and its [pace score](tiers-and-routing.md#pace-score).
-  A window without a reset time or a length says `no window clock (scored on
-  the capacity left)` instead of the elapsed share.
+  A 5-hour window says `short window (scored on the capacity left)` instead of
+  the elapsed share, and a longer one without a reset time or a length says
+  `no window clock (scored on the capacity left)`.
 - The reservations that count against quota: id, route, state and the points
   held on each reported window not yet settled (or `none of its windows is
   reported now`).
