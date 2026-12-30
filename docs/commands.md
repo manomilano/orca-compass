@@ -578,15 +578,16 @@ The models follow under the headers `economy:`, `standard:`, `premium:` and
 
 ```text
 standard:
-  claude claude-sonnet-5-5  standard $4.00/M price  evidence frontier  coding 84.3 F measured(5)  …
+  claude claude-sonnet-5-5  standard $4.00/M price  evidence frontier  coding 80.0 F measured(5)  …
 ```
 
 `--axis <coding|agentic|reasoning>` instead groups by that axis's evidence bands
 and prints its capability cuts. Those keep the tier names, because they
-measure strength, not cost:
+measure strength, not cost. For example (the numbers come with the evidence
+snapshot and can change):
 
 ```text
-coding: light < 60 ≤ daily < 75 ≤ advanced < 82 ≤ frontier; the top need takes 87 or more
+coding: light < 56 ≤ daily < 72 ≤ advanced < 79 ≤ frontier; the top need takes 83.5 or more
 ```
 
 The table is rebuilt first when stale (see

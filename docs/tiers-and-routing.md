@@ -129,16 +129,19 @@ Pass all three axes exactly once, for example
 `--need coding=high,agentic=mid,reasoning=low`. Each level is a minimum on
 that axis:
 
-| Need | Meaning | coding | agentic | reasoning |
+| Need | Evidence band | coding | agentic | reasoning |
 | --- | --- | --- | --- | --- |
-| `min` | No minimum | — | — | — |
-| `low` | Daily evidence band | 60 | 35 | 70 |
-| `mid` | Advanced evidence band | 75 | 70 | 80 |
-| `high` | Frontier evidence band | 82 | 80 | 86 |
-| `top` | Frontier band and at or above `topBands` | 87 | 82 | 90 |
+| `min` | Any | any | any | any |
+| `low` | Daily | 56–72 | 35–70 | 70–80 |
+| `mid` | Advanced | 72–79 | 70–80 | 80–86 |
+| `high` | Frontier | 79+ | 80+ | 86+ |
+| `top` | Top of Frontier (`topBands`) | 83.5+ | 82+ | 90+ |
 
-These are the cuts of the current snapshot (`bands` and `topBands`); a data
-refresh can move them. The `low` cut sits under the good small models, so a
+**Score ranges as of 30 December 2026.** A need asks for at least the start of
+its range; a score at the end of a range belongs to the next band. The ranges
+come with the evidence snapshot (`bands` and `topBands`), so a data refresh can
+move them. To see the current ones, run `orcacompass tiers --axis coding` (or
+`agentic`, `reasoning`). The `low` cut sits under the good small models, so a
 simple job can go to one; `top` leaves only the strongest models. A model that
 meets a level also meets every level below it.
 
