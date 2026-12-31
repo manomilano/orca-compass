@@ -13,6 +13,9 @@ import { fakeDeps, NOW, runner } from './helpers/fakes.js';
 // These tests run the same scenarios with the check off, on with nothing new, and on with a newer release
 // known, and with every part of the check failing, and compare everything but the documented `update` object.
 
+// Many commands and temporary files per test: on the Windows runner some need more than the default 5 s.
+vi.setConfig({ testTimeout: 30_000 });
+
 const CURRENT = '0.2.7';
 const HOUR = 3_600_000;
 
