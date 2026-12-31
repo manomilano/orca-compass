@@ -2,18 +2,19 @@
 
 ## 0.3.3
 
-- **A new 5-hour window no longer pushes an agent to the back.** OrcaCompass
-  should use the quota that is about to go to waste first. But when a new 5-hour
-  window started, an agent with most of its week left and little time to use it
-  dropped behind the others. Now the week or month decides who goes first, and
-  the 5-hour window only needs to have room.
-- **Gemini in Antigravity gets its turn.** An unused Gemini quota was almost never
-  picked, for the same reason.
-- Workers may use more of a 5-hour window before OrcaCompass switches to another
-  agent. An agent is still not picked automatically when any of its windows would
-  reach 90%.
-- For scripts: in `--json`, `elapsed` is now `null` for 5-hour windows. The text
-  output says `short window (scored on the capacity left)`.
+- **A new 5-hour window no longer pushes an agent down the list.** OrcaCompass
+  now checks only how much of the 5-hour quota is left, so an agent whose week
+  is about to end with most of it unused goes first. This also helps Gemini in
+  Antigravity, where the 5-hour reset time kept moving forward while the quota
+  was unused.
+- OrcaCompass still compares weekly and monthly usage with how much time has
+  passed. A nearly full 5-hour window can still move an agent down the list.
+  Workers may use more of that quota before OrcaCompass switches agents.
+- The limits are unchanged. By default, if adding a worker would bring any quota
+  to 85% or more, that agent is a fallback. At 90% or more, OrcaCompass won't
+  pick it automatically.
+- For scripts, `--json` now returns `null` for `elapsed` on 5-hour windows.
+  The text output says `short window (scored on the capacity left)`.
 
 ## 0.3.2
 
