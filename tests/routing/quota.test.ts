@@ -213,6 +213,13 @@ describe('a bucket: the clock and the pace score', () => {
     expect(session(91, NOW + MIN)).toMatchObject({ score: 9, status: 'high' });
     expect(session(100, NOW + MIN)).toMatchObject({ score: 0, status: 'exhausted' });
     expect(session(null, NOW + HOUR)).toMatchObject({ elapsed: null, score: null, status: 'unknown' });
+    // A reading from before the reset, or one far too old, is unknown: never the capacity it had left then.
+    const old = (resetsAt: number, updatedAt: number) => {
+      const u = usageOf('claude', [pool('session', 4, { windowMinutes: 300, resetsAt })], { updatedAt });
+      return bucketQuota(u, u.pools.session, [], config, NOW);
+    };
+    expect(old(NOW - MIN, NOW - 5 * MIN)).toMatchObject({ reported: null, elapsed: null, score: null, status: 'unknown', note: 'usage unknown: the window reset after the last snapshot' });
+    expect(old(NOW + HOUR, NOW - (4 * config.usageStaleMinutes + 1) * MIN)).toMatchObject({ reported: null, score: null, status: 'unknown' });
     expect(bucketText(session(4, NOW + HOUR))).toBe('session 4% reported, available; short window (scored on the capacity left), score +96');
   });
 

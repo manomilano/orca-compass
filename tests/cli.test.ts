@@ -346,6 +346,8 @@ describe('status', () => {
       snapshotAt: NOW,
       stale: false,
     });
+    // The 5-hour session has a reset time and no clock: it is scored on the capacity it has left.
+    expect(claude.usage.pools.find((p: { name: string }) => p.name === 'session')).toMatchObject({ reported: 10, elapsed: null, score: 90, resetsAt: 1793239200000 });
     expect(claude.usage.pools[0]).not.toHaveProperty('headroom');
     // Advanced needs are covered by Daily-cost Sonnet; Frontier needs by Advanced-cost Opus.
     expect(s.tiers.advanced.pick).toMatchObject({ agent: 'cursor', model: 'claude-sonnet-5-5-medium', reason: expect.stringContaining('(standard cost tier)') });
@@ -1207,6 +1209,7 @@ describe('quota reservations', () => {
     stdout = [];
     await main(['status'], io, deps);
     expect(out()).toContain('    weekly 50% reported + 1.5 pp reserved (1 worker) = 51.5% effective, available; 60% of the window elapsed, score +8.5; resets in 2d');
+    expect(out()).toContain('    session 10% reported + 1.5 pp reserved (1 worker) = 11.5% effective, available; short window (scored on the capacity left), score +88.5; resets in 2h');
     expect(out()).toContain('    fableWeekly 75% reported, available; 60% of the window elapsed, score -15; resets in 2d');
     expect(out()).toMatch(/^reservations \(1 counting against quota\):\n {2}rsv_[0-9a-f]{12} {2}claude claude-sonnet-5-5 {2}pending for 0m {2}\(session \+1\.5 pp, weekly \+1\.5 pp\)$/m);
     // A second route sees the first one's reservation; a dry run reserves nothing.

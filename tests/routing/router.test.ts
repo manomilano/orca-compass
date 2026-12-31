@@ -876,7 +876,7 @@ describe('ranking by pace score', () => {
   });
 
   it('says which window puts a route in the caution range when another window ranks it', () => {
-    // The session is 95% through at 88% used: a higher score (+7) than the weekly (+2), and one worker from 90%.
+    // The session is at 88% used: a higher score (+12, what it has left) than the weekly (+2), and one worker from 90%.
     const e = withPool(withPool(env, 'claude', 'session', { usedPercent: 88, resetsAt: resetOf(300, 95) }), 'claude', 'weekly', { usedPercent: 20, resetsAt: resetOf(10080, 22) });
     const d = route({ tier: 'daily', agents: claude }, e, DEFAULT_CONFIG);
     expect(d).toMatchObject({ status: 'ok', route: { model: 'claude-sonnet-5-5' }, quota: { status: 'caution', binding: 'claude:default:weekly', prospective: 89.5 } });
@@ -897,7 +897,7 @@ describe('ranking by pace score', () => {
   });
 
   it('says what is missing when the window that ranks a route has no clock', () => {
-    // A reset time and no length: ranked on the capacity left, +30, below the session's +50.
+    // A reset time and no length: ranked on the capacity left, +30, below the session's +90.
     const noLength = withPool(env, 'claude', 'weekly', { usedPercent: 70, windowMinutes: null });
     const d = route({ tier: 'daily', agents: claude }, noLength, DEFAULT_CONFIG);
     expect(d.quota).toMatchObject({ status: 'available', binding: 'claude:default:weekly', score: 30 });
