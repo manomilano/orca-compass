@@ -199,6 +199,47 @@ describe('a bucket: the clock and the pace score', () => {
     expect(at(300, 2, 10, [], { updatedAt: undefined })).toMatchObject({ elapsed: 60, score: 50, stale: true });
   });
 
+  it('scores a session on the capacity it has left, whatever its clock says', () => {
+    const session = (used: number | null, resetsAt: number | null, reservations: Reservation[] = [], windowMinutes: number | null = 300) => {
+      const u = usageOf('claude', [pool('session', used, { windowMinutes, resetsAt })]);
+      return bucketQuota(u, u.pools.session, reservations, config, NOW);
+    };
+    // Just started, half over, about to reset, not started, or without a length: the same score.
+    for (const resetsAt of [NOW + 5 * HOUR, NOW + 2.5 * HOUR, NOW + MIN, null]) expect(session(4, resetsAt), String(resetsAt)).toMatchObject({ elapsed: null, score: 96, status: 'available' });
+    expect(session(4, NOW + HOUR, [], null)).toMatchObject({ elapsed: null, score: 96 });
+    // Reservations count, the reset time is kept, and the thresholds and unknown usage are as for any window.
+    expect(session(4, NOW + HOUR, [worker({ pools: ['session'] })])).toMatchObject({ reserved: 2.5, score: 93.5, resetsAt: NOW + HOUR });
+    expect(session(86, NOW + MIN)).toMatchObject({ score: 14, status: 'caution' });
+    expect(session(91, NOW + MIN)).toMatchObject({ score: 9, status: 'high' });
+    expect(session(100, NOW + MIN)).toMatchObject({ score: 0, status: 'exhausted' });
+    expect(session(null, NOW + HOUR)).toMatchObject({ elapsed: null, score: null, status: 'unknown' });
+    // A reading from before the reset, or one far too old, is unknown: never the capacity it had left then.
+    const old = (resetsAt: number, updatedAt: number) => {
+      const u = usageOf('claude', [pool('session', 4, { windowMinutes: 300, resetsAt })], { updatedAt });
+      return bucketQuota(u, u.pools.session, [], config, NOW);
+    };
+    expect(old(NOW - MIN, NOW - 5 * MIN)).toMatchObject({ reported: null, elapsed: null, score: null, status: 'unknown', note: 'usage unknown: the window reset after the last snapshot' });
+    expect(old(NOW + HOUR, NOW - (4 * config.usageStaleMinutes + 1) * MIN)).toMatchObject({ reported: null, score: null, status: 'unknown' });
+    expect(bucketText(session(4, NOW + HOUR))).toBe('session 4% reported, available; short window (scored on the capacity left), score +96');
+  });
+
+  it('ranks an untouched Antigravity group by its week, though its 5-hour window reports a reset that keeps moving', () => {
+    // As Orca reported it on 2026-12-30: 0% used, and a reset always 300 minutes after the reading.
+    const group = 'Gemini Models';
+    const u = usageOf('antigravity', [
+      pool(`bucket:${group} 5h`, 0, { kind: 'session', group, windowMinutes: 300, resetsAt: NOW + 5 * HOUR }),
+      pool(`bucket:${group}`, 0, { group, resetsAt: NOW + 5155.7 * MIN }),
+    ]);
+    const q = candidateQuota(u, [`bucket:${group}`], { tier: 'economy', effort: 'medium' }, [], config, NOW);
+    expect(q).toMatchObject({ status: 'available', binding: 'antigravity:acct-a:bucket:gemini models' });
+    expect(q.score).toBeCloseTo(48.85, 2);
+  });
+
+  it('keeps the clock of every longer window, a month as well as a week', () => {
+    const u = usageOf('cursor', [pool('bucket:Other Models', 25, { windowMinutes: 43200, resetsAt: NOW + 15 * 24 * HOUR })]);
+    expect(bucketQuota(u, u.pools['bucket:Other Models'], [], config, NOW)).toMatchObject({ kind: 'long', elapsed: 50, score: 25 });
+  });
+
   it('lists the buckets by score, highest first and unknown last', () => {
     const u = usageOf('claude', [
       pool('session', 30, { windowMinutes: 300, resetsAt: NOW + 4.5 * HOUR }),
@@ -207,9 +248,9 @@ describe('a bucket: the clock and the pace score', () => {
       pool('monthly', 10, { windowMinutes: 43200, resetsAt: null }),
     ]);
     const view = buildQuotaView({ claude: u }, [], config, NOW).buckets;
-    // The session has the most left of the clocked windows and the lowest score: 10% elapsed, 30% used.
+    // The session is 10% elapsed with 30% used, and is scored on the 70% it has left, not on its clock.
     expect(view.map((b) => [b.pool, b.remaining, b.score === null ? null : Number(b.score.toFixed(2))]))
-      .toEqual([['monthly', 90, 90], ['weekly', 50, 42.86], ['session', 70, -20], ['fableWeekly', null, null]]);
+      .toEqual([['monthly', 90, 90], ['session', 70, 70], ['weekly', 50, 42.86], ['fableWeekly', null, null]]);
   });
 
   it('ranks a route by the lowest score among its windows, before its own buffer', () => {
@@ -218,9 +259,13 @@ describe('a bucket: the clock and the pace score', () => {
       pool('weekly', 50, { resetsAt: NOW + 12 * HOUR }),
     ]);
     const q = candidateQuota(u, ['session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
-    expect(q.buckets.map((b) => [b.pool, b.prospective, Number(b.score!.toFixed(2))])).toEqual([['session', 32.5, -20], ['weekly', 52.5, 42.86]]);
-    // The session binds it, though the weekly has less capacity left.
-    expect(q).toMatchObject({ status: 'available', binding: 'claude:acct-a:session', score: -20, remaining: 70, prospective: 52.5 });
+    expect(q.buckets.map((b) => [b.pool, b.prospective, Number(b.score!.toFixed(2))])).toEqual([['session', 32.5, 70], ['weekly', 52.5, 42.86]]);
+    // The week ranks it: a session with room left does not hold the route back, however early in its clock.
+    expect(q).toMatchObject({ status: 'available', binding: 'claude:acct-a:weekly', remaining: 50, prospective: 52.5 });
+    // A session with less left than the week scores binds the route.
+    const busy = usageOf('claude', [pool('session', 70, { windowMinutes: 300, resetsAt: NOW + 4.5 * HOUR }), pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]);
+    expect(candidateQuota(busy, ['session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW))
+      .toMatchObject({ status: 'available', binding: 'claude:acct-a:session', score: 30, remaining: 30 });
     // A window that has not started does not hold the route back: the weekly ranks it.
     const unstarted = usageOf('claude', [pool('session', 0, { windowMinutes: 300, resetsAt: null }), pool('weekly', 50, { resetsAt: NOW + 12 * HOUR })]);
     const free = candidateQuota(unstarted, ['session', 'weekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);

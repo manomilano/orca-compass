@@ -1012,8 +1012,9 @@ function selectionText(c: Candidate, eligible: Candidate[], config: Config): str
   const unreadText = unread.length > 0
     ? `; ${unread.length} other window${unread.length === 1 ? '' : 's'} could not be read (${unread.map((b) => displayPool(b.pool)).join(', ')}), so the route counts as unknown`
     : '';
-  // The score is the window's clock minus its effective usage; a window without a clock scores what it has left.
+  // The score is the window's clock minus its effective usage; a session or a window without a clock scores what it has left.
   const clock = binding.elapsed !== null ? `${percentText(binding.elapsed)} of the window elapsed`
+    : binding.kind === 'session' ? 'short window, scored on the capacity left: 100%'
     : binding.resetsAt === null ? 'no reset time reported: 100%' : 'no window length reported: 100%';
   const pace = `${clock} - ${percentText(binding.effective!)} effective usage`;
   return `selection: quota bucket ${c.model.agent} ${displayPool(binding.pool)} has pace score ${scoreText(binding.score!)} (${pace}; bucket ${position} of ${ranked.length} with an eligible route); most economical eligible route in it ${limit}${unreadText}`;

@@ -211,7 +211,7 @@ Ask the user before relaxing or removing their explicit effort requirement.
 2. Make one route call per worker:
 
    ```sh
-   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --skill 0.3.2 --json
+   orcacompass route --need coding=mid,agentic=low,reasoning=low --demand mid --tier-reason "Multi-file change with tests and routine judgement." --skill 0.3.3 --json
    ```
 
    Pass this Skill's version from the template on every route. If it exits 1
@@ -259,8 +259,9 @@ Ask the user before relaxing or removing their explicit effort requirement.
    the `prospective` usage. Each bucket gets a pace score: the percent of its
    window that has elapsed minus its `reported` and `reserved` usage (`score`;
    positive is capacity that would go unused at the reset, negative is usage
-   ahead of the clock). The bucket with the highest score comes first; in it
-   the most economical eligible route below the risk threshold is taken. The
+   ahead of the clock). A 5-hour window is scored on the capacity it has left
+   instead, and its `elapsed` is null. The bucket with the highest score comes
+   first; in it the most economical eligible route below the risk threshold is taken. The
    score only orders routes: a negative score is not a warning and blocks
    nothing. The thresholds read the `prospective` usage: below 85% is
    available, 85% to below 90% is caution (used only when
