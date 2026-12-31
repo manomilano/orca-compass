@@ -4,7 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// Child processes are slow on the Windows runner. One test runs the script twice, and each run may take 20 s.
+vi.setConfig({ testTimeout: 60_000 });
 
 const exec = promisify(execFile);
 const script = fileURLToPath(new URL('../scripts/check-site.mjs', import.meta.url));
