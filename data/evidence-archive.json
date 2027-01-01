@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "dataDate": "2026-12-30",
+  "dataDate": "2027-01-01",
   "rows": [
     {"modelId":"amazon/ergo-1.0","metric":"epoch_arc_agi_2","value":0.5541666666666667,"unit":"ratio","source":"epoch","sourceUrl":"https://epoch.ai/benchmarks","observedAt":"2026-12-20"},
     {"modelId":"amazon/ergo-1.0","metric":"epoch_gpqa_diamond","value":0.9154040404040404,"unit":"ratio","source":"epoch","sourceUrl":"https://epoch.ai/benchmarks","observedAt":"2026-12-13"},
@@ -1028,6 +1028,11 @@
     {"modelId":"moonshotai/kimi-k3.1-pro","metric":"vals_vibe_code","setting":"OpenHands","value":0.7145999999999999,"unit":"ratio","source":"vals-more","sourceUrl":"https://www.vals.ai/benchmarks/vibe-code","observedAt":"2026-12-13"},
     {"modelId":"moonshotai/kimi-k3.1-pro","metric":"webdev_elo","setting":"Max","value":1681.7838208448422,"unit":"elo","source":"lmarena","sourceUrl":"https://lmarena.ai/leaderboard/webdev","observedAt":"2026-12-30"},
     {"modelId":"moonshotai/kimi-k3.2-flash","metric":"epoch_gpqa_diamond","setting":"Max","value":0.9210858585858586,"unit":"ratio","source":"epoch","sourceUrl":"https://epoch.ai/benchmarks","observedAt":"2026-12-30"},
+    {"modelId":"moonshotai/kimi-k3.2-flash","metric":"livebench_browser","value":0.721,"unit":"ratio","source":"livebench","sourceUrl":"https://livebench.ai/data/20261216/table.csv","observedAt":"2027-01-01"},
+    {"modelId":"moonshotai/kimi-k3.2-flash","metric":"livebench_coding","value":0.718,"unit":"ratio","source":"livebench","sourceUrl":"https://livebench.ai/data/20261216/table.csv","observedAt":"2027-01-01"},
+    {"modelId":"moonshotai/kimi-k3.2-flash","metric":"livebench_long_agentic","value":0.387,"unit":"ratio","source":"livebench","sourceUrl":"https://livebench.ai/data/20261216/table.csv","observedAt":"2027-01-01"},
+    {"modelId":"moonshotai/kimi-k3.2-flash","metric":"livebench_reasoning","value":0.9009999999999999,"unit":"ratio","source":"livebench","sourceUrl":"https://livebench.ai/data/20261216/table.csv","observedAt":"2027-01-01"},
+    {"modelId":"moonshotai/kimi-k3.2-flash","metric":"vals_vibe_code","setting":"OpenHands","value":0.8649,"unit":"ratio","source":"vals-more","sourceUrl":"https://www.vals.ai/benchmarks/vibe-code","observedAt":"2027-01-01"},
     {"modelId":"moonshotai/kimi-k3.2-flash","metric":"webdev_elo","setting":"Max","value":1771.5151982452167,"unit":"elo","source":"lmarena","sourceUrl":"https://lmarena.ai/leaderboard/webdev","observedAt":"2026-12-30"},
     {"modelId":"motif-technologies/motif-3","metric":"aa_agentic_index","value":28.4,"unit":"points","source":"artificialanalysis","sourceUrl":"https://artificialanalysis.ai/models","observedAt":"2026-11-11","lastSeen":"2026-11-18"},
     {"modelId":"motif-technologies/motif-3","metric":"aa_gpqa","value":0.868686868686869,"unit":"ratio","source":"aa-api","sourceUrl":"https://artificialanalysis.ai/models/motif-0714","observedAt":"2026-11-11"},
