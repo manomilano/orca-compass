@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- **Opt-in local route decision history (`orcacompass history`).** Recording is
+  off by default; `orcacompass history enable` turns it on and
+  `orcacompass history disable` turns it off while keeping earlier records.
+  When enabled, every live `route` call (`ok`, `decide` or `none`, never
+  `--dry-run`) appends one sanitized decision record to `history.json` in the
+  cache folder: what was requested, what won, how it was chosen (`automatic`,
+  `preferred` or `use`), the quota snapshot at that moment, reasons, warnings,
+  alternatives, skipped routes and the reservation id. `verify` and `release`
+  update only the lifecycle facts (`dispatchId`, `launch`, `outcome`,
+  `endedAt`) of their own reservation.
+- **Bounded, self-cleaning storage.** By default `history.json` keeps at most
+  50 records and nothing older than 30 days (`history.maxRecords` and
+  `history.maxDays` in the config). Dropped and expired records are removed
+  from disk on every write and whenever `history` is read, even with recording
+  off. `orcacompass history [--limit <n>] [--since <iso-date>] [--agent <id>]
+  [--json]` lists decisions newest first, and `orcacompass history clear
+  [--before <iso-date>] [--json]` removes them on demand.
+- **Safe under parallel routes and privacy-filtered.** Writes use an exclusive
+  lock (`history.lock`, 2-second bounded wait, stale-lock takeover) and atomic
+  temp-file renames; a failed or timed-out history write warns without failing
+  the route, and an unreadable file is copied to `history.json.corrupt` and
+  started fresh. `--tier-reason`, task/prompt text, raw launch commands,
+  account identifiers, emails, tokens, environment values and absolute paths
+  are never stored.
+
 ## 0.3.3
 
 - **A new 5-hour window no longer pushes an agent down the list.** OrcaCompass

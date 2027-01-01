@@ -38,6 +38,7 @@ export const DEFAULT_CONFIG: Config = {
   banModels: [],
   lastResortAgents: ['opencode'],
   update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24, minReleaseAgeHours: 72 },
+  history: { enabled: false, maxRecords: 50, maxDays: 30 },
 };
 
 /** The shortest interval between two update checks: the npm registry is asked at most once a day. */
@@ -315,6 +316,25 @@ function merge(raw: unknown, warn?: (message: string) => void): Config {
   if (r.preferRiskLimit !== undefined) c.preferRiskLimit = num(r.preferRiskLimit, 'preferRiskLimit');
   if (r.banModels !== undefined) c.banModels = strings(r.banModels, 'banModels');
   if (r.lastResortAgents !== undefined) c.lastResortAgents = strings(r.lastResortAgents, 'lastResortAgents');
+  if (r.history !== undefined) {
+    const h = obj(r.history, 'history');
+    if (h.enabled !== undefined) {
+      if (typeof h.enabled !== 'boolean') throw new Invalid('history.enabled must be a boolean');
+      c.history.enabled = h.enabled;
+    }
+    if (h.maxRecords !== undefined) {
+      if (typeof h.maxRecords !== 'number' || !Number.isSafeInteger(h.maxRecords) || h.maxRecords < 1) {
+        throw new Invalid('history.maxRecords must be a positive integer');
+      }
+      c.history.maxRecords = h.maxRecords;
+    }
+    if (h.maxDays !== undefined) {
+      if (typeof h.maxDays !== 'number' || !Number.isFinite(h.maxDays) || h.maxDays <= 0) {
+        throw new Invalid('history.maxDays must be a positive number');
+      }
+      c.history.maxDays = h.maxDays;
+    }
+  }
   c.update = updateSection(r.update, warn);
   return c;
 }
@@ -398,6 +418,15 @@ export function setAllowNoQuotaAgents(raw: Obj, on: boolean): void {
 /** Sets `update.mode`, keeping the section's other keys and their order. */
 export function setUpdateMode(raw: Obj, mode: UpdateMode): void {
   raw.update = isObj(raw.update) ? { ...raw.update, mode } : { mode };
+}
+
+/** Turns `history.enabled` on, or off by removing `enabled` (and `history` when no other keys remain). */
+export function setHistoryEnabled(raw: Obj, enabled: boolean): void {
+  const section = isObj(raw.history) ? { ...raw.history } : {};
+  if (enabled) section.enabled = true;
+  else delete section.enabled;
+  if (Object.keys(section).length > 0) raw.history = section;
+  else delete raw.history;
 }
 
 /**

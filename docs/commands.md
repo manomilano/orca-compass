@@ -18,6 +18,7 @@ Code: `src/cli.ts`.
 | `verify` | Checks whether a just-started worker's agent accepted its model | [`verify`](#verify) |
 | `release` | Ends the quota reservation of a finished worker | [`release`](#release) |
 | `rejected` | Lists or clears models agents refused at launch | [`rejected`](#rejected) |
+| `history` | Lists, enables, disables or clears local routing decision history | [`history`](#history) |
 | `status` | Shows agents, usage and reservations per quota, the pick per tier and data ages | [`status`](#status) |
 | `tiers` | Shows every model's tiers and the numbers behind them | [`tiers`](#tiers) |
 | `ranking` | Lists profiles of discovered models | [`ranking`](#ranking) |
@@ -42,6 +43,9 @@ orcacompass verify --dispatch <id> [--reservation <id>] [--wait <seconds>] [--js
 orcacompass release --reservation <id> | --dispatch <id> | --all [--outcome completed|cancelled|failed-before-launch] [--json]
 orcacompass rejected [--json]
 orcacompass rejected --clear [--agent <id>] [--model <id>] [--json]
+orcacompass history [--limit <n>] [--since <iso-date>] [--agent <id>] [--json]
+orcacompass history enable | disable [--json]
+orcacompass history clear [--before <iso-date>] [--json]
 orcacompass status [--json]
 orcacompass ranking [--axis <coding|agentic|reasoning>] [--json]
 orcacompass tiers [--axis <coding|agentic|reasoning>] [--json]
@@ -82,11 +86,14 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 
 | Command | Writes |
 | --- | --- |
-| `route` | Table caches when stale; `reservations.json`: a reservation when the result is `ok` (not with `--dry-run`) |
-| `verify` | `rejected-models.json` when the verdict is `rejected`; `reservations.json`: the worker's reservation |
-| `release` | `reservations.json` |
+| `route` | Table caches when stale; `reservations.json`: a reservation when the result is `ok` (not with `--dry-run`); `history.json` when decision history is enabled (not with `--dry-run`) |
+| `verify` | `rejected-models.json` when the verdict is `rejected`; `reservations.json`: the worker's reservation; `history.json`: Dispatch id and launch state on a matching recorded reservation |
+| `release` | `reservations.json`; `history.json`: outcome and end time on a matching recorded reservation |
 | every command that reads usage | `reservations.json`, when Orca's usage snapshot changed or a reservation was reconciled |
 | `rejected` | Nothing; `--clear` empties `rejected-models.json`, or with `--agent` or `--model` removes only the refusals they name |
+| `history` (list) | Prunes expired or excess records in `history.json` when needed (creates no file if absent) |
+| `history enable`, `history disable` | `history.enabled` in the config (`disable` removes the key) and `enabledAt` in `history.json` |
+| `history clear` | `history.json` (removes all records, or those before `--before`) |
 | `status`, `ranking`, `tiers` | Table caches when stale |
 | `agents` (list) | Table caches when stale |
 | `agents disable`, `enable`, `only`, `reset` | `allowAgents`, `denyAgents` in the config |
@@ -113,7 +120,7 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 
 A command that edits the config creates the file when none exists, even when
 it has nothing to remove (`agents reset`, `prefer clear`, `unban`,
-`update-mode`, `no-quota off`). The Skill
+`update-mode`, `no-quota off`, `history disable`). The Skill
 offers setup only while there is no config file, so it stops offering it then;
 run `orcacompass setup` yourself if you still want it.
 
@@ -126,7 +133,7 @@ case-insensitive too. The axes and levels of `--need` and the values of
 
 Unknown agent ids are handled differently by command:
 
-- `agents`, `prefer`, `rejected --clear --agent`: refused, exit 1.
+- `agents`, `prefer`, `rejected --clear --agent`, `history --agent`: refused, exit 1.
 - `route`: routing continues with a warning suggesting the ID you probably
   intended, such as `unknown agent "cursor-agent" in --exclude-agent: nothing
   excluded for it (did you mean cursor?)`.
@@ -490,6 +497,65 @@ Otherwise it prints `forgot 1 refused model: claude claude-sonnet-5-5`;
 `--json` returns `{ rejectionTtlHours, cleared, rejections }`; `cleared` is the
 number forgotten by `--clear` (0 otherwise) and `rejections` the refusals
 still skipped.
+
+## `history`
+
+Reads and manages the opt-in local history of routing decisions (`history.json`
+in the cache folder). Recording is **off by default**.
+
+```sh
+orcacompass history enable                                    # start recording live route calls
+orcacompass history [--limit 20] [--since 2026-10-28] [--agent codex] [--json]
+orcacompass history disable                                   # stop recording, keep saved records
+orcacompass history clear [--before 2026-10-01] [--json]
+```
+
+| Form / Flag | Meaning |
+| --- | --- |
+| `history` | Lists recorded decisions, newest first, as a short table (or full records with `--json`) |
+| `--limit <n>` | Return at most `n` newest matching records (positive integer) |
+| `--since <iso-date>` | Include only decisions at or after this ISO-8601 date or timestamp |
+| `--agent <id>` | Include only decisions whose selected agent matches `<id>` (unknown ids exit 1) |
+| `history enable` | Sets `history.enabled` to `true` in the config and records `enabledAt` |
+| `history disable` | Turns recording off in the config while keeping previously recorded decisions |
+| `history clear` | Removes every recorded decision, or with `--before <iso-date>` only those strictly before that date |
+| `--json` | Machine-readable output |
+
+When recording is on, every live `route` call appends one immutable record,
+whatever its status (`ok`, `decide` or `none`). `route --dry-run` is never
+recorded. Later commands may only fill in lifecycle facts on the record of
+their own reservation: `verify` binds `dispatchId` and sets `launch` to
+`confirmed` (`started` or `reported`), `refused` (`rejected`), or leaves it
+`unknown`; `release` adds `outcome` and `endedAt`.
+
+Retention is bounded to `history.maxRecords` (50 by default) and
+`history.maxDays` (30 by default; see [Decision history](configuration.md#history)).
+Records dropped by count or age are removed from disk automatically on every
+write and whenever `history` is read, including while recording is off. History
+writes use an exclusive lock (`history.lock`) with a 2-second bounded wait and
+atomic file replacement: if the file cannot be locked, read or written, `route`
+still succeeds as usual and adds a warning. An unreadable `history.json` is
+copied to a single `history.json.corrupt` file and started fresh.
+
+Recorded decisions never store `--tier-reason`, task or prompt text, raw launch
+command lines, account identifiers or emails, tokens, environment assignments
+or absolute paths; copied reasons, warnings, alternatives, skipped reasons and
+pool names are sanitized before writing.
+
+`history --json` returns:
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Whether recording is currently on |
+| `enabledAt` | Epoch ms when recording was turned on, or `null` when off or unknown |
+| `retention` | `{ maxRecords, maxDays }` in force |
+| `total` | Total matching records before `--limit` |
+| `truncated` | `true` when `--limit` cut the returned list |
+| `records` | Matching decision records, newest first: `id`, `at`, `request`, `result` (`status`, `agent`, `model`, `effort`, `costTier`, `confidence`, `selection`: `automatic`, `preferred`, `use` or `null`), `quota` (buckets with `pool`, `window`, `windowMinutes`, `reported`, `reserved`, `buffer`, `prospective`, `elapsed`, `score`, `binding`), `reasons`, `warnings`, `alternatives`, `skipped`, `reservationId`, `dispatchId`, `launch`, `outcome`, `endedAt` |
+
+`history enable --json` and `history disable --json` return
+`{ configPath, enabled, enabledAt, retention }`. `history clear --json` returns
+`{ removed, remaining }` (plus `before` in epoch ms when `--before` was given).
 
 ## `status`
 

@@ -34,6 +34,7 @@ import {
   type Preference,
   type RouteOption,
   type RouteRequest,
+  type RouteSelection,
   type Tier,
 } from '../types.js';
 
@@ -175,6 +176,8 @@ type RoutingRequest = Omit<RouteRequest, 'tier' | 'needs'> & { tier: Tier; needs
 
 export interface RoutePlan {
   decision: Decision;
+  /** How the routed decision was chosen; absent when `decision.status !== 'ok'`. */
+  selection?: RouteSelection;
   /** The capacity to reserve for the routed worker; absent when nothing was routed or the route has no usage window. */
   reserve?: ReservationSpec;
 }
@@ -483,6 +486,7 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, out: L
         quota: cand.quota, reasons,
         alternatives: others.slice(0, 5).map((c) => alternative(c, env.now)),
       },
+      selection: how === 'chosen' ? 'use' : how,
       ...(pools.length > 0 && !unmetered ? {
         reserve: {
           agent: cand.model.agent, model: chosen.model, tier: cand.bufferTier, effort: cand.bufferEffort,

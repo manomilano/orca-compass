@@ -43,6 +43,8 @@ export const DEMANDS: readonly Demand[] = ['low', 'mid', 'high', 'top'];
 export type EffortPolicy = 'efficient' | 'balanced' | 'quality';
 export const EFFORT_POLICIES: readonly EffortPolicy[] = ['efficient', 'balanced', 'quality'];
 export type Confidence = 'high' | 'medium' | 'low';
+/** How a routed decision was selected: automatically by quota, via a configured preference, or via --use. */
+export type RouteSelection = 'automatic' | 'preferred' | 'use';
 export type AgentId = string;
 /** Every agent OrcaCompass knows, in display order. */
 export const AGENT_IDS: readonly AgentId[] = ['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse'];
@@ -414,6 +416,17 @@ export interface Config {
   allowNoQuotaAgents: boolean;
   /** Whether OrcaCompass looks for newer releases and tells the user about them. */
   update: UpdateConfig;
+  /** Opt-in local history of routing decisions. */
+  history: HistoryConfig;
+}
+
+export interface HistoryConfig {
+  /** Opt-in, off by default: when true, every live `route` call appends one decision record. */
+  enabled: boolean;
+  /** Keep at most this many records on disk, pruned on write and read. */
+  maxRecords: number;
+  /** Drop records older than this many days, pruned on write and read. */
+  maxDays: number;
 }
 
 /** `notify` checks and tells; `auto` allows an eligible, explicitly authorized install; `off` neither checks nor tells. */

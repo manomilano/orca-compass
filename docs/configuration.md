@@ -6,7 +6,7 @@ description: Where OrcaCompass keeps its config and cache, every config key with
 
 Look up settings and cache locations, config keys and defaults, and the data
 OrcaCompass reads from your machine. No config file is required:
-`orcacompass setup`, `agents`, `prefer`, `ban`, `update-mode`, `no-quota` and `auto-update`
+`orcacompass setup`, `agents`, `prefer`, `ban`, `update-mode`, `no-quota`, `history` and `auto-update`
 write the common keys for you, and the rest are edited by hand. Code:
 `src/config.ts`, `src/paths.ts`.
 
@@ -40,6 +40,7 @@ reservations and refusals as well as the cached metadata:
 | --- | --- |
 | `evidence-snapshot.json`, `evidence-check.json` | Cached evidence and manifest check time |
 | `reservations.json` | The reservation ledger: one record per allocated worker with its lifecycle state, and the last valid usage snapshot per provider (quota identities are hashes; no account id is stored). Changed under `reservations.lock` and replaced whole, so concurrent commands cannot corrupt it |
+| `history.json`, `history.lock` | Opt-in local routing decision history, written by live `route` calls when `history.enabled` is true and updated with lifecycle facts by `verify` and `release`. Pruned automatically to `history.maxRecords` and `history.maxDays`; an unreadable file is copied to `history.json.corrupt` and reset |
 | `placements.json` | The placement table: every model's tiers with the numbers behind them, built from every source; reused for `placementsTtlHours` |
 | `cursor-models.json`, `grok-models.json`, `antigravity-models.json`, `opencode-models.json` | Last good model listing per agent, used only when the live command fails |
 | `rejected-models.json` | Models agents refused at launch, written by `verify` |
@@ -210,6 +211,18 @@ the spelling `xhigh` (the `--effort` flag also accepts `extra-high`).
 | `placementsTtlHours` | `5` | Placement cache lifetime; `0` rebuilds on every command. Changed snapshot or placement settings rebuild it, and `refresh` forces a rebuild |
 | `rejectionTtlHours` | `1` | How long a model an agent refused at launch (found by `verify`) is skipped: one hour covers the run that met the refusal and lets a one-off fault clear by itself. Any non-negative number, fractions included (`168` is a week, `0.5` is 30 minutes); `0` remembers no refusal. `orcacompass rejected --clear` unblocks a model sooner. See [What a rejection does](verify-and-rejections.md#what-a-rejection-does) |
 
+### Decision history {#history}
+
+| Key | Default | Purpose | Written by |
+| --- | --- | --- | --- |
+| `history.enabled` | `false` | Opt-in, off by default: when `true`, every live `route` call appends one sanitized decision record to `history.json` in the cache folder (`--dry-run` is never recorded) | `history enable`, `history disable` |
+| `history.maxRecords` | `50` | Maximum number of records kept on disk (positive integer). Older records past the limit are removed from disk on write and read | by hand |
+| `history.maxDays` | `30` | Maximum age of kept records in days (positive number). Records older than this self-clean on write and whenever `history` is read, even while recording is off | by hand |
+
+Invalid values under `history` fail config loading with exit code 2, naming the
+key. See [`history`](commands.md#history) for the record schema, sanitization
+rules and lock behavior.
+
 ### Updates
 
 | Key | Default | Purpose | Written by |
@@ -287,7 +300,7 @@ shows a typical setup rather than the defaults. It limits routing to Claude,
 Codex and Cursor (`allowAgents`), pins Claude Sonnet for Daily and adds one tier
 override (treating `grok-4.7` as premium cost without changing its evidence).
 Remove the agent restriction, pin and override to keep automatic selection. The
-other keys it lists (`update` included) are at their defaults, and keys it omits (`effortPolicy`,
+other keys it lists (`update` and `history` included) are at their defaults, and keys it omits (`effortPolicy`,
 `placementsTtlHours`, `rejectionTtlHours`, `lastResortAgents`) keep theirs.
 :::
 

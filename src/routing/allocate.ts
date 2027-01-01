@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { cacheDir } from '../paths.js';
 import { modelFamily } from '../placements/tiers.js';
-import type { AgentId, AgentUsage, Config, Decision, Effort, Environment, PlacedAgent, RouteRequest } from '../types.js';
+import type { AgentId, AgentUsage, Config, Decision, Effort, Environment, PlacedAgent, RouteRequest, RouteSelection } from '../types.js';
 import type { Runner } from '../system/run.js';
 import {
   bufferEffortOf, bufferTierOf, isConfirmedLive, isLive, poolKey, revive, scopeOf, type BufferEffort, type BufferTier, type Reservation, type WorkerState,
@@ -177,18 +177,21 @@ export async function workerStatesFor(run: Runner, dir: string = cacheDir()): Pr
  * running too long, and lets a ledger found corrupt here reconstruct the running workers. A ledger that cannot
  * be locked, read or written throws a `LedgerError`.
  */
-export function routeAndReserve(
+export function allocateRoute(
   req: RouteRequest,
   env: Environment,
   config: Config,
   dir: string = cacheDir(),
   opts: { dryRun?: boolean; workers?: Workers; timing?: LockTiming } = {},
-): Decision {
-  if (opts.dryRun) return planRoute(req, env, config).decision;
+): { decision: Decision; selection?: RouteSelection } {
+  if (opts.dryRun) {
+    const { decision, selection } = planRoute(req, env, config);
+    return { decision, ...(selection !== undefined ? { selection } : {}) };
+  }
   return withLedger(dir, (ledger, info) => {
     const usage = syncLedger(ledger, env.usage, env.now, config, opts.workers);
     const recovered = info.recovered !== undefined ? recover(ledger, info.recovered, usage, env.now, config, opts.workers, { discoveries: env.discoveries }) : undefined;
-    const { decision, reserve } = planRoute(req, { ...env, usage, reservations: liveReservations(ledger) }, config);
+    const { decision, selection, reserve } = planRoute(req, { ...env, usage, reservations: liveReservations(ledger) }, config);
     if (recovered !== undefined) decision.warnings.push(recovered);
     if (decision.status === 'ok' && reserve) {
       const u = Object.hasOwn(usage, reserve.agent) ? usage[reserve.agent] : undefined;
@@ -208,8 +211,18 @@ export function routeAndReserve(
         expiresAt: env.now + config.reservations.pendingMinutes * 60_000,
       };
     }
-    return decision;
+    return { decision, ...(selection !== undefined ? { selection } : {}) };
   }, opts.timing);
+}
+
+export function routeAndReserve(
+  req: RouteRequest,
+  env: Environment,
+  config: Config,
+  dir: string = cacheDir(),
+  opts: { dryRun?: boolean; workers?: Workers; timing?: LockTiming } = {},
+): Decision {
+  return allocateRoute(req, env, config, dir, opts).decision;
 }
 
 // --- lifecycle -----------------------------------------------------------------------------
