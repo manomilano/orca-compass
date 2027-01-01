@@ -11,21 +11,25 @@
   `preferred` or `use`), the quota snapshot at that moment, reasons, warnings,
   alternatives, skipped routes and the reservation id. `verify` and `release`
   update only the lifecycle facts (`dispatchId`, `launch`, `outcome`,
-  `endedAt`) of their own reservation.
+  `endedAt`) of their own reservation, with `verify` also closing `outcome` and
+  `endedAt` on terminal verdicts (`rejected`, `reported`, `failed`).
 - **Bounded, self-cleaning storage.** By default `history.json` keeps at most
   50 records and nothing older than 30 days (`history.maxRecords` and
   `history.maxDays` in the config). Dropped and expired records are removed
-  from disk on every write and whenever `history` is read, even with recording
-  off. `orcacompass history [--limit <n>] [--since <iso-date>] [--agent <id>]
-  [--json]` lists decisions newest first, and `orcacompass history clear
-  [--before <iso-date>] [--json]` removes them on demand.
+  from disk on every write (including `history clear --before`) and whenever
+  `history` is read, even with recording off. `orcacompass history [--limit <n>]
+  [--since <iso-date>] [--agent <id>] [--json]` lists decisions newest first,
+  and `orcacompass history clear [--before <iso-date>] [--json]` removes them
+  on demand.
 - **Safe under parallel routes and privacy-filtered.** Writes use an exclusive
-  lock (`history.lock`, 2-second bounded wait, stale-lock takeover) and atomic
-  temp-file renames; a failed or timed-out history write warns without failing
-  the route, and an unreadable file is copied to `history.json.corrupt` and
-  started fresh. `--tier-reason`, task/prompt text, raw launch commands,
-  account identifiers, emails, tokens, environment values and absolute paths
-  are never stored.
+  lock (`history.lock`, 2-second bounded wait, stale-lock takeover) and fenced
+  atomic temp-file renames; a failed or timed-out history write warns without
+  failing the route, an unreadable file is backed up to `history.json.corrupt`
+  before reset, and newer schema versions are left untouched with a warning.
+  `--tier-reason` and raw launch commands are omitted, stored identifiers and
+  pool labels are validated, and copied diagnostics are sanitized to redact
+  absolute paths, emails, tokens, credentials, environment values and prompt
+  flags.
 
 ## 0.3.3
 

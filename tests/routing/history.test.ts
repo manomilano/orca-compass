@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,7 +8,7 @@ import { DEFAULT_CONFIG } from '../../src/config.js';
 import {
   buildHistoryRecord, clearHistory, CORRUPT_HISTORY_FILE, HISTORY_FILE, HISTORY_LOCK_FILE, inspectHistory,
   pruneRecords, readAndPruneHistory, readHistoryState, recordDecision, recordReleaseLifecycle, recordVerifyLifecycle,
-  sanitizePoolName, sanitizeText,
+  sanitizeDispatchId, sanitizeKnownAgentId, sanitizeModelId, sanitizePoolName, sanitizeText,
 } from '../../src/routing/history.js';
 import { planRoute } from '../../src/routing/router.js';
 import type { Config, Decision, RouteRequest } from '../../src/types.js';
@@ -24,6 +24,14 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
+
+/** Collects every string value inside an object tree (decoded, not JSON-escaped). */
+function allStrings(v: unknown, out: string[] = []): string[] {
+  if (typeof v === 'string') out.push(v);
+  else if (Array.isArray(v)) for (const item of v) allStrings(item, out);
+  else if (v && typeof v === 'object') for (const item of Object.values(v)) allStrings(item, out);
+  return out;
+}
 
 describe('sanitization and record building', () => {
   it('captures request, result, quota, reasons, warnings, alternatives, skipped, and lifecycle defaults', () => {
@@ -73,7 +81,7 @@ describe('sanitization and record building', () => {
     });
     expect(record.alternatives.length).toBeGreaterThan(0);
     expect(record.skipped.length).toBeGreaterThan(0);
-    expect(JSON.stringify(record)).not.toContain('Secret internal project task description');
+    expect(allStrings(record).join('\n')).not.toContain('Secret internal project task description');
     expect(record.reasons.some((r) => r.startsWith('task tier '))).toBe(false);
   });
 
@@ -90,8 +98,8 @@ describe('sanitization and record building', () => {
     expect(useRec.request).toEqual({ tier: 'daily', use: { agent: 'codex', model: 'gpt-6.1-terra' } });
   });
 
-  it('never stores --tier-reason, absolute paths, emails, tokens, env vars, or raw launch commands', () => {
-    const sensitiveReason = 'Migrate Acme Corp billing ledger at /Users/alice/private/repo';
+  it('redacts unquoted paths with spaces, angle/pipe/brace paths, JSON and prefixed secrets, Basic auth, raw flags, and opaque diagnostics', () => {
+    const sensitiveReason = 'Migrate Example Corp billing ledger at /Users/alice/private/repo';
     const decision: Decision = {
       status: 'ok',
       requestedTier: 'daily',
@@ -136,27 +144,49 @@ describe('sanitization and record building', () => {
         'claude claude-sonnet-5-5: weekly 30% reported + 1.5 pp for this worker = 31.5% prospective (available)',
         'cost: standard ($4.00/M blended, maker price)',
         'USE: claude claude-sonnet-5-5 with --use claude/claude-sonnet-5-5',
+        '--use codex//private/Example Team/spec.txt: not available',
         `task tier daily: ${sensitiveReason}`,
       ],
       warnings: [
-        "the reservation ledger could not be written: EACCES open 'C:\\Users\\Jane Doe\\AppData\\Local\\orcacompass\\cache\\reservations.json'",
-        'usage of codex is unknown: failed for alice@example.com with Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk and sk-ant-secret12345678',
-        'ORCACOMPASS_HOME=/Users/alice/.orcacompass ANTHROPIC_API_KEY=secretvalue',
-        'orca orchestration worker-start --spec "do secret task" --agent claude --model claude-sonnet-5-5',
+        "Fix C:\\Users\\Jane Doe\\AppData\\Local\\orcacompass\\cache and C:\\Users\\O'Brien\\AppData\\x.json",
+        '/Users/Jane Doe/Library/Application Support/orcacompass/config.json and </home/alice/private/repo>',
+        '\\\\fileserver\\My Share\\secret dir\\file.txt and ~/My Folder/key.pem',
+        'Authorization: Basic dXNlcjpwYXNzd29yZA== and Cookie: session=xyz987secret',
+        '{"access_token":"abcd1234efgh5678","apiKey":"zzzz9999yyyy"} and {\'password\': \'hunter2hunter2\'}',
+        'orca_session_token=abcdef1234567890, openai_api_key: secret_api_value_99, password: correct horse battery staple',
+        'tokens hf_1234567890ab xai-secret987654 gsk_secret456789 sk_live_abcdef123456 sk-ant-secret12345678',
+        'ORCACOMPASS_HOME=/Users/alice/.orcacompass ANTHROPIC_API_KEY=envsecretvalue',
+        'orca orchestration worker-start --spec "do secret task" --prompt "private prompt text" --agent claude',
+        'unknown agent "sk-test-abcdef123456" in --agent: not routed',
       ],
-      alternatives: [{
-        agent: 'codex',
-        model: 'gpt-6.1-terra',
-        effort: 'medium',
-        tier: 'standard',
-        quality: {} as Decision['alternatives'][number]['quality'],
-        quota: null,
-        confidence: 'low',
-        blocked: false,
-        reason: 'usage unknown: cannot read /var/lib/orca/account.db for bob@corp.test',
-      }],
+      alternatives: [
+        {
+          agent: 'codex',
+          model: 'gpt-6.1-terra',
+          effort: 'medium',
+          tier: 'standard',
+          quality: {} as Decision['alternatives'][number]['quality'],
+          quota: null,
+          confidence: 'low',
+          blocked: false,
+          reason: 'usage unknown (account_id=acct_998877 failed for bob@corp.test with Basic c2VjcmV0OnBhc3M=)',
+        },
+        {
+          agent: 'codex',
+          model: '/Users/alice/evil-model',
+          effort: 'medium',
+          tier: 'standard',
+          quality: {} as Decision['alternatives'][number]['quality'],
+          quota: null,
+          confidence: 'low',
+          blocked: false,
+          reason: 'bad model id should be dropped',
+        },
+      ],
       skipped: [
-        { agent: 'grok', reason: 'no models: ENOENT D:/private/grok/models_cache.json and \\\\fileserver\\share\\file.txt and ~/secrets/key' },
+        { agent: 'grok', reason: 'no models: ENOENT D:/private dir/grok/models_cache.json' },
+        { agent: 'codex', reason: 'not signed in or unavailable: Authorization: Basic dXNlcjpwYXNzd29yZA== --prompt "secret"' },
+        { agent: 'sk-test-abcdef123456', reason: 'unknown agent' },
         { agent: '/etc/passwd', reason: 'unknown agent' },
       ],
     };
@@ -164,48 +194,88 @@ describe('sanitization and record building', () => {
     const req: RouteRequest = {
       tier: 'daily',
       tierReason: sensitiveReason,
-      agents: ['claude', '/Users/alice/evil'],
+      agents: ['claude', 'sk-test-abcdef123456', '/Users/alice/evil'],
       excludeAgents: ['grok', 'alice@example.com'],
+      use: { agent: 'codex', model: '/private/Example Team/spec.txt' },
     };
     const record = buildHistoryRecord(req, decision, 'automatic', NOW);
-    const serialized = JSON.stringify(record);
+    // Assert against decoded strings so Windows/UNC backslashes are checked without JSON-escape mismatches.
+    const decoded = allStrings(record).join('\n');
 
-    // Forbidden values must not appear anywhere in the serialized record.
     for (const forbidden of [
       sensitiveReason,
-      'Acme Corp',
-      '/Users/alice',
+      'Example Corp',
+      'Example Team',
+      'spec.txt',
+      'Jane Doe',
+      'AppData',
+      "O'Brien",
+      'Application Support',
       '/home/alice',
-      'C:\\Users\\Jane Doe',
-      'D:/private/grok',
-      '\\\\fileserver\\share',
-      '~/secrets/key',
-      '/var/lib/orca',
-      '/etc/passwd',
-      'alice@example.com',
-      'bob@corp.test',
-      'eyJhbGciOiJIUzI1NiJ9',
+      'My Share',
+      'secret dir',
+      'My Folder',
+      'key.pem',
+      'dXNlcjpwYXNzd29yZA==',
+      'xyz987secret',
+      'abcd1234efgh5678',
+      'zzzz9999yyyy',
+      'hunter2hunter2',
+      'abcdef1234567890',
+      'secret_api_value_99',
+      'correct horse battery staple',
+      'hf_1234567890ab',
+      'xai-secret987654',
+      'gsk_secret456789',
+      'sk_live_abcdef123456',
       'sk-ant-secret12345678',
+      'sk-test-abcdef123456',
       'ORCACOMPASS_HOME=',
       'ANTHROPIC_API_KEY=',
-      'secretvalue',
+      'envsecretvalue',
       'do secret task',
+      'private prompt text',
       'worker-start',
+      'acct_998877',
+      'c2VjcmV0OnBhc3M=',
+      'alice@example.com',
+      'bob@corp.test',
+      'D:/private',
+      'models_cache.json',
+      '/etc/passwd',
+      'evil-model',
       'hash123',
     ]) {
-      expect(serialized, `must not contain ${forbidden}`).not.toContain(forbidden);
+      expect(decoded, `decoded record must not contain ${forbidden}`).not.toContain(forbidden);
     }
 
-    // Legitimate routing details stay readable.
+    // Legitimate routing details stay readable; unsafe identifiers are omitted/redacted.
     expect(record.reasons).toContain('cost: standard ($4.00/M blended, maker price)');
     expect(record.reasons).toContain('USE: claude claude-sonnet-5-5 with --use claude/claude-sonnet-5-5');
     expect(record.request.agents).toEqual(['claude']);
     expect(record.request.excludeAgents).toEqual(['grok']);
+    expect(record.request.use).toBeUndefined();
+    expect(record.alternatives).toHaveLength(1);
+    expect(record.skipped.every((s) => s.agent === 'unknown' || ['grok', 'codex'].includes(s.agent))).toBe(true);
+    expect(record.skipped.find((s) => s.agent === 'codex')?.reason).toBe('not signed in or unavailable: [redacted]');
+    expect(record.skipped.find((s) => s.agent === 'grok')?.reason).toBe('no models: [redacted]');
   });
 
-  it('sanitizes pool names and preserves normal model/price text', () => {
+  it('validates allowlisted agents, models, dispatchIds, and pool labels while preserving normal prose', () => {
+    expect(sanitizeKnownAgentId('claude')).toBe('claude');
+    expect(sanitizeKnownAgentId('sk-test-abcdef123456')).toBeUndefined();
+    expect(sanitizeModelId('openai/gpt-6.1-sol')).toBe('openai/gpt-6.1-sol');
+    expect(sanitizeModelId('/private/Example Team/spec.txt')).toBeUndefined();
+    expect(sanitizeModelId('codex//private/spec')).toBeUndefined();
+    expect(sanitizeModelId('sk-ant-abcdef123456')).toBeUndefined();
+    expect(sanitizeDispatchId('ctx_1a2b3c4d5e6f')).toBe('ctx_1a2b3c4d5e6f');
+    expect(sanitizeDispatchId('C:\\Users\\Jane Doe\\x alice@example.com')).toBeUndefined();
+    expect(sanitizeDispatchId('alice@example.com')).toBeUndefined();
+    expect(sanitizeDispatchId('sk-live-abcdef123456')).toBeUndefined();
     expect(sanitizePoolName('bucket:Other Models')).toBe('Other Models');
+    expect(sanitizePoolName('bucket:Gemini Models 5h')).toBe('Gemini Models 5h');
     expect(sanitizePoolName('bucket:alice@example.com')).toBe('pool');
+    expect(sanitizePoolName('bucket:/Users/alice/pool')).toBe('pool');
     expect(sanitizeText('cost: standard ($4.00/M blended, maker price)')).toBe('cost: standard ($4.00/M blended, maker price)');
     expect(sanitizeText('does not support effort high (low/medium)')).toBe('does not support effort high (low/medium)');
     expect(sanitizeText('needs coding=high agentic=mid reasoning=low')).toBe('needs coding=high agentic=mid reasoning=low');
@@ -215,7 +285,7 @@ describe('sanitization and record building', () => {
   });
 });
 
-describe('retention, self-cleaning, and corruption recovery', () => {
+describe('retention, self-cleaning, corruption, and lock safety', () => {
   it('prunes by count and removes dropped records from disk', () => {
     const env = machineEnv();
     const plan = planRoute({ tier: 'daily' }, env, DEFAULT_CONFIG);
@@ -228,23 +298,26 @@ describe('retention, self-cleaning, and corruption recovery', () => {
     expect(onDisk.records.map((r: { at: number }) => r.at)).toEqual([NOW + 3_000, NOW + 4_000, NOW + 5_000]);
   });
 
-  it('prunes records older than maxDays on write and on read (even when disabled)', () => {
+  it('prunes records older than maxDays on write, read, and clear --before', () => {
     const env = machineEnv();
     const plan = planRoute({ tier: 'daily' }, env, DEFAULT_CONFIG);
     recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW - 40 * DAY, retention, dir);
     recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW - 10 * DAY, retention, dir);
-    // Writing at NOW - 10d kept both because 40d was only 30d older than 10d; verify both are on disk first.
     expect(readHistoryState(dir).store.records).toHaveLength(2);
-    // Reading at NOW self-cleans the 40-day-old record from disk.
-    const read = readAndPruneHistory(NOW, retention, dir);
+
+    // clear --before 50 days ago still prunes the 40-day-old record under 30-day retention.
+    const cleared = clearHistory(NOW - 50 * DAY, NOW, retention, dir);
+    expect(cleared).toEqual({ removed: 1, remaining: 1 });
+    expect(readHistoryState(dir).store.records.map((r) => r.at)).toEqual([NOW - 10 * DAY]);
+
+    // Reading at NOW + 35 days self-cleans the remaining record from disk.
+    const read = readAndPruneHistory(NOW + 35 * DAY, retention, dir);
     expect(read.warning).toBeUndefined();
-    expect(read.store.records).toHaveLength(1);
-    expect(read.store.records[0].at).toBe(NOW - 10 * DAY);
-    const onDisk = JSON.parse(readFileSync(join(dir, HISTORY_FILE), 'utf8'));
-    expect(onDisk.records).toHaveLength(1);
+    expect(read.store.records).toEqual([]);
+    expect(JSON.parse(readFileSync(join(dir, HISTORY_FILE), 'utf8')).records).toEqual([]);
   });
 
-  it('sets aside a corrupt file as history.json.corrupt (replacing any earlier copy) and starts fresh', () => {
+  it('sets aside a corrupt file as history.json.corrupt, preserves original if backup fails, and leaves newer versions untouched', () => {
     writeFileSync(join(dir, HISTORY_FILE), '{broken json');
     const env = machineEnv();
     const plan = planRoute({ tier: 'daily' }, env, DEFAULT_CONFIG);
@@ -254,55 +327,79 @@ describe('retention, self-cleaning, and corruption recovery', () => {
     expect(readHistoryState(dir).store.records).toHaveLength(1);
 
     // A second corruption overwrites the single .corrupt file; nothing accumulates.
-    writeFileSync(join(dir, HISTORY_FILE), '{"version":999,"records":[]}');
+    writeFileSync(join(dir, HISTORY_FILE), '{"version":"bad","records":[]}');
     const second = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW + 1_000, retention, dir);
     expect(second.warning).toContain(CORRUPT_HISTORY_FILE);
-    expect(readFileSync(join(dir, CORRUPT_HISTORY_FILE), 'utf8')).toBe('{"version":999,"records":[]}');
+    expect(readFileSync(join(dir, CORRUPT_HISTORY_FILE), 'utf8')).toBe('{"version":"bad","records":[]}');
     expect(readdirSync(dir).sort()).toEqual([HISTORY_FILE, CORRUPT_HISTORY_FILE]);
+
+    // If the backup copy target cannot be written (directory at .corrupt), preserve original corrupt file and warn.
+    const failDir = mkdtempSync(join(tmpdir(), 'oc-history-corrupt-fail-'));
+    try {
+      writeFileSync(join(failDir, HISTORY_FILE), '{keep me');
+      mkdirSync(join(failDir, CORRUPT_HISTORY_FILE));
+      const res = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW, retention, failDir, { waitMs: 50 });
+      expect(res.record).toBeUndefined();
+      expect(res.warning).toContain('could not be backed up before reset');
+      expect(readFileSync(join(failDir, HISTORY_FILE), 'utf8')).toBe('{keep me');
+    } finally {
+      rmSync(failDir, { recursive: true, force: true });
+    }
+
+    // A newer schema version is left untouched with a warning instead of reset.
+    const futureDir = mkdtempSync(join(tmpdir(), 'oc-history-future-'));
+    try {
+      const futureText = '{"version":2,"enabledAt":123,"records":[]}';
+      writeFileSync(join(futureDir, HISTORY_FILE), futureText);
+      const read = readAndPruneHistory(NOW, retention, futureDir);
+      expect(read.store.records).toEqual([]);
+      expect(read.warning).toContain('newer format (version 2)');
+      expect(readFileSync(join(futureDir, HISTORY_FILE), 'utf8')).toBe(futureText);
+      expect(existsSync(join(futureDir, CORRUPT_HISTORY_FILE))).toBe(false);
+    } finally {
+      rmSync(futureDir, { recursive: true, force: true });
+    }
   });
 
-  it('never throws when locked or unwritable, and reclaims a dead-process lock immediately', () => {
+  it('reclaims dead-local, expired live-owner, and foreign-host stale locks, and sweeps orphaned temp files', () => {
     const env = machineEnv();
     const plan = planRoute({ tier: 'daily' }, env, DEFAULT_CONFIG);
-    // Live owner lock (this process) blocks past the short bounded wait without failing the route.
+    // Live owner lock blocks past bounded wait without throwing.
     writeFileSync(join(dir, HISTORY_LOCK_FILE), JSON.stringify({ pid: process.pid, host: hostname(), token: 'live', at: Date.now() }));
     const blocked = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW, retention, dir, { waitMs: 50 });
     expect(blocked.record).toBeUndefined();
     expect(blocked.warning).toContain('stayed locked');
 
-    // A dead process lock is taken over at once and recording succeeds.
+    // Live owner lock older than liveOwnerMaxMs is taken over.
+    const oldTime = new Date(Date.now() - 40_000);
+    utimesSync(join(dir, HISTORY_LOCK_FILE), oldTime, oldTime);
+    const liveTakeover = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW, retention, dir, { waitMs: 200, liveOwnerMaxMs: 1_000 });
+    expect(liveTakeover.warning).toBeUndefined();
+    expect(liveTakeover.record).toBeDefined();
+
+    // Foreign-host stale lock older than staleMs is taken over.
+    writeFileSync(join(dir, HISTORY_LOCK_FILE), JSON.stringify({ pid: 1234, host: 'other-host.example', token: 'foreign', at: Date.now() - 30_000 }));
+    utimesSync(join(dir, HISTORY_LOCK_FILE), oldTime, oldTime);
+    const foreignTakeover = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW + 1_000, retention, dir, { waitMs: 200, staleMs: 1_000 });
+    expect(foreignTakeover.warning).toBeUndefined();
+
+    // Dead-process lock + orphaned temp file from a dead PID are reclaimed/swept cleanly.
     writeFileSync(join(dir, HISTORY_LOCK_FILE), JSON.stringify({ pid: 999999, host: hostname(), token: 'dead', at: Date.now() }));
-    const recovered = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW, retention, dir, { waitMs: 500 });
+    const orphanTmp = join(dir, `${HISTORY_FILE}.999999.deadbeef.tmp`);
+    writeFileSync(orphanTmp, '{"stale":true}');
+    const recovered = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW + 2_000, retention, dir, { waitMs: 500 });
     expect(recovered.warning).toBeUndefined();
-    expect(recovered.record).toBeDefined();
-    expect(existsSync(join(dir, HISTORY_LOCK_FILE))).toBe(false);
+    expect(existsSync(orphanTmp)).toBe(false);
+    expect(readdirSync(dir)).toEqual([HISTORY_FILE]);
 
-    // Unwritable target (history.json is a directory) warns instead of throwing.
-    const badDir = mkdtempSync(join(tmpdir(), 'oc-history-bad-'));
-    try {
-      mkdirSync(join(badDir, HISTORY_FILE));
-      const failed = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW, retention, badDir, { waitMs: 50 });
-      expect(failed.record).toBeUndefined();
-      expect(failed.warning).toContain('could not be');
-    } finally {
-      rmSync(badDir, { recursive: true, force: true });
-    }
+    // Errors during record construction (e.g. broken input) stay inside the warning boundary and never throw.
+    const badDecision = null as unknown as Decision;
+    const safeFail = recordDecision({ tier: 'daily' }, badDecision, undefined, NOW, retention, dir);
+    expect(safeFail.record).toBeUndefined();
+    expect(safeFail.warning).toContain('could not be recorded');
   });
 
-  it('clears all records or only those strictly before a cutoff date', () => {
-    const env = machineEnv();
-    const plan = planRoute({ tier: 'daily' }, env, DEFAULT_CONFIG);
-    recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW - 2 * DAY, retention, dir);
-    recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW - DAY, retention, dir);
-    recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW, retention, dir);
-
-    expect(clearHistory(NOW - DAY, dir)).toMatchObject({ removed: 1, remaining: 2 });
-    expect(readHistoryState(dir).store.records.map((r) => r.at)).toEqual([NOW - DAY, NOW]);
-    expect(clearHistory(undefined, dir)).toMatchObject({ removed: 2, remaining: 0 });
-    expect(readHistoryState(dir).store.records).toEqual([]);
-  });
-
-  it('updates only the matching reservation on verify and release', () => {
+  it('enforces lifecycle isolation, launch finality, dispatch uniqueness, and safe unmatched release', () => {
     const env = machineEnv();
     const p1 = planRoute({ tier: 'daily' }, env, DEFAULT_CONFIG);
     p1.decision.reservation = { id: 'rsv_aaaaaaaaaaaa', state: 'pending', buckets: [], expiresAt: NOW + 600_000 };
@@ -312,18 +409,28 @@ describe('retention, self-cleaning, and corruption recovery', () => {
     recordDecision({ tier: 'daily' }, p1.decision, p1.selection, NOW, retention, dir);
     recordDecision({ tier: 'advanced' }, p2.decision, p2.selection, NOW + 1_000, retention, dir);
 
-    const v1 = recordVerifyLifecycle({ reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'ctx_1', launch: 'confirmed' }, NOW + 2_000, retention, dir);
-    expect(v1).toEqual({ updated: true });
-    const r1 = recordReleaseLifecycle({ reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'ctx_1', outcome: 'completed', endedAt: NOW + 5_000 }, NOW + 5_000, retention, dir);
-    expect(r1).toEqual({ updated: true });
+    // Unsafe dispatchId (path/email) is rejected from being persisted.
+    recordVerifyLifecycle({ reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'C:\\Users\\Jane Doe\\x alice@example.com', launch: 'unknown' }, NOW + 1_500, retention, dir);
+    expect(readHistoryState(dir).store.records[0].dispatchId).toBeNull();
 
-    const records = readHistoryState(dir).store.records;
-    expect(records[0]).toMatchObject({ reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'ctx_1', launch: 'confirmed', outcome: 'completed', endedAt: NOW + 5_000 });
-    expect(records[1]).toMatchObject({ reservationId: 'rsv_bbbbbbbbbbbb', dispatchId: null, launch: 'unknown', outcome: null, endedAt: null });
+    // Valid verify binds dispatch and sets terminal launch + outcome.
+    expect(recordVerifyLifecycle({
+      reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'ctx_1', launch: 'refused', outcome: 'failed-before-launch', endedAt: NOW + 2_000,
+    }, NOW + 2_000, retention, dir)).toEqual({ updated: true });
 
-    // A conflicting dispatchId must never touch the already-bound record.
-    expect(recordVerifyLifecycle({ reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'ctx_other', launch: 'refused' }, NOW + 6_000, retention, dir)).toEqual({ updated: false });
-    expect(readHistoryState(dir).store.records[0]).toMatchObject({ dispatchId: 'ctx_1', launch: 'confirmed' });
+    // Launch finality: refused cannot flip to confirmed.
+    expect(recordVerifyLifecycle({ reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'ctx_1', launch: 'confirmed' }, NOW + 3_000, retention, dir)).toEqual({ updated: false });
+    expect(readHistoryState(dir).store.records[0]).toMatchObject({ launch: 'refused', outcome: 'failed-before-launch', endedAt: NOW + 2_000 });
+
+    // Unmatched release with reservation B + dispatch ctx_1 (already bound to A) must NOT bind or update B.
+    expect(recordReleaseLifecycle({
+      reservationId: 'rsv_bbbbbbbbbbbb', dispatchId: 'ctx_1', outcome: 'completed', endedAt: NOW + 4_000, matchedLedger: false,
+    }, NOW + 4_000, retention, dir)).toEqual({ updated: false });
+    // Unmatched release with reservation B + brand-new dispatch ctx_new must NOT invent a binding on B.
+    expect(recordReleaseLifecycle({
+      reservationId: 'rsv_bbbbbbbbbbbb', dispatchId: 'ctx_new', outcome: 'completed', endedAt: NOW + 4_000, matchedLedger: false,
+    }, NOW + 4_000, retention, dir)).toEqual({ updated: false });
+    expect(readHistoryState(dir).store.records[1]).toMatchObject({ reservationId: 'rsv_bbbbbbbbbbbb', dispatchId: null, outcome: null, endedAt: null });
   });
 
   it('prunes pure lists deterministically and inspects malformed entries cleanly', () => {
@@ -358,7 +465,6 @@ describe('concurrent multi-process writers', () => {
     const input = join(dir, 'input.json');
     writeFileSync(input, JSON.stringify({ req: { tier: 'daily' }, decision, selection, now: NOW, retention: DEFAULT_CONFIG.history }));
 
-    // A stale lock left by a dead process must be reclaimed cleanly even under contention.
     const cache = join(dir, 'cache');
     mkdirSync(cache);
     writeFileSync(join(cache, HISTORY_LOCK_FILE), JSON.stringify({ pid: 999999, host: hostname(), token: 'deadlock', at: Date.now() }));

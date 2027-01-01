@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main, type MainDeps } from '../src/cli.js';
 import { configPath } from '../src/paths.js';
 import { HISTORY_FILE, HISTORY_LOCK_FILE } from '../src/routing/history.js';
+import { LEDGER_FILE } from '../src/routing/reservations.js';
 import type { Runner } from '../src/system/run.js';
 import { fakeDeps, NOW, orcaFixture, runner } from './helpers/fakes.js';
 
@@ -40,7 +41,12 @@ afterEach(() => {
   else process.env.ORCACOMPASS_HOME = savedHome;
 });
 
-function verifyDeps(verdictKind: 'started' | 'reported' | 'rejected' | 'unknown', agent = 'cursor', model = 'claude-sonnet-5-5-medium', now = NOW + 60_000): MainDeps {
+function verifyDeps(
+  verdictKind: 'started' | 'reported' | 'rejected' | 'failed' | 'stalled' | 'unknown',
+  agent = 'cursor',
+  model = 'claude-sonnet-5-5-medium',
+  now = NOW + 60_000,
+): MainDeps {
   let elapsed = 0;
   const orca: Runner = async (cmd, args, opts) => {
     if (args[0] !== 'orchestration') return runner(cmd, args, opts);
@@ -60,10 +66,34 @@ function verifyDeps(verdictKind: 'started' | 'reported' | 'rejected' | 'unknown'
       return {
         code: 0, stderr: '',
         stdout: JSON.stringify({
-          ok: true, stderr: '',
+          ok: true,
           result: {
             projection: { stage: { activity: 'done', detail: 'input_accepted' }, outcome: 'in_progress', liveness: { verdict: 'live' } },
             terminal: { tail: ['=== TASK ===', `There's an issue with the selected model (${model}). It may not exist or you may not have access to it.`] },
+          },
+        }),
+      };
+    }
+    if (verdictKind === 'failed') {
+      return {
+        code: 0, stderr: '',
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            projection: { stage: { activity: 'done', detail: 'exited_early' }, outcome: 'failed', liveness: { verdict: 'exited' } },
+            terminal: { tail: ['=== TASK ===', 'fatal crash'] },
+          },
+        }),
+      };
+    }
+    if (verdictKind === 'stalled') {
+      return {
+        code: 0, stderr: '',
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            projection: { stage: { activity: 'done' }, outcome: 'in_progress', liveness: { verdict: 'live' } },
+            terminal: { tail: ['=== TASK ===', 'waiting for user'] },
           },
         }),
       };
@@ -111,7 +141,7 @@ describe('history CLI', () => {
     });
     expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ history: { enabled: true } });
 
-    // Calling enable again preserves the original enabledAt timestamp.
+    // Calling enable again while already enabled preserves enabledAt.
     stdout = [];
     expect(await main(['history', 'enable', '--json'], io, { ...fakeDeps, now: NOW + 500 })).toBe(0);
     expect(JSON.parse(out()).enabledAt).toBe(NOW);
@@ -124,23 +154,22 @@ describe('history CLI', () => {
     expect(await main(['history', '--json'], io, fakeDeps)).toBe(0);
     expect(JSON.parse(out()).records).toHaveLength(0);
 
-    // 1) ok (automatic)
+    // 1) ok (automatic) with both demand and effort shown in table
     stdout = [];
-    expect(await main(['route', '--need', 'coding=mid,agentic=low,reasoning=low', '--demand', 'mid', '--json'], io, { ...fakeDeps, now: NOW + 1_000 })).toBe(0);
-    const okDec = JSON.parse(out());
-    expect(okDec.status).toBe('ok');
+    expect(await main(['route', '--need', 'coding=mid,agentic=low,reasoning=low', '--demand', 'mid', '--effort', 'high', '--json'], io, { ...fakeDeps, now: NOW + 1_000 })).toBe(0);
+    expect(JSON.parse(out()).status).toBe('ok');
 
     // 2) ok (explicit --use)
     stdout = [];
     expect(await main(['route', '--tier', 'daily', '--use', 'codex/gpt-6.1-terra', '--json'], io, { ...fakeDeps, now: NOW + 2_000 })).toBe(0);
     expect(JSON.parse(out()).status).toBe('ok');
 
-    // 3) none (impossible agent)
+    // 3) none (unavailable agent)
     stdout = [];
     expect(await main(['route', '--tier', 'daily', '--agent', 'grok', '--json'], io, { ...fakeDeps, now: NOW + 3_000 })).toBe(0);
     expect(JSON.parse(out()).status).toBe('none');
 
-    // 4) decide (high-risk claude only, newer snapshot timestamp so it supersedes the stored snapshot)
+    // 4) decide (high-risk claude only, newer snapshot timestamp)
     const exhaustedOrca = JSON.parse(orcaFixture);
     exhaustedOrca.result.rateLimits.claude.weekly.usedPercent = 95;
     exhaustedOrca.result.rateLimits.claude.updatedAt = NOW + 4_000;
@@ -177,15 +206,17 @@ describe('history CLI', () => {
     expect(JSON.parse(out()).records).toHaveLength(1);
     expect(JSON.parse(out()).records[0].result.agent).toBe('codex');
 
+    // Timezone offset & fractional seconds in --since.
     stdout = [];
-    expect(await main(['history', '--since', new Date(NOW + 2_500).toISOString(), '--json'], io, { ...fakeDeps, now: NOW + 5_000 })).toBe(0);
+    const offsetDate = new Date(NOW + 2_500 + 2 * 3_600_000).toISOString().replace('Z', '+02:00');
+    expect(await main(['history', '--since', offsetDate, '--json'], io, { ...fakeDeps, now: NOW + 5_000 })).toBe(0);
     expect(JSON.parse(out()).records.map((r: { result: { status: string } }) => r.result.status)).toEqual(['decide', 'none']);
 
-    // Readable text table.
+    // Readable text table shows both demand and effort.
     stdout = [];
-    expect(await main(['history', '--limit', '2'], io, { ...fakeDeps, now: NOW + 5_000 })).toBe(0);
+    expect(await main(['history'], io, { ...fakeDeps, now: NOW + 5_000 })).toBe(0);
     expect(out()).toContain('history: on since');
-    expect(out()).toContain('showing 2 of 4 decisions');
+    expect(out()).toContain('(mid, effort=high)');
 
     // Disable keeps previously recorded decisions and stops recording new ones.
     stdout = [];
@@ -200,19 +231,28 @@ describe('history CLI', () => {
     expect(JSON.parse(out())).toMatchObject({ enabled: false, enabledAt: null, total: 4 });
   });
 
+  it('resets enabledAt when history enable runs after a hand-edited disable in config.json', async () => {
+    expect(await main(['history', 'enable', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
+    expect(JSON.parse(out()).enabledAt).toBe(NOW);
+    // Simulate hand-editing config.json to disable without running `history disable`.
+    writeFileSync(configPath(), JSON.stringify({ history: { enabled: false } }));
+    stdout = [];
+    expect(await main(['history', 'enable', '--json'], io, { ...fakeDeps, now: NOW + 10_000 })).toBe(0);
+    expect(JSON.parse(out()).enabledAt).toBe(NOW + 10_000);
+  });
+
   it('self-cleans expired records on read even when recording is disabled', async () => {
     expect(await main(['history', 'enable'], io, fakeDeps)).toBe(0);
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
     expect(await main(['history', 'disable'], io, { ...fakeDeps, now: NOW + 1_000 })).toBe(0);
 
-    // 31 days later, reading history prunes the expired record from disk.
     stdout = [];
     expect(await main(['history', '--json'], io, { ...fakeDeps, now: NOW + 31 * DAY })).toBe(0);
     expect(JSON.parse(out())).toMatchObject({ enabled: false, total: 0, records: [] });
     expect(JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records).toEqual([]);
   });
 
-  it('clear and clear --before remove the expected records and report counts', async () => {
+  it('clear and clear --before remove matching and expired records and report counts', async () => {
     expect(await main(['history', 'enable'], io, fakeDeps)).toBe(0);
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW + DAY })).toBe(0);
@@ -229,22 +269,41 @@ describe('history CLI', () => {
     expect(JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records).toEqual([]);
   });
 
-  it('a failing history write warns and never fails the route', async () => {
+  it('handles lock contention across route, history list, history enable, and history clear', async () => {
     expect(await main(['history', 'enable'], io, fakeDeps)).toBe(0);
-    // Hold the history lock with this live process so the write times out quickly.
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
     mkdirSync(cache(), { recursive: true });
     writeFileSync(join(cache(), HISTORY_LOCK_FILE), JSON.stringify({ pid: process.pid, host: hostname(), token: 'stuck', at: Date.now() }));
 
+    // route succeeds with a warning.
     stdout = [];
     stderr = [];
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, history: { waitMs: 40 } })).toBe(0);
     const d = JSON.parse(out());
     expect(d.status).toBe('ok');
-    expect(d.route).toBeDefined();
     expect(d.warnings.some((w: string) => w.includes('the decision history could not be recorded'))).toBe(true);
+
+    // history list still succeeds when locked (warns when pruning needed).
+    stdout = [];
+    expect(await main(['history', '--json'], io, { ...fakeDeps, now: NOW + 35 * DAY, history: { waitMs: 40 } })).toBe(0);
+    const listed = JSON.parse(out());
+    expect(listed.records).toEqual([]);
+    expect(listed.warning).toContain('could not be pruned');
+
+    // history enable warns on stderr without failing the config write.
+    stdout = [];
+    stderr = [];
+    expect(await main(['history', 'enable', '--json'], io, { ...fakeDeps, history: { waitMs: 40 } })).toBe(0);
+    expect(err()).toContain('warning: the decision history could not be updated');
+
+    // history clear exits 1 when lock cannot be acquired.
+    stdout = [];
+    stderr = [];
+    expect(await main(['history', 'clear'], io, { ...fakeDeps, history: { waitMs: 40 } })).toBe(1);
+    expect(err()).toContain('stayed locked');
   });
 
-  it('verify and release update only their own reservation record and preserve immutable decision fields', async () => {
+  it('verify and release update only their own record, close terminal verify verdicts, and preserve immutable fields', async () => {
     expect(await main(['history', 'enable'], io, fakeDeps)).toBe(0);
 
     stdout = [];
@@ -256,68 +315,102 @@ describe('history CLI', () => {
 
     const beforeSecond = JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records[1];
 
-    // Verify first reservation as started -> confirmed; then release as completed.
+    // Verify first as started -> confirmed; then release by --dispatch only.
     stdout = [];
     expect(await main(['verify', '--dispatch', 'ctx_first', '--reservation', first.reservation.id, '--json'], io, verifyDeps('started', first.route.agent, first.route.model, NOW + 60_000))).toBe(0);
-    expect(JSON.parse(out()).status).toBe('started');
-
     stdout = [];
     expect(await main(['release', '--dispatch', 'ctx_first', '--outcome', 'completed', '--json'], io, { ...fakeDeps, now: NOW + 120_000 })).toBe(0);
 
-    // Verify second reservation with --wait 0 -> unknown (binds dispatch, leaves launch unknown), then refused.
+    // Verify second with --wait 0 -> unknown, then rejected -> refused + failed-before-launch.
     stdout = [];
     expect(await main(['verify', '--dispatch', 'ctx_second', '--reservation', second.reservation.id, '--wait', '0', '--json'], io, verifyDeps('unknown', second.route.agent, second.route.model, NOW + 130_000))).toBe(0);
     stdout = [];
-    expect(await main(['history', '--json'], io, { ...fakeDeps, now: NOW + 131_000 })).toBe(0);
-    let hist = JSON.parse(out()).records;
-    expect(hist.find((r: { reservationId: string }) => r.reservationId === second.reservation.id)).toMatchObject({
-      dispatchId: 'ctx_second', launch: 'unknown', outcome: null, endedAt: null,
-    });
-
-    stdout = [];
     expect(await main(['verify', '--dispatch', 'ctx_second', '--reservation', second.reservation.id, '--json'], io, verifyDeps('rejected', second.route.agent, second.route.model, NOW + 140_000))).toBe(0);
-    expect(JSON.parse(out()).status).toBe('rejected');
 
-    // A third route verified as already reported -> confirmed.
+    // Third route verified as reported -> confirmed + completed; a subsequent release --outcome cancelled preserves completed.
     stdout = [];
     expect(await main(['route', '--tier', 'daily', '--agent', 'codex', '--json'], io, { ...fakeDeps, now: NOW + 145_000 })).toBe(0);
     const third = JSON.parse(out());
     stdout = [];
     expect(await main(['verify', '--dispatch', 'ctx_third', '--reservation', third.reservation.id, '--json'], io, verifyDeps('reported', third.route.agent, third.route.model, NOW + 146_000))).toBe(0);
-    expect(JSON.parse(out()).status).toBe('reported');
+    stdout = [];
+    expect(await main(['release', '--dispatch', 'ctx_third', '--outcome', 'cancelled', '--json'], io, { ...fakeDeps, now: NOW + 147_000 })).toBe(0);
+
+    // Fourth route verified as failed -> launch unknown, outcome cancelled.
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--agent', 'codex', '--json'], io, { ...fakeDeps, now: NOW + 148_000 })).toBe(0);
+    const fourth = JSON.parse(out());
+    stdout = [];
+    expect(await main(['verify', '--dispatch', 'ctx_fourth', '--reservation', fourth.reservation.id, '--json'], io, verifyDeps('failed', fourth.route.agent, fourth.route.model, NOW + 149_000))).toBe(0);
+
+    // Fifth route verified as stalled -> launch unknown, outcome null; release --all leaves outcome null.
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--agent', 'codex', '--json'], io, { ...fakeDeps, now: NOW + 150_000 })).toBe(0);
+    const fifth = JSON.parse(out());
+    stdout = [];
+    expect(await main(['verify', '--dispatch', 'ctx_fifth', '--reservation', fifth.reservation.id, '--json'], io, verifyDeps('stalled', fifth.route.agent, fifth.route.model, NOW + 151_000))).toBe(0);
+    stdout = [];
+    expect(await main(['release', '--all', '--json'], io, { ...fakeDeps, now: NOW + 152_000 })).toBe(0);
 
     stdout = [];
-    expect(await main(['history', '--json'], io, { ...fakeDeps, now: NOW + 150_000 })).toBe(0);
-    hist = JSON.parse(out()).records;
-    const recFirst = hist.find((r: { reservationId: string }) => r.reservationId === first.reservation.id);
-    const recSecond = hist.find((r: { reservationId: string }) => r.reservationId === second.reservation.id);
-    const recThird = hist.find((r: { reservationId: string }) => r.reservationId === third.reservation.id);
+    expect(await main(['history', '--json'], io, { ...fakeDeps, now: NOW + 155_000 })).toBe(0);
+    const hist = JSON.parse(out()).records;
+    const byRsv = (id: string) => hist.find((r: { reservationId: string }) => r.reservationId === id);
 
-    expect(recFirst).toMatchObject({
-      reservationId: first.reservation.id,
-      dispatchId: 'ctx_first',
-      launch: 'confirmed',
-      outcome: 'completed',
-      endedAt: NOW + 120_000,
-    });
-    expect(recSecond).toMatchObject({
-      reservationId: second.reservation.id,
+    expect(byRsv(first.reservation.id)).toMatchObject({ dispatchId: 'ctx_first', launch: 'confirmed', outcome: 'completed', endedAt: NOW + 120_000 });
+    expect(byRsv(second.reservation.id)).toMatchObject({
       dispatchId: 'ctx_second',
       launch: 'refused',
-      outcome: null,
-      endedAt: null,
-      // Immutable decision fields stayed untouched.
+      outcome: 'failed-before-launch',
+      // Every immutable decision field stayed untouched.
       request: beforeSecond.request,
       result: beforeSecond.result,
       quota: beforeSecond.quota,
+      reasons: beforeSecond.reasons,
+      warnings: beforeSecond.warnings,
+      alternatives: beforeSecond.alternatives,
+      skipped: beforeSecond.skipped,
     });
-    expect(recThird).toMatchObject({
-      reservationId: third.reservation.id,
-      dispatchId: 'ctx_third',
-      launch: 'confirmed',
-      outcome: null,
-      endedAt: null,
-    });
+    expect(byRsv(third.reservation.id)).toMatchObject({ dispatchId: 'ctx_third', launch: 'confirmed', outcome: 'completed', endedAt: NOW + 146_000 });
+    expect(byRsv(fourth.reservation.id)).toMatchObject({ dispatchId: 'ctx_fourth', launch: 'unknown', outcome: 'cancelled', endedAt: NOW + 149_000 });
+    expect(byRsv(fifth.reservation.id)).toMatchObject({ dispatchId: 'ctx_fifth', launch: 'unknown', outcome: null, endedAt: null });
+  });
+
+  it('release with broken config keeps working and skips history pruning/updates with a warning', async () => {
+    writeFileSync(configPath(), JSON.stringify({ history: { enabled: true, maxRecords: 100, maxDays: 90 } }));
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
+    const first = JSON.parse(out());
+
+    // Break config.json with an unrelated invalid key 60 days later.
+    writeFileSync(configPath(), JSON.stringify({ cursorAuto: 'invalid', history: { enabled: true, maxRecords: 100, maxDays: 90 } }));
+    stdout = [];
+    stderr = [];
+    expect(await main(['release', '--reservation', first.reservation.id, '--json'], io, { ...fakeDeps, now: NOW + 60 * DAY })).toBe(0);
+    expect(err()).toContain('warning: the decision history was not updated because the config could not be loaded');
+    // The 60-day-old record was NOT pruned down to the 30-day default.
+    expect(JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records).toHaveLength(1);
+  });
+
+  it('release with missing ledger never invents a dispatch binding or corrupts another decision', async () => {
+    expect(await main(['history', 'enable'], io, fakeDeps)).toBe(0);
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
+    const a = JSON.parse(out());
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW + 1_000 })).toBe(0);
+    const b = JSON.parse(out());
+    expect(await main(['verify', '--dispatch', 'ctx_b', '--reservation', b.reservation.id, '--wait', '0', '--json'], io, verifyDeps('unknown', b.route.agent, b.route.model, NOW + 2_000))).toBe(0);
+
+    // Delete the reservation ledger to simulate an aged-out/missing ledger.
+    rmSync(join(cache(), LEDGER_FILE), { force: true });
+
+    stdout = [];
+    expect(await main(['release', '--reservation', a.reservation.id, '--dispatch', 'ctx_b', '--json'], io, { ...fakeDeps, now: NOW + 5_000 })).toBe(0);
+    expect(JSON.parse(out())).toEqual({ reservation: null });
+
+    const records = JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records;
+    expect(records.find((r: { reservationId: string }) => r.reservationId === a.reservation.id)).toMatchObject({ dispatchId: null, outcome: null, endedAt: null });
+    expect(records.find((r: { reservationId: string }) => r.reservationId === b.reservation.id)).toMatchObject({ dispatchId: 'ctx_b', outcome: null, endedAt: null });
   });
 
   it('records preferred selection mode and enforces maxRecords on disk', async () => {
@@ -337,22 +430,25 @@ describe('history CLI', () => {
     ]);
   });
 
-  it('never leaks --tier-reason or absolute paths into history.json', async () => {
+  it('never leaks --tier-reason, absolute paths, or token-shaped flags into history.json', async () => {
     expect(await main(['history', 'enable'], io, fakeDeps)).toBe(0);
     const tierReason = 'Refactor payroll export in /Users/example/private-workspace';
     stdout = [];
     expect(await main([
-      'route', '--tier', 'daily', '--tier-reason', tierReason, '--agent', '/Users/example/evil', '--json',
+      'route', '--tier', 'daily', '--tier-reason', tierReason,
+      '--agent', 'sk-test-abcdef123456', '--use', 'codex//private/Example Team/spec.txt', '--json',
     ], io, fakeDeps)).toBe(0);
-    // route --json still returns tierReason as today, while history.json never stores it.
     expect(JSON.parse(out()).tierReason).toBe(tierReason);
 
     const rawFile = readFileSync(join(cache(), HISTORY_FILE), 'utf8');
     expect(rawFile).not.toContain(tierReason);
     expect(rawFile).not.toContain('payroll export');
     expect(rawFile).not.toContain('/Users/example');
+    expect(rawFile).not.toContain('sk-test-abcdef123456');
+    expect(rawFile).not.toContain('Example Team');
+    expect(rawFile).not.toContain('spec.txt');
     expect(rawFile).not.toContain(home);
-    expect(rawFile).not.toMatch(/[A-Za-z]:\\/);
+    expect(rawFile).not.toMatch(/[A-Za-z]:\\\\/);
   });
 
   it('validates flags, dates, actions, and config errors with matching exit codes', async () => {
@@ -366,6 +462,10 @@ describe('history CLI', () => {
     stderr = [];
     expect(await main(['history', '--since', '2026-02-30'], io, fakeDeps)).toBe(1);
     expect(err()).toContain('not a valid calendar date');
+
+    stderr = [];
+    expect(await main(['history', '--since', '2026-10-28T12:00:00'], io, fakeDeps)).toBe(1);
+    expect(err()).toContain('must be an ISO date');
 
     stderr = [];
     expect(await main(['history', '--before', '2026-10-28'], io, fakeDeps)).toBe(1);

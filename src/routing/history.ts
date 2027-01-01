@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cacheDir } from '../paths.js';
-import { holds, retryTransient, tryLock, unlock, type LockOptions } from '../system/filelock.js';
+import { holds, processAlive, retryTransient, sleepSync, tryLock, unlock, type LockOptions } from '../system/filelock.js';
 import {
-  COST_TIERS, DEMANDS, TIERS,
+  AGENT_IDS, COST_TIERS, DEMANDS, TIERS,
   type AgentId, type Confidence, type CostTier, type Decision, type Demand, type Effort, type HistoryConfig, type Needs, type QuotaStatus,
   type RouteRequest, type RouteSelection, type Tier,
 } from '../types.js';
@@ -29,6 +29,9 @@ export const HISTORY_STALE_LOCK_MS = 20_000;
 export const HISTORY_LIVE_OWNER_MAX_MS = 30_000;
 const COMMIT_ATTEMPTS = 3;
 const DAY_MS = 86_400_000;
+/** Temp or retired-lock artifacts older than this (or owned by a dead local process) are swept under the lock. */
+const ORPHAN_TEMP_AGE_MS = 60_000;
+const ORPHAN_DEAD_LOCK_AGE_MS = 5_000;
 
 export interface HistoryLockTiming {
   waitMs?: number;
@@ -142,47 +145,155 @@ const nullableStr = (v: unknown): string | null | undefined => (v === null ? nul
 
 export const newDecisionId = (): string => `dec_${randomBytes(6).toString('hex')}`;
 
-// --- sanitization ---------------------------------------------------------------------------
+// --- sanitization & identifier validation ---------------------------------------------------
 
-/** A plain agent id (no paths, emails, whitespace, or key=value pairs). */
-const SAFE_AGENT_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-/** A model id such as `claude-sonnet-5-5`, `openai/gpt-6.1-sol`, or `gemma4:12b`, never an absolute path or email. */
-const SAFE_MODEL_ID = /^(?![\\/]|~[\\/]|[a-zA-Z]:[\\/])[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/;
+/** Known agent aliases accepted for typo suggestions; anything else unknown is redacted. */
+const KNOWN_AGENT_ALIASES = new Set(['cursor-agent', 'agy', 'claude-code']);
+/** Model id such as `claude-sonnet-5-5`, `openai/gpt-6.1-sol`, or `gemma4:12b`: no leading slash, double slash, backslash, email or whitespace. */
+const SAFE_MODEL_ID = /^(?![\\/]|~[\\/]|[a-zA-Z]:[\\/])(?!.*\/\/)[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/;
+/** Dispatch / reservation id: plain identifier characters only, never a path, email or whitespace. */
+const SAFE_IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+/** Allowlisted pool label characters: plain words, spaces, digits, hyphen, underscore, dot, parens. */
+const SAFE_POOL_LABEL = /^[a-zA-Z0-9][a-zA-Z0-9 _().-]{0,63}$/;
 
 const TIER_REASON_LINE = /^task tier (?:light|daily|advanced|frontier): /;
 const QUOTED_ABS_PATH_SINGLE = /'(?:[A-Za-z]:[\\/][^']*|\\\\[^\\']+\\[^']*|~[\\/][^']*|file:\/\/[^']*|\/[A-Za-z0-9._~-][^']*)'/g;
 const QUOTED_ABS_PATH_DOUBLE = /"(?:[A-Za-z]:[\\/][^"]*|\\\\[^\\"]+\\[^"]*|~[\\/][^"]*|file:\/\/[^"]*|\/[A-Za-z0-9._~-][^"]*)"/g;
-const FILE_URL = /\bfile:\/\/[^\s"'`,;)}\]]+/gi;
-const WIN_ABS_PATH = /\b[A-Za-z]:[\\/][^\s"'`,;)}\]]*/g;
-const UNC_PATH = /\\\\[^\s\\"'`,;)}\]]+\\[^\s"'`,;)}\]]*/g;
-const HOME_PATH = /(^|[\s"'`(\[=:,])~[\\/][^\s"'`,;)}\]]*/g;
-const POSIX_ABS_PATH = /(^|[\s"'`(\[=:,])\/[A-Za-z0-9._~-][^\s"'`,;)}\]]*/g;
+const QUOTED_ABS_PATH_TICK = /`(?:[A-Za-z]:[\\/][^`]*|\\\\[^\\`]+\\[^`]*|~[\\/][^`]*|file:\/\/[^`]*|\/[A-Za-z0-9._~-][^`]*)`/g;
+const FILE_URL = /\bfile:\/\/[^"'`,;)}\]><|\r\n]+/gi;
+/** Unquoted absolute paths consume to the end of the clause so spaces inside folder/user names never leak their tail. */
+const UNC_PATH = /\\\\[^\s\\"'`,;)}\]><|\r\n]+\\[^"'`,;)}\]><|\r\n]*/g;
+const WIN_ABS_PATH = /\b[A-Za-z]:[\\/][^"`,;)}\]><|\r\n]*/g;
+const HOME_PATH = /(^|[\s"'`(\[=:,<{|>])~[\\/][^"'`,;)}\]><|\r\n]*/g;
+const POSIX_ABS_PATH = /(^|[\s"'`(\[=:,<{|>])\/[A-Za-z0-9._~-][^"'`,;)}\]><|\r\n]*/g;
+
 const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-const TOKEN_PREFIX = /\b(?:sk-(?:ant-|proj-|live-|test-)?|gh[pousr]_|github_pat_|AIza|xox[baprs]-|AKIA|glpat-|npm_|ya29\.)[A-Za-z0-9._~+/=-]{6,}\b/g;
+const AUTH_SCHEME = /\b(?:Bearer|Basic|Token|Digest)\s+[^"'`,;)}\]><|\r\n]{6,}/gi;
+const HEADER_SECRET = /\b(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key)\s*:\s*[^\r\n,;)}\]]+/gi;
+const TOKEN_PREFIX = /(?<![A-Za-z0-9])(?:sk-(?:ant-|proj-|live-|test-)?|sk_(?:live|test)_|rk_(?:live|test)_|pk_(?:live|test)_|gh[pousr]_|github_pat_|AIza|xox[baprs]-|AKIA|glpat-|npm_|ya29\.|hf_|xai-|gsk_)[A-Za-z0-9._~+/=-]{6,}/g;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const SECRET_ASSIGNMENT = /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|bearer[_-]?token|authorization|password|secret|token|account[_-]?id|user[_-]?id|org[_-]?id|email)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)/gi;
-const ENV_ASSIGNMENT = /\b[A-Z][A-Z0-9_]{2,}=(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)/g;
+const SECRET_KEYWORD = '(?:[A-Za-z0-9_-]*(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|id[_-]?token|client[_-]?secret|bearer[_-]?token|authorization|password|passwd|secret|token|cookie|account[_-]?id|user[_-]?id|org[_-]?id|subject|email|username))';
+const SECRET_ASSIGNMENT = new RegExp(`(?<![A-Za-z0-9])(["']?)${SECRET_KEYWORD}\\1\\s*[:=]\\s*(?:"[^"]*"|'[^']*'|[^,;)}\\r\\n]+)`, 'gi');
+const ENV_ASSIGNMENT = /(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]{2,}=(?:"[^"]*"|'[^']*'|[^\s,;)}\]\r\n]+)/g;
 const RAW_LAUNCH_CMD = /\borca\s+orchestration\s+worker-start\b[\s\S]*/gi;
-const RAW_PROMPT_FLAG = /--(?:spec|tier-reason)\s+(?:"[^"]*"|'[^']*'|\S+)/gi;
+const RAW_PROMPT_FLAG = /--(?:spec|tier-reason|prompt)\s+(?:"[^"]*"|'[^']*'|[^,;)}\]\r\n]+)/gi;
+
+const hasSecretOrToken = (s: string): boolean => {
+  TOKEN_PREFIX.lastIndex = 0;
+  JWT.lastIndex = 0;
+  EMAIL.lastIndex = 0;
+  return TOKEN_PREFIX.test(s) || JWT.test(s) || EMAIL.test(s);
+};
+
+export function sanitizeKnownAgentId(id: string): AgentId | undefined {
+  const trimmed = id.trim().toLowerCase();
+  return AGENT_IDS.includes(trimmed) ? trimmed : undefined;
+}
+
+export function sanitizeModelId(id: string): string | undefined {
+  const trimmed = id.trim();
+  if (!SAFE_MODEL_ID.test(trimmed)) return undefined;
+  if (hasSecretOrToken(trimmed)) return undefined;
+  if (sanitizeText(trimmed) !== trimmed) return undefined;
+  return trimmed;
+}
+
+export function sanitizeDispatchId(id: string | undefined): string | undefined {
+  if (id === undefined) return undefined;
+  const trimmed = id.trim();
+  if (!SAFE_IDENTIFIER.test(trimmed) || hasSecretOrToken(trimmed)) return undefined;
+  return trimmed;
+}
+
+export function sanitizeReservationId(id: string | undefined): string | undefined {
+  if (id === undefined) return undefined;
+  const trimmed = id.trim();
+  if (!SAFE_IDENTIFIER.test(trimmed) || hasSecretOrToken(trimmed)) return undefined;
+  return trimmed;
+}
 
 /**
- * Strips or redacts any sensitive content before it can enter `history.json`: raw launch commands, prompt flags,
- * absolute paths, emails, tokens, and environment assignments. Preserves normal routing explanations such as
- * `--use claude/model`, `$4.00/M`, `low/medium/high`, and `coding=high`.
+ * Redacts untrusted CLI flag values echoed in prose (`unknown agent "<raw>" in --agent`,
+ * `--use <agent>/<raw>: ...`) when the value is not a valid known identifier.
  */
-export function sanitizeText(input: string): string {
-  return input
+function redactFlagEchoes(text: string): string {
+  return text
+    .replace(/\bunknown agent "([^"]*)" in (--(?:exclude-)?agent)\b/g, (_m, raw: string, flag: string) => {
+      const lower = raw.trim().toLowerCase();
+      const safe = AGENT_IDS.includes(lower) || KNOWN_AGENT_ALIASES.has(lower);
+      return `unknown agent "${safe ? raw : '[redacted]'}" in ${flag}`;
+    })
+    .replace(/^--use\s+([\s\S]+?)(?=: )/g, (_m, spec: string) => {
+      const slash = spec.indexOf('/');
+      if (slash <= 0 || slash === spec.length - 1) return '--use [redacted]';
+      const agent = sanitizeKnownAgentId(spec.slice(0, slash));
+      const model = sanitizeModelId(spec.slice(slash + 1));
+      return agent && model ? `--use ${agent}/${model}` : '--use [redacted]';
+    })
+    .replace(/--use\s+([^\s:;,)]+)/g, (_m, spec: string) => {
+      const slash = spec.indexOf('/');
+      if (slash <= 0 || slash === spec.length - 1) return '--use [redacted]';
+      const agent = sanitizeKnownAgentId(spec.slice(0, slash));
+      const model = sanitizeModelId(spec.slice(slash + 1));
+      return agent && model ? `--use ${agent}/${model}` : '--use [redacted]';
+    });
+}
+
+/**
+ * Reduces opaque external diagnostic suffixes (Orca/provider errors, discovery notes, refusal messages) to a
+ * safe category whenever sanitization touched them, preventing partial-redaction tail leaks.
+ */
+function reduceOpaqueDiagnostics(raw: string, sanitized: string): string {
+  const reduced = (prefix: string): string => `${prefix}: [redacted]`;
+  for (const prefix of ['not signed in or unavailable', 'no models']) {
+    if (raw.startsWith(`${prefix}: `)) {
+      const rawTail = raw.slice(prefix.length + 2);
+      const cleanTail = sanitizeTextCore(rawTail);
+      return cleanTail !== rawTail ? reduced(prefix) : `${prefix}: ${cleanTail}`;
+    }
+  }
+  const refused = /^(refused by [a-z0-9_-]+ [0-9a-z]+ ago): ([\s\S]*)$/i.exec(raw);
+  if (refused) {
+    const cleanTail = sanitizeTextCore(refused[2]!);
+    return cleanTail !== refused[2]! ? reduced(refused[1]!) : `${refused[1]!}: ${cleanTail}`;
+  }
+  const unknownUsage = /^(usage of [a-z0-9_-]+ is unknown): ([\s\S]*)$/i.exec(raw);
+  if (unknownUsage) {
+    const tail = unknownUsage[2]!;
+    const suffixMatch = /(; routed without a (?:complete )?quota check)$/.exec(tail);
+    const note = suffixMatch ? tail.slice(0, -suffixMatch[1]!.length) : tail;
+    const cleanNote = sanitizeTextCore(note);
+    const safeNote = cleanNote !== note ? '[redacted]' : cleanNote;
+    return `${unknownUsage[1]!}: ${safeNote}${suffixMatch ? suffixMatch[1]! : ''}`;
+  }
+  const usageParens = /^(usage unknown) \(([\s\S]*)\)$/i.exec(raw);
+  if (usageParens) {
+    const cleanInner = sanitizeTextCore(usageParens[2]!);
+    return cleanInner !== usageParens[2]! ? `${usageParens[1]!} ([redacted])` : `${usageParens[1]!} (${cleanInner})`;
+  }
+  const noQuota = /^((?:.+? )?no quota data) \(([\s\S]*?)\)([\s\S]*)$/i.exec(raw);
+  if (noQuota) {
+    const cleanInner = sanitizeTextCore(noQuota[2]!);
+    const safeInner = cleanInner !== noQuota[2]! ? '[redacted]' : cleanInner;
+    return `${sanitizeTextCore(noQuota[1]!)} (${safeInner})${sanitizeTextCore(noQuota[3]!)}`;
+  }
+  return sanitized;
+}
+
+function sanitizeTextCore(input: string): string {
+  return redactFlagEchoes(input)
     .replace(RAW_LAUNCH_CMD, '[redacted]')
     .replace(RAW_PROMPT_FLAG, '[redacted]')
     .replace(QUOTED_ABS_PATH_SINGLE, "'[redacted]'")
     .replace(QUOTED_ABS_PATH_DOUBLE, '"[redacted]"')
+    .replace(QUOTED_ABS_PATH_TICK, '`[redacted]`')
     .replace(FILE_URL, '[redacted]')
     .replace(UNC_PATH, '[redacted]')
     .replace(WIN_ABS_PATH, '[redacted]')
     .replace(HOME_PATH, '$1[redacted]')
     .replace(POSIX_ABS_PATH, '$1[redacted]')
-    .replace(BEARER, 'Bearer [redacted]')
+    .replace(HEADER_SECRET, '[redacted]')
+    .replace(AUTH_SCHEME, '[redacted]')
     .replace(JWT, '[redacted]')
     .replace(TOKEN_PREFIX, '[redacted]')
     .replace(SECRET_ASSIGNMENT, '[redacted]')
@@ -190,21 +301,22 @@ export function sanitizeText(input: string): string {
     .replace(EMAIL, '[redacted]');
 }
 
+/**
+ * Sanitizes text before it can enter `history.json`: redacts raw launch commands, prompt flags, absolute paths
+ * (including unquoted paths with spaces), emails, tokens, Basic/Bearer credentials, JSON/prefixed secret fields,
+ * and environment assignments, while preserving normal routing explanations (`--use claude/model`, `$4.00/M`,
+ * `low/medium/high`, `coding=high`).
+ */
+export function sanitizeText(input: string): string {
+  const sanitized = sanitizeTextCore(input);
+  return reduceOpaqueDiagnostics(input, sanitized);
+}
+
 export function sanitizePoolName(pool: string): string {
-  const clean = sanitizeText(displayPool(pool)).trim();
-  return clean === '' || clean === '[redacted]' ? 'pool' : clean;
-}
-
-function sanitizeAgentId(id: string): AgentId | undefined {
-  const trimmed = id.trim().toLowerCase();
-  return SAFE_AGENT_ID.test(trimmed) ? trimmed : undefined;
-}
-
-function sanitizeModelId(id: string): string | undefined {
-  const trimmed = id.trim();
-  if (!SAFE_MODEL_ID.test(trimmed)) return undefined;
-  if (sanitizeText(trimmed) !== trimmed) return undefined;
-  return trimmed;
+  const label = displayPool(pool).trim();
+  if (!SAFE_POOL_LABEL.test(label) || hasSecretOrToken(label)) return 'pool';
+  const clean = sanitizeTextCore(label).trim();
+  return clean !== label || clean === '' || clean.includes('[redacted]') ? 'pool' : clean;
 }
 
 /** Builds a sanitized, immutable history record from a route decision as it was made. */
@@ -215,9 +327,9 @@ export function buildHistoryRecord(
   now: number,
   id: string = newDecisionId(),
 ): HistoryRecord {
-  const agents = req.agents?.map(sanitizeAgentId).filter((a): a is AgentId => a !== undefined);
-  const excludeAgents = req.excludeAgents?.map(sanitizeAgentId).filter((a): a is AgentId => a !== undefined);
-  const useAgent = req.use ? sanitizeAgentId(req.use.agent) : undefined;
+  const agents = req.agents?.map(sanitizeKnownAgentId).filter((a): a is AgentId => a !== undefined);
+  const excludeAgents = req.excludeAgents?.map(sanitizeKnownAgentId).filter((a): a is AgentId => a !== undefined);
+  const useAgent = req.use ? sanitizeKnownAgentId(req.use.agent) : undefined;
   const useModel = req.use ? sanitizeModelId(req.use.model) : undefined;
   const request: HistoryRequest = {
     ...(req.tier !== undefined ? { tier: req.tier } : { needs: { ...req.needs! } }),
@@ -229,10 +341,12 @@ export function buildHistoryRecord(
   };
 
   const ok = decision.status === 'ok' && decision.route !== undefined;
+  const resultAgent = ok ? sanitizeKnownAgentId(decision.route!.agent) ?? null : null;
+  const resultModel = ok ? sanitizeModelId(decision.route!.model) ?? null : null;
   const result: HistoryResult = {
     status: decision.status,
-    agent: ok ? decision.route!.agent : null,
-    model: ok ? decision.route!.model : null,
+    agent: resultAgent,
+    model: resultModel,
     effort: ok ? decision.route!.effort : null,
     costTier: ok ? decision.tier ?? null : null,
     confidence: ok ? decision.confidence ?? null : null,
@@ -268,17 +382,24 @@ export function buildHistoryRecord(
     .filter((line) => line !== tierReasonLine && !TIER_REASON_LINE.test(line))
     .map((line) => sanitizeText(line));
   const warnings = decision.warnings.map((line) => sanitizeText(line));
-  const alternatives: HistoryAlternative[] = decision.alternatives.map((a) => ({
-    agent: a.agent,
-    model: a.model,
-    effort: a.effort,
-    costTier: a.tier,
-    confidence: a.confidence,
-    blocked: a.blocked,
-    reason: sanitizeText(a.reason),
-  }));
+  const alternatives: HistoryAlternative[] = decision.alternatives
+    .map((a): HistoryAlternative | undefined => {
+      const agent = sanitizeKnownAgentId(a.agent);
+      const model = sanitizeModelId(a.model);
+      if (!agent || !model) return undefined;
+      return {
+        agent,
+        model,
+        effort: a.effort,
+        costTier: a.tier,
+        confidence: a.confidence,
+        blocked: a.blocked,
+        reason: sanitizeText(a.reason),
+      };
+    })
+    .filter((a): a is HistoryAlternative => a !== undefined);
   const skipped: HistorySkipped[] = decision.skipped.map((s) => {
-    const agent = sanitizeAgentId(s.agent) ?? '[redacted]';
+    const agent = sanitizeKnownAgentId(s.agent) ?? 'unknown';
     const model = s.model !== undefined ? (sanitizeModelId(s.model) ?? '[redacted]') : undefined;
     return {
       agent,
@@ -297,7 +418,7 @@ export function buildHistoryRecord(
     warnings,
     alternatives,
     skipped,
-    reservationId: decision.reservation?.id ?? null,
+    reservationId: sanitizeReservationId(decision.reservation?.id) ?? null,
     dispatchId: null,
     launch: ok ? 'unknown' : null,
     outcome: null,
@@ -424,10 +545,10 @@ function parseRecord(v: unknown): HistoryRecord | undefined {
 }
 
 /**
- * Parses `history.json`, dropping malformed entries and duplicate decision ids. `corrupt` says why a file that
- * exists is not a valid history store at all.
+ * Parses `history.json`, dropping malformed entries and duplicate decision ids. `unsupportedVersion` is set
+ * when the file is valid JSON for a newer schema version so readers can leave it untouched instead of resetting it.
  */
-export function inspectHistory(text: string | undefined): { store: HistoryStore; corrupt?: string } {
+export function inspectHistory(text: string | undefined): { store: HistoryStore; corrupt?: string; unsupportedVersion?: number } {
   const store = emptyStore();
   if (text === undefined) return { store };
   let raw: unknown;
@@ -437,6 +558,9 @@ export function inspectHistory(text: string | undefined): { store: HistoryStore;
     return { store, corrupt: 'not valid JSON' };
   }
   if (!isObj(raw)) return { store, corrupt: 'not a history object' };
+  if (typeof raw.version === 'number' && Number.isSafeInteger(raw.version) && raw.version > 1) {
+    return { store, unsupportedVersion: raw.version };
+  }
   if (raw.version !== 1) return { store, corrupt: `unknown history version ${JSON.stringify(raw.version) ?? 'missing'}` };
   if (!Array.isArray(raw.records)) return { store, corrupt: 'records is not a list' };
   if (raw.enabledAt !== undefined && raw.enabledAt !== null && !finite(raw.enabledAt)) {
@@ -457,7 +581,7 @@ const serialize = (store: HistoryStore): string => `${JSON.stringify(store, null
 
 function readOptional(file: string): string | undefined {
   try {
-    return readFileSync(file, 'utf8');
+    return retryTransient(() => readFileSync(file, 'utf8'));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw e;
@@ -471,15 +595,67 @@ export function pruneRecords(records: readonly HistoryRecord[], now: number, ret
   return kept.length > retention.maxRecords ? kept.slice(kept.length - retention.maxRecords) : kept;
 }
 
-// --- locking & atomic write -----------------------------------------------------------------
+// --- locking, atomic write & orphan cleanup -------------------------------------------------
 
-function replaceFile(file: string, text: string): void {
+const HISTORY_TEMP_NAME = /^history\.json\.(\d+)\.[0-9a-f]+\.tmp$/;
+const HISTORY_DEAD_LOCK_NAME = /^history\.lock\.[0-9a-f]+\.dead$/;
+
+/** Sweeps abandoned temp files and dead-lock artifacts left by crashed writers so nothing accumulates on disk. */
+function sweepOrphanArtifacts(dir: string, alive: (pid: number) => boolean): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const name of entries) {
+    const temp = HISTORY_TEMP_NAME.exec(name);
+    if (temp) {
+      const pid = Number(temp[1]);
+      const full = join(dir, name);
+      try {
+        const ageMs = now - statSync(full).mtimeMs;
+        if ((pid !== process.pid && !alive(pid)) || ageMs > ORPHAN_TEMP_AGE_MS) {
+          retryTransient(() => unlinkSync(full), 5, 5);
+        }
+      } catch { /* vanished or busy */ }
+      continue;
+    }
+    if (HISTORY_DEAD_LOCK_NAME.test(name)) {
+      const full = join(dir, name);
+      try {
+        if (now - statSync(full).mtimeMs > ORPHAN_DEAD_LOCK_AGE_MS) {
+          retryTransient(() => unlinkSync(full), 5, 5);
+        }
+      } catch { /* vanished or busy */ }
+    }
+  }
+}
+
+/**
+ * Atomically replaces `file` via a temp file while verifying lock ownership immediately before every rename
+ * attempt. Returns `false` if lock ownership was lost before commit (never overwriting a successor).
+ */
+function replaceFileFenced(file: string, text: string, assertHeld: () => boolean): boolean {
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     writeFileSync(tmp, text);
-    retryTransient(() => renameSync(tmp, file), 60, 10);
+    for (let attempt = 0; ; attempt++) {
+      if (!assertHeld()) return false;
+      try {
+        renameSync(tmp, file);
+        return true;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (attempt >= 60 || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw e;
+        sleepSync(10);
+      }
+    }
   } finally {
-    try { unlinkSync(tmp); } catch { /* renamed, or never written */ }
+    try {
+      retryTransient(() => unlinkSync(tmp), 10, 5);
+    } catch { /* renamed, or never written */ }
   }
 }
 
@@ -493,9 +669,10 @@ function io<T>(what: string, step: () => T): T {
 }
 
 /**
- * One atomic change to `history.json`: takes `history.lock` with a bounded wait, reads the file, runs `change`
- * on it, checks lock ownership, and replaces the file atomically through a temp file. A corrupt file is copied
- * to `history.json.corrupt` (replacing any earlier copy) and started fresh.
+ * One atomic change to `history.json`: takes `history.lock` with one shared bounded wait across retries, reads
+ * the file, sweeps abandoned temp files, runs `change` on it, checks lock ownership immediately before every
+ * rename attempt, and replaces the file atomically. A corrupt file is copied to `history.json.corrupt`
+ * (replacing any earlier copy) before reset; if the backup copy fails, the original file is preserved.
  */
 export function withHistory<T>(
   dir: string,
@@ -507,39 +684,49 @@ export function withHistory<T>(
   const waitMs = timing.waitMs ?? HISTORY_LOCK_WAIT_MS;
   const staleMs = timing.staleMs ?? HISTORY_STALE_LOCK_MS;
   const liveOwnerMaxMs = timing.liveOwnerMaxMs ?? HISTORY_LIVE_OWNER_MAX_MS;
-  io('locked', () => mkdirSync(dir, { recursive: true }));
+  const alive = timing.alive ?? processAlive;
+  const deadline = Date.now() + waitMs;
+  io('locked', () => {
+    mkdirSync(dir, { recursive: true });
+    if (process.platform !== 'win32') accessSync(dir, constants.W_OK);
+  });
   for (let attempt = 1; ; attempt++) {
-    const held = tryLock(lock, {
-      staleMs, liveOwnerMaxMs, waitMs, createParent: false,
-      ...(timing.alive ? { alive: timing.alive } : {}),
-    });
+    const remainingMs = Math.max(0, deadline - Date.now());
+    const held = tryLock(lock, { staleMs, liveOwnerMaxMs, waitMs: remainingMs, createParent: false, alive });
     if (!held) {
+      if (!existsSync(lock)) {
+        throw new HistoryError('the decision history could not be locked: cache folder is not writable');
+      }
       throw new HistoryLockError(`the decision history stayed locked for ${waitMs / 1000}s`);
     }
+    let committed = false;
+    let result!: T;
     try {
+      sweepOrphanArtifacts(dir, alive);
       const text = io('read', () => readOptional(file));
-      const { store, corrupt } = inspectHistory(text);
-      if (corrupt !== undefined) {
-        try { copyFileSync(file, join(dir, CORRUPT_HISTORY_FILE)); } catch { /* best effort: fresh file is written regardless */ }
+      const { store, corrupt, unsupportedVersion } = inspectHistory(text);
+      if (unsupportedVersion !== undefined) {
+        throw new HistoryError(unsupportedVersionMessage(unsupportedVersion));
       }
-      const result = change(store, corrupt !== undefined ? { recovered: corrupt } : {});
+      if (corrupt !== undefined) {
+        io('backed up before reset', () => retryTransient(() => copyFileSync(file, join(dir, CORRUPT_HISTORY_FILE)), 10, 10));
+      }
+      result = change(store, corrupt !== undefined ? { recovered: corrupt } : {});
       const next = serialize(store);
       if (next === text) return result;
-      if (holds(held)) {
-        io('written', () => replaceFile(file, next));
-        return result;
-      }
+      committed = io('written', () => replaceFileFenced(file, next, () => holds(held)));
     } finally {
       unlock(held);
     }
-    if (attempt >= COMMIT_ATTEMPTS) {
-      throw new HistoryLockError(`the decision history lock was taken over ${COMMIT_ATTEMPTS} times before the change could be written`);
+    if (committed) return result;
+    if (attempt >= COMMIT_ATTEMPTS || Date.now() >= deadline) {
+      throw new HistoryLockError(`the decision history lock was taken over ${attempt} time${attempt === 1 ? '' : 's'} before the change could be written`);
     }
   }
 }
 
-/** Lock-free read of `history.json` (atomic rename ensures every read sees a whole file). */
-export function readHistoryState(dir: string = cacheDir()): { store: HistoryStore; exists: boolean; corrupt?: string; error?: string } {
+/** Lock-free read of `history.json` (atomic rename + transient retry ensure every read sees a whole file). */
+export function readHistoryState(dir: string = cacheDir()): { store: HistoryStore; exists: boolean; corrupt?: string; unsupportedVersion?: number; error?: string } {
   try {
     const text = readOptional(join(dir, HISTORY_FILE));
     if (text === undefined) return { store: emptyStore(), exists: false };
@@ -552,11 +739,14 @@ export function readHistoryState(dir: string = cacheDir()): { store: HistoryStor
 const recoveredMessage = (why: string): string =>
   `the decision history was unreadable (${why}) and was reset; the old file is kept as ${CORRUPT_HISTORY_FILE}`;
 
+const unsupportedVersionMessage = (version: number): string =>
+  `the decision history uses a newer format (version ${version}) than this OrcaCompass supports; upgrade OrcaCompass to read it`;
+
 // --- high-level operations ------------------------------------------------------------------
 
 /**
- * Appends one route decision to `history.json` and prunes by retention. Never throws: if locking, reading, or
- * writing fails, returns a warning so the route itself proceeds unchanged.
+ * Appends one route decision to `history.json` and prunes by retention. Never throws: if building, locking,
+ * reading, or writing fails, returns a warning so the route itself proceeds unchanged.
  */
 export function recordDecision(
   req: RouteRequest,
@@ -567,8 +757,8 @@ export function recordDecision(
   dir: string = cacheDir(),
   timing: HistoryLockTiming = {},
 ): { record?: HistoryRecord; warning?: string } {
-  const record = buildHistoryRecord(req, decision, selection, now);
   try {
+    const record = buildHistoryRecord(req, decision, selection, now);
     return withHistory(dir, (store, info) => {
       if (store.enabledAt === null) store.enabledAt = now;
       store.records = pruneRecords([...store.records, record], now, retention);
@@ -582,7 +772,8 @@ export function recordDecision(
 
 /**
  * Reads the history store and self-cleans expired or excess records on disk (even when recording is disabled).
- * Never creates `history.json` when none exists, and avoids locking when nothing needs pruning.
+ * Never creates `history.json` when none exists, leaves newer format versions untouched with a warning, and
+ * avoids locking when nothing needs pruning.
  */
 export function readAndPruneHistory(
   now: number,
@@ -594,6 +785,9 @@ export function readAndPruneHistory(
   if (!state.exists) return { store: state.store };
   if (state.error !== undefined) {
     return { store: emptyStore(), warning: sanitizeText(`the decision history could not be read: ${state.error}`) };
+  }
+  if (state.unsupportedVersion !== undefined) {
+    return { store: emptyStore(), warning: unsupportedVersionMessage(state.unsupportedVersion) };
   }
   const pruned = pruneRecords(state.store.records, now, retention);
   const needsWrite = state.corrupt !== undefined || pruned.length !== state.store.records.length;
@@ -615,16 +809,17 @@ export function readAndPruneHistory(
   }
 }
 
-/** Records the time recording was enabled (preserving an existing timestamp when already on). */
+/** Records the time recording was enabled (resetting if transitioning from disabled, preserving if already on). */
 export function markHistoryEnabled(
   now: number,
   retention: Pick<HistoryConfig, 'maxRecords' | 'maxDays'>,
   dir: string = cacheDir(),
   timing: HistoryLockTiming = {},
+  resetEnabledAt = false,
 ): { enabledAt: number | null; warning?: string } {
   try {
     return withHistory(dir, (store, info) => {
-      if (store.enabledAt === null) store.enabledAt = now;
+      if (resetEnabledAt || store.enabledAt === null) store.enabledAt = now;
       store.records = pruneRecords(store.records, now, retention);
       return { enabledAt: store.enabledAt, ...(info.recovered !== undefined ? { warning: recoveredMessage(info.recovered) } : {}) };
     }, timing);
@@ -654,35 +849,57 @@ export function markHistoryDisabled(
   }
 }
 
-/** Updates only the matching reservation's history record after `verify`. Never creates a missing file or throws. */
+/**
+ * Updates only the matching reservation's history record after `verify`. Never creates a missing file or throws.
+ * Launch transitions are final once `confirmed` or `refused`, and terminal verdicts (`rejected`, `reported`,
+ * `failed`) also record `outcome` and `endedAt`.
+ */
 export function recordVerifyLifecycle(
-  update: { reservationId: string; dispatchId: string; launch: HistoryLaunchState },
+  update: {
+    reservationId: string;
+    dispatchId: string;
+    launch: HistoryLaunchState;
+    outcome?: HistoryOutcome;
+    endedAt?: number;
+  },
   now: number,
   retention: Pick<HistoryConfig, 'maxRecords' | 'maxDays'>,
   dir: string = cacheDir(),
   timing: HistoryLockTiming = {},
 ): { updated: boolean; warning?: string } {
+  const safeReservationId = sanitizeReservationId(update.reservationId);
+  const safeDispatchId = sanitizeDispatchId(update.dispatchId);
+  if (!safeReservationId) return { updated: false };
   const preview = readHistoryState(dir);
   if (!preview.exists) return { updated: false };
+  if (preview.unsupportedVersion !== undefined) return { updated: false, warning: unsupportedVersionMessage(preview.unsupportedVersion) };
   if (preview.corrupt === undefined && preview.error === undefined) {
     const pruned = pruneRecords(preview.store.records, now, retention);
-    const hasMatch = pruned.some((r) => r.reservationId === update.reservationId);
+    const hasMatch = pruned.some((r) => r.reservationId === safeReservationId);
     if (!hasMatch && pruned.length === preview.store.records.length) return { updated: false };
   }
   try {
     return withHistory(dir, (store, info) => {
       let updated = false;
       store.records = pruneRecords(store.records, now, retention);
-      const record = store.records.find((r) => r.reservationId === update.reservationId);
-      if (record && (record.dispatchId === null || record.dispatchId === update.dispatchId)) {
-        if (record.dispatchId !== update.dispatchId) {
-          record.dispatchId = update.dispatchId;
+      const record = store.records.find((r) => r.reservationId === safeReservationId);
+      const dispatchTakenElsewhere = safeDispatchId !== undefined
+        && store.records.some((r) => r !== record && r.dispatchId === safeDispatchId);
+      if (record && !dispatchTakenElsewhere && (safeDispatchId === undefined || record.dispatchId === null || record.dispatchId === safeDispatchId)) {
+        if (safeDispatchId !== undefined && record.dispatchId !== safeDispatchId) {
+          record.dispatchId = safeDispatchId;
           updated = true;
         }
-        if ((update.launch === 'confirmed' || update.launch === 'refused') && record.launch !== update.launch) {
+        // Once confirmed or refused, launch is final; only unknown transitions into a terminal launch state.
+        if ((update.launch === 'confirmed' || update.launch === 'refused') && record.launch === 'unknown') {
           record.launch = update.launch;
           updated = true;
         }
+        if (update.outcome !== undefined && record.outcome === null) {
+          record.outcome = update.outcome;
+          record.endedAt = update.endedAt ?? now;
+          updated = true;
+        }
       }
       return { updated, ...(info.recovered !== undefined ? { warning: recoveredMessage(info.recovered) } : {}) };
     }, timing);
@@ -692,41 +909,71 @@ export function recordVerifyLifecycle(
   }
 }
 
-/** Updates only the matching reservation's history record after `release`. Never creates a missing file or throws. */
+/**
+ * Updates only the matching reservation's history record after `release`. Never creates a missing file or throws.
+ * When `matchedLedger` is false (the reservation ledger had no matching record), no new `dispatchId` binding is
+ * invented: if both `reservationId` and `dispatchId` were supplied, both must already match the same record.
+ */
 export function recordReleaseLifecycle(
-  update: { reservationId?: string; dispatchId?: string; outcome: HistoryOutcome; endedAt: number },
+  update: {
+    reservationId?: string;
+    dispatchId?: string;
+    outcome: HistoryOutcome;
+    endedAt: number;
+    matchedLedger?: boolean;
+  },
   now: number,
   retention: Pick<HistoryConfig, 'maxRecords' | 'maxDays'>,
   dir: string = cacheDir(),
   timing: HistoryLockTiming = {},
 ): { updated: boolean; warning?: string } {
-  if (!update.reservationId && !update.dispatchId) return { updated: false };
+  const safeReservationId = sanitizeReservationId(update.reservationId);
+  const safeDispatchId = sanitizeDispatchId(update.dispatchId);
+  if (update.reservationId !== undefined && !safeReservationId) return { updated: false };
+  if (update.dispatchId !== undefined && !safeDispatchId) return { updated: false };
+  if (!safeReservationId && !safeDispatchId) return { updated: false };
   const preview = readHistoryState(dir);
   if (!preview.exists) return { updated: false };
+  if (preview.unsupportedVersion !== undefined) return { updated: false, warning: unsupportedVersionMessage(preview.unsupportedVersion) };
   if (preview.corrupt === undefined && preview.error === undefined) {
     const pruned = pruneRecords(preview.store.records, now, retention);
-    const hasMatch = update.reservationId
-      ? pruned.some((r) => r.reservationId === update.reservationId)
-      : pruned.some((r) => r.dispatchId === update.dispatchId);
+    const hasMatch = safeReservationId
+      ? pruned.some((r) => r.reservationId === safeReservationId)
+      : pruned.some((r) => r.dispatchId === safeDispatchId);
     if (!hasMatch && pruned.length === preview.store.records.length) return { updated: false };
   }
   try {
     return withHistory(dir, (store, info) => {
       let updated = false;
       store.records = pruneRecords(store.records, now, retention);
-      const record = update.reservationId
-        ? store.records.find((r) => r.reservationId === update.reservationId)
-        : store.records.find((r) => r.dispatchId === update.dispatchId);
-      if (record && (!update.dispatchId || record.dispatchId === null || record.dispatchId === update.dispatchId)) {
-        if (update.dispatchId && record.dispatchId === null) {
-          record.dispatchId = update.dispatchId;
+      const record = safeReservationId
+        ? store.records.find((r) => r.reservationId === safeReservationId)
+        : store.records.find((r) => r.dispatchId === safeDispatchId);
+      if (!record) return { updated: false, ...(info.recovered !== undefined ? { warning: recoveredMessage(info.recovered) } : {}) };
+      const dispatchTakenElsewhere = safeDispatchId !== undefined
+        && store.records.some((r) => r !== record && r.dispatchId === safeDispatchId);
+      if (dispatchTakenElsewhere) {
+        return { updated: false, ...(info.recovered !== undefined ? { warning: recoveredMessage(info.recovered) } : {}) };
+      }
+      if (update.matchedLedger) {
+        // Authoritative ledger match: allow binding dispatchId if unbound, never move an already-bound dispatch.
+        if (safeDispatchId !== undefined && record.dispatchId !== null && record.dispatchId !== safeDispatchId) {
+          return { updated: false, ...(info.recovered !== undefined ? { warning: recoveredMessage(info.recovered) } : {}) };
+        }
+        if (safeDispatchId !== undefined && record.dispatchId === null) {
+          record.dispatchId = safeDispatchId;
           updated = true;
         }
-        if (record.outcome === null) {
-          record.outcome = update.outcome;
-          record.endedAt = update.endedAt;
-          updated = true;
+      } else {
+        // Unmatched ledger: never invent a new reservation <-> dispatch binding; require exact existing match when both are given.
+        if (safeReservationId !== undefined && safeDispatchId !== undefined && record.dispatchId !== safeDispatchId) {
+          return { updated: false, ...(info.recovered !== undefined ? { warning: recoveredMessage(info.recovered) } : {}) };
         }
+      }
+      if (record.outcome === null) {
+        record.outcome = update.outcome;
+        record.endedAt = update.endedAt;
+        updated = true;
       }
       return { updated, ...(info.recovered !== undefined ? { warning: recoveredMessage(info.recovered) } : {}) };
     }, timing);
@@ -736,9 +983,11 @@ export function recordReleaseLifecycle(
   }
 }
 
-/** Removes all records, or only records strictly before `beforeMs`. */
+/** Removes all records, or records strictly before `beforeMs` plus any records expired/excess under `retention`. */
 export function clearHistory(
   beforeMs: number | undefined,
+  now: number,
+  retention: Pick<HistoryConfig, 'maxRecords' | 'maxDays'>,
   dir: string = cacheDir(),
   timing: HistoryLockTiming = {},
 ): { removed: number; remaining: number; warning?: string } {
@@ -748,7 +997,7 @@ export function clearHistory(
     if (beforeMs === undefined) {
       store.records = [];
     } else {
-      store.records = store.records.filter((r) => r.at >= beforeMs);
+      store.records = pruneRecords(store.records.filter((r) => r.at >= beforeMs), now, retention);
     }
     return {
       removed: beforeCount - store.records.length,

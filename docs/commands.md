@@ -514,33 +514,42 @@ orcacompass history clear [--before 2026-10-01] [--json]
 | --- | --- |
 | `history` | Lists recorded decisions, newest first, as a short table (or full records with `--json`) |
 | `--limit <n>` | Return at most `n` newest matching records (positive integer) |
-| `--since <iso-date>` | Include only decisions at or after this ISO-8601 date or timestamp |
+| `--since <iso-date>` | Include only decisions at or after this ISO-8601 date (`YYYY-MM-DD`, UTC midnight) or timestamp with explicit `Z` or `±HH:MM` offset |
 | `--agent <id>` | Include only decisions whose selected agent matches `<id>` (unknown ids exit 1) |
 | `history enable` | Sets `history.enabled` to `true` in the config and records `enabledAt` |
 | `history disable` | Turns recording off in the config while keeping previously recorded decisions |
-| `history clear` | Removes every recorded decision, or with `--before <iso-date>` only those strictly before that date |
+| `history clear` | Removes every recorded decision, or with `--before <iso-date>` (same ISO date/offset format) removes records strictly before that time plus any expired or excess under retention |
 | `--json` | Machine-readable output |
 
 When recording is on, every live `route` call appends one immutable record,
 whatever its status (`ok`, `decide` or `none`). `route --dry-run` is never
 recorded. Later commands may only fill in lifecycle facts on the record of
-their own reservation: `verify` binds `dispatchId` and sets `launch` to
-`confirmed` (`started` or `reported`), `refused` (`rejected`), or leaves it
-`unknown`; `release` adds `outcome` and `endedAt`.
+their own reservation: `verify` binds `dispatchId`, sets `launch` to
+`confirmed` (`started` or `reported`), `refused` (`rejected`) or leaves it
+`unknown` (once `confirmed` or `refused`, `launch` is final), and fills in
+`outcome` and `endedAt` when its verdict itself ends the reservation
+(`rejected` → `failed-before-launch`, `reported` → `completed`, `failed` →
+`cancelled`); `release` adds `outcome` and `endedAt`. `release --all` and
+timeout-inferred ledger closures leave `outcome` and `endedAt` as `null`.
 
 Retention is bounded to `history.maxRecords` (50 by default) and
 `history.maxDays` (30 by default; see [Decision history](configuration.md#history)).
 Records dropped by count or age are removed from disk automatically on every
-write and whenever `history` is read, including while recording is off. History
-writes use an exclusive lock (`history.lock`) with a 2-second bounded wait and
-atomic file replacement: if the file cannot be locked, read or written, `route`
-still succeeds as usual and adds a warning. An unreadable `history.json` is
-copied to a single `history.json.corrupt` file and started fresh.
+write (including `history clear --before`) and whenever `history` is read,
+including while recording is off. History writes use an exclusive lock
+(`history.lock`) with a 2-second bounded wait and atomic file replacement: if
+the file cannot be locked, read or written, `route` still succeeds as usual and
+adds a warning. An unreadable `history.json` is backed up to a single
+`history.json.corrupt` file and started fresh (if the backup copy itself fails,
+the original file is preserved); a file written by a newer schema version is
+left untouched with a warning.
 
-Recorded decisions never store `--tier-reason`, task or prompt text, raw launch
-command lines, account identifiers or emails, tokens, environment assignments
-or absolute paths; copied reasons, warnings, alternatives, skipped reasons and
-pool names are sanitized before writing.
+`--tier-reason`, task/prompt text and raw launch commands are omitted from
+recorded decisions. Stored agent, model, reservation, dispatch and pool
+identifiers are validated against safe allowlists, and copied reasons,
+warnings, alternatives, skipped reasons and opaque external diagnostics are
+sanitized to redact absolute paths, emails, tokens, credentials, environment
+assignments and prompt flags before writing.
 
 `history --json` returns:
 
@@ -551,6 +560,7 @@ pool names are sanitized before writing.
 | `retention` | `{ maxRecords, maxDays }` in force |
 | `total` | Total matching records before `--limit` |
 | `truncated` | `true` when `--limit` cut the returned list |
+| `warning` | Optional: present when the history file could not be read, pruned or parsed (for example, a newer schema version or a recovered corrupt file) |
 | `records` | Matching decision records, newest first: `id`, `at`, `request`, `result` (`status`, `agent`, `model`, `effort`, `costTier`, `confidence`, `selection`: `automatic`, `preferred`, `use` or `null`), `quota` (buckets with `pool`, `window`, `windowMinutes`, `reported`, `reserved`, `buffer`, `prospective`, `elapsed`, `score`, `binding`), `reasons`, `warnings`, `alternatives`, `skipped`, `reservationId`, `dispatchId`, `launch`, `outcome`, `endedAt` |
 
 `history enable --json` and `history disable --json` return

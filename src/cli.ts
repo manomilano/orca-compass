@@ -23,7 +23,7 @@ import { parseNeeds } from './routing/needs.js';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
-  applyAgentChoice, ConfigError, DEFAULT_CONFIG, isChosen, loadConfig, parsePercent, setAllowNoQuotaAgents, setBans, setHistoryEnabled, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
+  applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setAllowNoQuotaAgents, setBans, setHistoryEnabled, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
 } from './config.js';
 import { parseDemand, parseEffort } from './routing/effort.js';
 import { activeRejections, splitRejections, unblockCommand, type RejectionFilter } from './routing/rejection.js';
@@ -434,8 +434,18 @@ async function verifyCommand(args: string[], io: IO, deps: MainDeps): Promise<nu
       verdict.status === 'started' || verdict.status === 'reported' ? 'confirmed'
       : verdict.status === 'rejected' ? 'refused'
       : 'unknown';
+    const terminalOutcome: HistoryOutcome | undefined =
+      verdict.status === 'rejected' ? 'failed-before-launch'
+      : verdict.status === 'reported' ? 'completed'
+      : verdict.status === 'failed' ? 'cancelled'
+      : undefined;
     const historyUpdate = recordVerifyLifecycle(
-      { reservationId: reservation.record.id, dispatchId: verdict.dispatchId, launch },
+      {
+        reservationId: reservation.record.id,
+        dispatchId: verdict.dispatchId,
+        launch,
+        ...(terminalOutcome !== undefined ? { outcome: terminalOutcome, endedAt: reservation.record.endedAt ?? clock() } : {}),
+      },
       clock(), config.history, dir, deps.history,
     );
     if (historyUpdate.warning) io.err(`warning: ${historyUpdate.warning}`);
@@ -507,21 +517,28 @@ async function releaseCommand(args: string[], io: IO, deps: MainDeps): Promise<n
   const change = endWorker({ reservationId: v.reservation, dispatchId: v.dispatch }, outcome, now, dir);
   // A reservation belongs to one worker: never end it for another Dispatch.
   if (change.conflict) throw new Error(conflictText(change.conflict, v.dispatch!));
-  let retention = DEFAULT_CONFIG.history;
-  try { retention = loadConfig().history; } catch { /* keep defaults for history pruning */ }
-  const historyTarget = change.reservation
-    ? { reservationId: change.reservation.id, dispatchId: change.reservation.dispatchId ?? v.dispatch }
-    : { reservationId: v.reservation, dispatchId: v.dispatch };
-  const historyOutcome: HistoryOutcome = change.reservation?.state === 'failed_before_launch'
-    ? 'failed-before-launch'
-    : change.reservation?.state === 'cancelled_after_consumption'
-      ? 'cancelled'
+  let retention: Config['history'] | undefined;
+  try {
+    retention = loadConfig().history;
+  } catch (e) {
+    io.err(`warning: the decision history was not updated because the config could not be loaded: ${(e as Error).message}`);
+  }
+  if (retention !== undefined) {
+    const matchedLedger = change.reservation !== undefined;
+    const historyTarget = matchedLedger
+      ? { reservationId: change.reservation!.id, dispatchId: change.reservation!.dispatchId ?? v.dispatch }
+      : { reservationId: v.reservation, dispatchId: v.dispatch };
+    const historyOutcome: HistoryOutcome =
+      change.reservation?.state === 'failed_before_launch' ? 'failed-before-launch'
+      : change.reservation?.state === 'cancelled_after_consumption' ? 'cancelled'
+      : change.reservation?.state === 'completed' ? 'completed'
       : outcome;
-  const historyUpdate = recordReleaseLifecycle(
-    { ...historyTarget, outcome: historyOutcome, endedAt: change.reservation?.endedAt ?? now },
-    now, retention, dir, deps.history,
-  );
-  if (historyUpdate.warning) io.err(`warning: ${historyUpdate.warning}`);
+    const historyUpdate = recordReleaseLifecycle(
+      { ...historyTarget, outcome: historyOutcome, endedAt: change.reservation?.endedAt ?? now, matchedLedger },
+      now, retention, dir, deps.history,
+    );
+    if (historyUpdate.warning) io.err(`warning: ${historyUpdate.warning}`);
+  }
   const settled: Settled = { record: change.reservation, from: change.from };
   if (v.json) io.out(JSON.stringify({ reservation: change.reservation ?? null }, null, 2));
   else io.out(reservationLines(settled).join('\n'));
@@ -668,8 +685,11 @@ const isoSecond = (ms: number): string => new Date(ms).toISOString().replace(/\.
 
 function historyRequestCell(r: HistoryRecord): string {
   const base = r.request.tier ?? `c=${r.request.needs!.coding},a=${r.request.needs!.agentic},r=${r.request.needs!.reasoning}`;
-  const extra = r.request.effort ? ` (${r.request.effort})` : r.request.demand ? ` (${r.request.demand})` : '';
-  return `${base}${extra}`;
+  const parts = [
+    ...(r.request.demand ? [r.request.demand] : []),
+    ...(r.request.effort ? [`effort=${r.request.effort}`] : []),
+  ];
+  return parts.length > 0 ? `${base} (${parts.join(', ')})` : base;
 }
 
 function historyRouteCell(r: HistoryRecord): string {
@@ -701,14 +721,14 @@ async function historyCommand(args: string[], io: IO, deps: MainDeps): Promise<n
     if (positionals.length > 1 || values.limit !== undefined || values.since !== undefined || values.agent !== undefined || values.before !== undefined) {
       throw new UsageError(`use "history ${action}" on its own, or with --json`);
     }
-    readConfig(io);
+    const wasEnabled = readConfig(io).history.enabled;
     const turningOn = action === 'enable';
     updateConfigFile((raw) => setHistoryEnabled(raw, turningOn));
     const config = readConfig(io);
     const retention = { maxRecords: config.history.maxRecords, maxDays: config.history.maxDays };
     let enabledAt: number | null = null;
     if (turningOn) {
-      const marked = markHistoryEnabled(now, retention, dir, deps.history);
+      const marked = markHistoryEnabled(now, retention, dir, deps.history, !wasEnabled);
       enabledAt = marked.enabledAt;
       if (marked.warning) io.err(`warning: ${marked.warning}`);
     } else {
@@ -730,8 +750,8 @@ async function historyCommand(args: string[], io: IO, deps: MainDeps): Promise<n
       throw new UsageError('use "history clear [--before <iso-date>]" with optional --json');
     }
     const beforeMs = typeof values.before === 'string' ? parseIsoDate(values.before, '--before') : undefined;
-    readConfig(io);
-    const result = clearHistory(beforeMs, dir, deps.history);
+    const config = readConfig(io);
+    const result = clearHistory(beforeMs, now, config.history, dir, deps.history);
     if (result.warning) io.err(`warning: ${result.warning}`);
     if (json) {
       io.out(JSON.stringify({

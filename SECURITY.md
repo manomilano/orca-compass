@@ -73,7 +73,8 @@ JSON is validated as data and never executed.
 
 It reads local configuration, model catalogs, executable locations, and Orca
 usage data to make recommendations. Cached data includes public metadata, model
-scores, agent model listings, the placement table, and rejected-model
-records. Terminal diagnostics and the placement table's notes can expose local
-paths, account-based file names, or usage details, and `orcacompass verify` can
+scores, agent model listings, the placement table, rejected-model records, and
+(when opted in) sanitized route decision history in `history.json`. Terminal
+diagnostics and the placement table's notes can expose local paths,
+account-based file names, or usage details, and `orcacompass verify` can
 print worker terminal output, so sanitize output before sharing it.
