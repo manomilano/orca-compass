@@ -107,12 +107,12 @@ function verifyDeps(
 }
 
 describe('history CLI', () => {
-  it('is off by default, creates no files on read, and records nothing on route', async () => {
+  it('is on by default (7 days, 50 records), creates no files on read, records live routes, and can be disabled', async () => {
     expect(await main(['history', '--json'], io, fakeDeps)).toBe(0);
     expect(JSON.parse(out())).toEqual({
-      enabled: false,
+      enabled: true,
       enabledAt: null,
-      retention: { maxRecords: 50, maxDays: 30 },
+      retention: { maxRecords: 50, maxDays: 7 },
       total: 0,
       truncated: false,
       records: [],
@@ -122,13 +122,38 @@ describe('history CLI', () => {
 
     stdout = [];
     expect(await main(['history'], io, fakeDeps)).toBe(0);
-    expect(out()).toContain('history: off');
+    expect(out()).toContain('history: on');
+    expect(out()).toContain('7 days');
     expect(out()).toContain('no recorded decisions');
 
+    // Dry run is never recorded even when enabled by default.
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--dry-run', '--json'], io, fakeDeps)).toBe(0);
+    expect(JSON.parse(out()).status).toBe('ok');
+    expect(existsSync(join(cache(), HISTORY_FILE))).toBe(false);
+
+    // Live route records automatically by default.
     stdout = [];
     expect(await main(['route', '--tier', 'daily', '--json'], io, fakeDeps)).toBe(0);
     expect(JSON.parse(out()).status).toBe('ok');
-    expect(existsSync(join(cache(), HISTORY_FILE))).toBe(false);
+    expect(existsSync(join(cache(), HISTORY_FILE))).toBe(true);
+
+    // Disable writes enabled: false to config, keeps earlier records, and stops future recording.
+    stdout = [];
+    expect(await main(['history', 'disable', '--json'], io, { ...fakeDeps, now: NOW + 1_000 })).toBe(0);
+    expect(JSON.parse(out())).toEqual({
+      configPath: configPath(),
+      enabled: false,
+      enabledAt: null,
+      retention: { maxRecords: 50, maxDays: 7 },
+    });
+    expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ history: { enabled: false } });
+
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW + 2_000 })).toBe(0);
+    stdout = [];
+    expect(await main(['history', '--json'], io, { ...fakeDeps, now: NOW + 3_000 })).toBe(0);
+    expect(JSON.parse(out())).toMatchObject({ enabled: false, enabledAt: null, total: 1 });
   });
 
   it('enable, record live routes (ok, decide, none), skip dry-run, and disable while keeping records', async () => {
@@ -137,9 +162,10 @@ describe('history CLI', () => {
       configPath: configPath(),
       enabled: true,
       enabledAt: NOW,
-      retention: { maxRecords: 50, maxDays: 30 },
+      retention: { maxRecords: 50, maxDays: 7 },
     });
-    expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ history: { enabled: true } });
+    // Enabling returns to the default, removing history.enabled from config.json.
+    expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({});
 
     // Calling enable again while already enabled preserves enabledAt.
     stdout = [];
@@ -222,7 +248,7 @@ describe('history CLI', () => {
     stdout = [];
     expect(await main(['history', 'disable', '--json'], io, { ...fakeDeps, now: NOW + 6_000 })).toBe(0);
     expect(JSON.parse(out())).toMatchObject({ enabled: false, enabledAt: null });
-    expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({});
+    expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ history: { enabled: false } });
 
     stdout = [];
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW + 7_000 })).toBe(0);
@@ -247,13 +273,12 @@ describe('history CLI', () => {
     expect(await main(['history', 'disable'], io, { ...fakeDeps, now: NOW + 1_000 })).toBe(0);
 
     stdout = [];
-    expect(await main(['history', '--json'], io, { ...fakeDeps, now: NOW + 31 * DAY })).toBe(0);
+    expect(await main(['history', '--json'], io, { ...fakeDeps, now: NOW + 8 * DAY })).toBe(0);
     expect(JSON.parse(out())).toMatchObject({ enabled: false, total: 0, records: [] });
     expect(JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records).toEqual([]);
   });
 
-  it('clear and clear --before remove matching and expired records and report counts', async () => {
-    expect(await main(['history', 'enable'], io, fakeDeps)).toBe(0);
+  it('clear and clear --before remove matching and expired records and report counts accurately', async () => {
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW + DAY })).toBe(0);
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW + 2 * DAY })).toBe(0);
@@ -263,9 +288,15 @@ describe('history CLI', () => {
     expect(await main(['history', 'clear', '--before', cutoff, '--json'], io, { ...fakeDeps, now: NOW + 2 * DAY })).toBe(0);
     expect(JSON.parse(out())).toEqual({ removed: 1, remaining: 2, before: NOW + DAY });
 
+    // When retention also drops records past maxDays, text output attributes both criteria.
     stdout = [];
-    expect(await main(['history', 'clear'], io, { ...fakeDeps, now: NOW + 2 * DAY })).toBe(0);
-    expect(out()).toBe('removed 2 recorded decisions');
+    expect(await main(['history', 'clear', '--before', new Date(NOW - 5 * DAY).toISOString()], io, { ...fakeDeps, now: NOW + 8.5 * DAY })).toBe(0);
+    expect(out()).toContain('0 before');
+    expect(out()).toContain('1 by retention');
+
+    stdout = [];
+    expect(await main(['history', 'clear'], io, { ...fakeDeps, now: NOW + 8.5 * DAY })).toBe(0);
+    expect(out()).toBe('removed 1 recorded decision');
     expect(JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records).toEqual([]);
   });
 
@@ -376,18 +407,64 @@ describe('history CLI', () => {
     expect(byRsv(fifth.reservation.id)).toMatchObject({ dispatchId: 'ctx_fifth', launch: 'unknown', outcome: null, endedAt: null });
   });
 
-  it('release with broken config keeps working and skips history pruning/updates with a warning', async () => {
+  it('rejects mismatched --reservation A --dispatch ctx_b pairs in both verify and release, and keeps settled ledger outcomes consistent', async () => {
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
+    const a = JSON.parse(out());
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW + 1_000 })).toBe(0);
+    const b = JSON.parse(out());
+
+    expect(await main(['verify', '--dispatch', 'ctx_a', '--reservation', a.reservation.id, '--json'], io, verifyDeps('started', a.route.agent, a.route.model, NOW + 2_000))).toBe(0);
+    expect(await main(['verify', '--dispatch', 'ctx_b', '--reservation', b.reservation.id, '--json'], io, verifyDeps('started', b.route.agent, b.route.model, NOW + 3_000))).toBe(0);
+
+    // Mismatched pair on verify reports conflict and leaves B untouched.
+    stdout = [];
+    expect(await main(['verify', '--dispatch', 'ctx_b', '--reservation', a.reservation.id, '--json'], io, verifyDeps('reported', a.route.agent, a.route.model, NOW + 4_000))).toBe(0);
+    expect(JSON.parse(out()).reservationError).toContain(`reservation ${a.reservation.id} is bound to dispatch ctx_a, not ctx_b`);
+
+    // Mismatched pair on release exits 1 and leaves both A and B untouched.
+    stdout = [];
+    stderr = [];
+    expect(await main(['release', '--reservation', a.reservation.id, '--dispatch', 'ctx_b', '--json'], io, { ...fakeDeps, now: NOW + 5_000 })).toBe(1);
+    expect(err()).toContain(`reservation ${a.reservation.id} is bound to dispatch ctx_a, not ctx_b`);
+
+    let records = JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records;
+    expect(records.find((r: { reservationId: string }) => r.reservationId === a.reservation.id)).toMatchObject({ dispatchId: 'ctx_a', outcome: null });
+    expect(records.find((r: { reservationId: string }) => r.reservationId === b.reservation.id)).toMatchObject({ dispatchId: 'ctx_b', outcome: null });
+
+    // Complete A in ledger while history outcome is still null (e.g. simulate a stray failed verify after ledger completion):
+    // settled ledger outcome `completed` wins instead of `cancelled`.
+    expect(await main(['release', '--reservation', a.reservation.id, '--outcome', 'completed', '--json'], io, { ...fakeDeps, now: NOW + 6_000 })).toBe(0);
+    const raw = JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8'));
+    raw.records.find((r: { reservationId: string }) => r.reservationId === a.reservation.id).outcome = null;
+    raw.records.find((r: { reservationId: string }) => r.reservationId === a.reservation.id).endedAt = null;
+    writeFileSync(join(cache(), HISTORY_FILE), JSON.stringify(raw));
+
+    expect(await main(['verify', '--dispatch', 'ctx_a', '--reservation', a.reservation.id, '--json'], io, verifyDeps('failed', a.route.agent, a.route.model, NOW + 7_000))).toBe(0);
+    records = JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records;
+    expect(records.find((r: { reservationId: string }) => r.reservationId === a.reservation.id)).toMatchObject({ outcome: 'completed', endedAt: NOW + 6_000 });
+  });
+
+  it('release with broken config stays silent when no history file exists, and warns without pruning when one exists', async () => {
+    // No history.json yet -> release with broken config does not emit a history warning.
+    writeFileSync(configPath(), JSON.stringify({ cursorAuto: 'invalid' }));
+    stderr = [];
+    expect(await main(['release', '--reservation', 'rsv_missing', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
+    expect(err()).toBe('');
+
+    // Now create a record under 90-day retention, then break config 60 days later.
     writeFileSync(configPath(), JSON.stringify({ history: { enabled: true, maxRecords: 100, maxDays: 90 } }));
+    stdout = [];
     expect(await main(['route', '--tier', 'daily', '--json'], io, { ...fakeDeps, now: NOW })).toBe(0);
     const first = JSON.parse(out());
 
-    // Break config.json with an unrelated invalid key 60 days later.
     writeFileSync(configPath(), JSON.stringify({ cursorAuto: 'invalid', history: { enabled: true, maxRecords: 100, maxDays: 90 } }));
     stdout = [];
     stderr = [];
     expect(await main(['release', '--reservation', first.reservation.id, '--json'], io, { ...fakeDeps, now: NOW + 60 * DAY })).toBe(0);
     expect(err()).toContain('warning: the decision history was not updated because the config could not be loaded');
-    // The 60-day-old record was NOT pruned down to the 30-day default.
+    // The 60-day-old record was NOT pruned down to the 7-day default.
     expect(JSON.parse(readFileSync(join(cache(), HISTORY_FILE), 'utf8')).records).toHaveLength(1);
   });
 

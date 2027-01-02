@@ -13,9 +13,10 @@ import { NEEDS } from './needs.js';
 import { displayPool } from './quota.js';
 import type { ReleaseOutcome } from './reservations.js';
 
-// Opt-in local history of routing decisions. Lives beside `reservations.json` in the cache folder, uses the
-// same exclusive lock and atomic temp-file rename pattern, prunes on every write and read so the file stays
-// bounded, and never costs a route when it cannot be locked, read or written.
+// Local history of routing decisions (on by default, opt-out via `history disable`). Lives beside
+// `reservations.json` in the cache folder, uses the same exclusive lock and atomic temp-file rename pattern,
+// prunes on every write and read so the file stays bounded, and never costs a route when it cannot be locked,
+// read or written.
 
 export const HISTORY_FILE = 'history.json';
 /** Single set-aside copy of an unreadable history file; a later set-aside replaces it. */
@@ -139,8 +140,11 @@ export class HistoryLockError extends HistoryError {}
 const emptyStore = (): HistoryStore => ({ version: 1, enabledAt: null, records: [] });
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const MAX_DATE_MS = 8_640_000_000_000_000;
+const validEpoch = (v: unknown): v is number => finite(v) && Math.abs(v) <= MAX_DATE_MS;
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v !== '';
 const nullableNum = (v: unknown): number | null | undefined => (v === null ? null : finite(v) ? v : undefined);
+const nullableEpoch = (v: unknown): number | null | undefined => (v === null ? null : validEpoch(v) ? v : undefined);
 const nullableStr = (v: unknown): string | null | undefined => (v === null ? null : nonEmpty(v) ? v : undefined);
 
 export const newDecisionId = (): string => `dec_${randomBytes(6).toString('hex')}`;
@@ -153,36 +157,41 @@ const KNOWN_AGENT_ALIASES = new Set(['cursor-agent', 'agy', 'claude-code']);
 const SAFE_MODEL_ID = /^(?![\\/]|~[\\/]|[a-zA-Z]:[\\/])(?!.*\/\/)[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/;
 /** Dispatch / reservation id: plain identifier characters only, never a path, email or whitespace. */
 const SAFE_IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-/** Allowlisted pool label characters: plain words, spaces, digits, hyphen, underscore, dot, parens. */
-const SAFE_POOL_LABEL = /^[a-zA-Z0-9][a-zA-Z0-9 _().-]{0,63}$/;
+/** Allowlisted pool label characters: plain words, spaces, digits, and safe separators (never paths or URLs). */
+const SAFE_POOL_LABEL = /^(?!.*\/\/)[a-zA-Z0-9][a-zA-Z0-9 _().+/&-]{0,63}$/;
 
 const TIER_REASON_LINE = /^task tier (?:light|daily|advanced|frontier): /;
-const QUOTED_ABS_PATH_SINGLE = /'(?:[A-Za-z]:[\\/][^']*|\\\\[^\\']+\\[^']*|~[\\/][^']*|file:\/\/[^']*|\/[A-Za-z0-9._~-][^']*)'/g;
-const QUOTED_ABS_PATH_DOUBLE = /"(?:[A-Za-z]:[\\/][^"]*|\\\\[^\\"]+\\[^"]*|~[\\/][^"]*|file:\/\/[^"]*|\/[A-Za-z0-9._~-][^"]*)"/g;
-const QUOTED_ABS_PATH_TICK = /`(?:[A-Za-z]:[\\/][^`]*|\\\\[^\\`]+\\[^`]*|~[\\/][^`]*|file:\/\/[^`]*|\/[A-Za-z0-9._~-][^`]*)`/g;
+const QUOTED_ABS_PATH_SINGLE = /'(?:[A-Za-z]:[\\/][^']*|\\\\[^\\']+\\[^']*|\/\/[^/'\s]+\/[^']*|~[\\/][^']*|file:\/\/[^']*|\/[A-Za-z0-9._~-][^']*)'/g;
+const QUOTED_ABS_PATH_DOUBLE = /"(?:[A-Za-z]:[\\/][^"]*|\\\\[^\\"]+\\[^"]*|\/\/[^/"\s]+\/[^"]*|~[\\/][^"]*|file:\/\/[^"]*|\/[A-Za-z0-9._~-][^"]*)"/g;
+const QUOTED_ABS_PATH_TICK = /`(?:[A-Za-z]:[\\/][^`]*|\\\\[^\\`]+\\[^`]*|\/\/[^/`\s]+\/[^`]*|~[\\/][^`]*|file:\/\/[^`]*|\/[A-Za-z0-9._~-][^`]*)`/g;
 const FILE_URL = /\bfile:\/\/[^"'`,;)}\]><|\r\n]+/gi;
-/** Unquoted absolute paths consume to the end of the clause so spaces inside folder/user names never leak their tail. */
-const UNC_PATH = /\\\\[^\s\\"'`,;)}\]><|\r\n]+\\[^"'`,;)}\]><|\r\n]*/g;
-const WIN_ABS_PATH = /\b[A-Za-z]:[\\/][^"`,;)}\]><|\r\n]*/g;
-const HOME_PATH = /(^|[\s"'`(\[=:,<{|>])~[\\/][^"'`,;)}\]><|\r\n]*/g;
-const POSIX_ABS_PATH = /(^|[\s"'`(\[=:,<{|>])\/[A-Za-z0-9._~-][^"'`,;)}\]><|\r\n]*/g;
+/** Unquoted absolute paths consume to the end of the line or closing quote/delimiter so spaces, parens and commas inside folder/user names never leak their tail. */
+const UNC_PATH = /\\\\[^\s\\"`<>|\r\n]+\\[^"`<>|\r\n]*/g;
+const SLASH_UNC_PATH = /(^|[\s"'`(\[=,<{|])(?<![A-Za-z0-9]:)\/\/[^\s/"'`<>|\r\n]+\/[^"`<>|\r\n]*/g;
+const WIN_ABS_PATH = /\b[A-Za-z]:[\\/][^"`<>|\r\n]*/g;
+const HOME_PATH = /(^|[\s"'`(\[=:,<{|>])~[\\/][^"`<>|\r\n]*/g;
+const POSIX_ABS_PATH = /(^|[\s"'`(\[=:,<{|>])\/[A-Za-z0-9._~-][^"`<>|\r\n]*/g;
 
 const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const AUTH_SCHEME = /\b(?:Bearer|Basic|Token|Digest)\s+[^"'`,;)}\]><|\r\n]{6,}/gi;
-const HEADER_SECRET = /\b(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key)\s*:\s*[^\r\n,;)}\]]+/gi;
-const TOKEN_PREFIX = /(?<![A-Za-z0-9])(?:sk-(?:ant-|proj-|live-|test-)?|sk_(?:live|test)_|rk_(?:live|test)_|pk_(?:live|test)_|gh[pousr]_|github_pat_|AIza|xox[baprs]-|AKIA|glpat-|npm_|ya29\.|hf_|xai-|gsk_)[A-Za-z0-9._~+/=-]{6,}/g;
+const BEARER_AUTH = /\bBearer\s+[^\s"'`,;)}\]><|\r\n]{6,}/gi;
+/** Case-sensitive Basic/Token/Digest credentials require a single credential-shaped token so ordinary prose ("access token expired", "basic models") stays readable. */
+const AUTH_SCHEME = /\b(?:Basic|Token|Digest)\s+[A-Za-z0-9._~+/=-]{16,}/g;
+const HEADER_SECRET = /\b(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key)\s*:\s*[^\r\n]+/gi;
+const ACCOUNT_ID_PREFIX = /(?<![A-Za-z0-9])(?:acct|org|usr|cus)_[A-Za-z0-9_-]{4,}/gi;
+const TOKEN_PREFIX = /(?<![A-Za-z0-9])(?:sk-(?:ant-|proj-|live-|test-)[A-Za-z0-9._~+/=-]{6,}|sk_(?:live|test)_[A-Za-z0-9._~+/=-]{6,}|rk_(?:live|test)_[A-Za-z0-9._~+/=-]{6,}|pk_(?:live|test)_[A-Za-z0-9._~+/=-]{6,}|gh[pousr]_[A-Za-z0-9._~+/=-]{6,}|github_pat_[A-Za-z0-9._~+/=-]{6,}|AIza[A-Za-z0-9._~+/=-]{6,}|xox[baprs]-[A-Za-z0-9._~+/=-]{6,}|AKIA[A-Za-z0-9._~+/=-]{6,}|glpat-[A-Za-z0-9._~+/=-]{6,}|ya29\.[A-Za-z0-9._~+/=-]{6,}|(?:sk-|xai-|hf_|gsk_|npm_)[A-Za-z0-9]{12,}(?![A-Za-z0-9-]))/g;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const SECRET_KEYWORD = '(?:[A-Za-z0-9_-]*(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|id[_-]?token|client[_-]?secret|bearer[_-]?token|authorization|password|passwd|secret|token|cookie|account[_-]?id|user[_-]?id|org[_-]?id|subject|email|username))';
+const SECRET_KEYWORD = '(?:[A-Za-z0-9_-]*(?:api[_-]?key|apikey|access[_-]?key|private[_-]?key|signing[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|id[_-]?token|client[_-]?secret|bearer[_-]?token|authorization|credential|password|passwd|secret|token|cookie|account[_-]?id|user[_-]?id|org[_-]?id|subject|email|username))';
 const SECRET_ASSIGNMENT = new RegExp(`(?<![A-Za-z0-9])(["']?)${SECRET_KEYWORD}\\1\\s*[:=]\\s*(?:"[^"]*"|'[^']*'|[^,;)}\\r\\n]+)`, 'gi');
 const ENV_ASSIGNMENT = /(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]{2,}=(?:"[^"]*"|'[^']*'|[^\s,;)}\]\r\n]+)/g;
 const RAW_LAUNCH_CMD = /\borca\s+orchestration\s+worker-start\b[\s\S]*/gi;
-const RAW_PROMPT_FLAG = /--(?:spec|tier-reason|prompt)\s+(?:"[^"]*"|'[^']*'|[^,;)}\]\r\n]+)/gi;
+const RAW_PROMPT_FLAG = /--(?:spec|tier-reason|prompt|task)(?:\s*=|\s+)(?:"[^"]*"|'[^']*'|[^\r\n]+)/gi;
 
 const hasSecretOrToken = (s: string): boolean => {
   TOKEN_PREFIX.lastIndex = 0;
+  ACCOUNT_ID_PREFIX.lastIndex = 0;
   JWT.lastIndex = 0;
   EMAIL.lastIndex = 0;
-  return TOKEN_PREFIX.test(s) || JWT.test(s) || EMAIL.test(s);
+  return TOKEN_PREFIX.test(s) || ACCOUNT_ID_PREFIX.test(s) || JWT.test(s) || EMAIL.test(s);
 };
 
 export function sanitizeKnownAgentId(id: string): AgentId | undefined {
@@ -191,25 +200,22 @@ export function sanitizeKnownAgentId(id: string): AgentId | undefined {
 }
 
 export function sanitizeModelId(id: string): string | undefined {
-  const trimmed = id.trim();
-  if (!SAFE_MODEL_ID.test(trimmed)) return undefined;
-  if (hasSecretOrToken(trimmed)) return undefined;
-  if (sanitizeText(trimmed) !== trimmed) return undefined;
-  return trimmed;
+  if (!SAFE_MODEL_ID.test(id)) return undefined;
+  if (hasSecretOrToken(id)) return undefined;
+  if (sanitizeTextCore(id) !== id) return undefined;
+  return id;
 }
 
 export function sanitizeDispatchId(id: string | undefined): string | undefined {
   if (id === undefined) return undefined;
-  const trimmed = id.trim();
-  if (!SAFE_IDENTIFIER.test(trimmed) || hasSecretOrToken(trimmed)) return undefined;
-  return trimmed;
+  if (!SAFE_IDENTIFIER.test(id) || hasSecretOrToken(id)) return undefined;
+  return id;
 }
 
 export function sanitizeReservationId(id: string | undefined): string | undefined {
   if (id === undefined) return undefined;
-  const trimmed = id.trim();
-  if (!SAFE_IDENTIFIER.test(trimmed) || hasSecretOrToken(trimmed)) return undefined;
-  return trimmed;
+  if (!SAFE_IDENTIFIER.test(id) || hasSecretOrToken(id)) return undefined;
+  return id;
 }
 
 /**
@@ -222,6 +228,13 @@ function redactFlagEchoes(text: string): string {
       const lower = raw.trim().toLowerCase();
       const safe = AGENT_IDS.includes(lower) || KNOWN_AGENT_ALIASES.has(lower);
       return `unknown agent "${safe ? raw : '[redacted]'}" in ${flag}`;
+    })
+    .replace(/^--use\s+([\s\S]+?)(?=: (?:not available|quota exhausted)\b)/g, (_m, spec: string) => {
+      const slash = spec.indexOf('/');
+      if (slash <= 0 || slash === spec.length - 1) return '--use [redacted]';
+      const agent = sanitizeKnownAgentId(spec.slice(0, slash));
+      const model = sanitizeModelId(spec.slice(slash + 1));
+      return agent && model ? `--use ${agent}/${model}` : '--use [redacted]';
     })
     .replace(/^--use\s+([\s\S]+?)(?=: )/g, (_m, spec: string) => {
       const slash = spec.indexOf('/');
@@ -271,7 +284,7 @@ function reduceOpaqueDiagnostics(raw: string, sanitized: string): string {
     const cleanInner = sanitizeTextCore(usageParens[2]!);
     return cleanInner !== usageParens[2]! ? `${usageParens[1]!} ([redacted])` : `${usageParens[1]!} (${cleanInner})`;
   }
-  const noQuota = /^((?:.+? )?no quota data) \(([\s\S]*?)\)([\s\S]*)$/i.exec(raw);
+  const noQuota = /^((?:.+? )?no quota data) \(([\s\S]*)\)([^()]*)$/i.exec(raw);
   if (noQuota) {
     const cleanInner = sanitizeTextCore(noQuota[2]!);
     const safeInner = cleanInner !== noQuota[2]! ? '[redacted]' : cleanInner;
@@ -289,13 +302,16 @@ function sanitizeTextCore(input: string): string {
     .replace(QUOTED_ABS_PATH_TICK, '`[redacted]`')
     .replace(FILE_URL, '[redacted]')
     .replace(UNC_PATH, '[redacted]')
+    .replace(SLASH_UNC_PATH, '$1[redacted]')
     .replace(WIN_ABS_PATH, '[redacted]')
     .replace(HOME_PATH, '$1[redacted]')
     .replace(POSIX_ABS_PATH, '$1[redacted]')
     .replace(HEADER_SECRET, '[redacted]')
+    .replace(BEARER_AUTH, '[redacted]')
     .replace(AUTH_SCHEME, '[redacted]')
     .replace(JWT, '[redacted]')
     .replace(TOKEN_PREFIX, '[redacted]')
+    .replace(ACCOUNT_ID_PREFIX, '[redacted]')
     .replace(SECRET_ASSIGNMENT, '[redacted]')
     .replace(ENV_ASSIGNMENT, '[redacted]')
     .replace(EMAIL, '[redacted]');
@@ -377,11 +393,30 @@ export function buildHistoryRecord(
     };
   }
 
+  const skipped: HistorySkipped[] = decision.skipped.map((s) => {
+    const agent = sanitizeKnownAgentId(s.agent) ?? 'unknown';
+    const model = s.model !== undefined ? (sanitizeModelId(s.model) ?? '[redacted]') : undefined;
+    return {
+      agent,
+      ...(model !== undefined ? { model } : {}),
+      reason: sanitizeText(s.reason),
+    };
+  });
+
+  const unsafeUseLiteral = req.use && (!useAgent || !useModel) ? `--use ${req.use.agent}/${req.use.model}` : undefined;
+  const scrubLine = (line: string): string => {
+    const replaced = unsafeUseLiteral ? line.split(unsafeUseLiteral).join('--use [redacted]') : line;
+    return sanitizeText(replaced);
+  };
+  const rebuiltSkippedLine = skipped.length > 0
+    ? `skipped: ${skipped.map((s) => `${s.agent}${s.model ? ` ${s.model}` : ''} (${s.reason})`).join(', ')}`
+    : undefined;
+
   const tierReasonLine = req.tierReason ? `task tier ${decision.requestedTier}: ${req.tierReason}` : undefined;
   const reasons = decision.reasons
     .filter((line) => line !== tierReasonLine && !TIER_REASON_LINE.test(line))
-    .map((line) => sanitizeText(line));
-  const warnings = decision.warnings.map((line) => sanitizeText(line));
+    .map((line) => (line.startsWith('skipped: ') ? (rebuiltSkippedLine ?? 'skipped: none') : scrubLine(line)));
+  const warnings = decision.warnings.map((line) => scrubLine(line));
   const alternatives: HistoryAlternative[] = decision.alternatives
     .map((a): HistoryAlternative | undefined => {
       const agent = sanitizeKnownAgentId(a.agent);
@@ -394,19 +429,10 @@ export function buildHistoryRecord(
         costTier: a.tier,
         confidence: a.confidence,
         blocked: a.blocked,
-        reason: sanitizeText(a.reason),
+        reason: scrubLine(a.reason),
       };
     })
     .filter((a): a is HistoryAlternative => a !== undefined);
-  const skipped: HistorySkipped[] = decision.skipped.map((s) => {
-    const agent = sanitizeKnownAgentId(s.agent) ?? 'unknown';
-    const model = s.model !== undefined ? (sanitizeModelId(s.model) ?? '[redacted]') : undefined;
-    return {
-      agent,
-      ...(model !== undefined ? { model } : {}),
-      reason: sanitizeText(s.reason),
-    };
-  });
 
   return {
     id,
@@ -521,7 +547,7 @@ function parseSkipped(v: unknown): HistorySkipped | undefined {
 }
 
 function parseRecord(v: unknown): HistoryRecord | undefined {
-  if (!isObj(v) || !nonEmpty(v.id) || !finite(v.at)) return undefined;
+  if (!isObj(v) || !nonEmpty(v.id) || !validEpoch(v.at)) return undefined;
   const request = parseRequest(v.request);
   const result = parseResult(v.result);
   const quota = parseQuota(v.quota);
@@ -535,7 +561,7 @@ function parseRecord(v: unknown): HistoryRecord | undefined {
   const dispatchId = nullableStr(v.dispatchId);
   const launch = v.launch === null ? null : LAUNCH_STATES.includes(v.launch as HistoryLaunchState) ? (v.launch as HistoryLaunchState) : undefined;
   const outcome = v.outcome === null ? null : OUTCOMES.includes(v.outcome as HistoryOutcome) ? (v.outcome as HistoryOutcome) : undefined;
-  const endedAt = nullableNum(v.endedAt);
+  const endedAt = nullableEpoch(v.endedAt);
   if (reservationId === undefined || dispatchId === undefined || launch === undefined || outcome === undefined || endedAt === undefined) return undefined;
   return {
     id: v.id, at: v.at, request, result, quota,
@@ -563,10 +589,10 @@ export function inspectHistory(text: string | undefined): { store: HistoryStore;
   }
   if (raw.version !== 1) return { store, corrupt: `unknown history version ${JSON.stringify(raw.version) ?? 'missing'}` };
   if (!Array.isArray(raw.records)) return { store, corrupt: 'records is not a list' };
-  if (raw.enabledAt !== undefined && raw.enabledAt !== null && !finite(raw.enabledAt)) {
-    return { store, corrupt: 'enabledAt is not a number or null' };
+  if (raw.enabledAt !== undefined && raw.enabledAt !== null && !validEpoch(raw.enabledAt)) {
+    return { store, corrupt: 'enabledAt is not a valid timestamp or null' };
   }
-  store.enabledAt = finite(raw.enabledAt) ? raw.enabledAt : null;
+  store.enabledAt = validEpoch(raw.enabledAt) ? raw.enabledAt : null;
   const seen = new Set<string>();
   for (const entry of raw.records) {
     const r = parseRecord(entry);
@@ -598,7 +624,7 @@ export function pruneRecords(records: readonly HistoryRecord[], now: number, ret
 // --- locking, atomic write & orphan cleanup -------------------------------------------------
 
 const HISTORY_TEMP_NAME = /^history\.json\.(\d+)\.[0-9a-f]+\.tmp$/;
-const HISTORY_DEAD_LOCK_NAME = /^history\.lock\.[0-9a-f]+\.dead$/;
+const HISTORY_DEAD_LOCK_NAME = /^history\.lock(?:\.takeover)?\.[0-9a-f]+\.dead$/;
 
 /** Sweeps abandoned temp files and dead-lock artifacts left by crashed writers so nothing accumulates on disk. */
 function sweepOrphanArtifacts(dir: string, alive: (pid: number) => boolean): void {
@@ -694,7 +720,13 @@ export function withHistory<T>(
     const remainingMs = Math.max(0, deadline - Date.now());
     const held = tryLock(lock, { staleMs, liveOwnerMaxMs, waitMs: remainingMs, createParent: false, alive });
     if (!held) {
-      if (!existsSync(lock)) {
+      let writable = true;
+      try {
+        accessSync(dir, constants.W_OK);
+      } catch {
+        writable = false;
+      }
+      if (!writable) {
         throw new HistoryError('the decision history could not be locked: cache folder is not writable');
       }
       throw new HistoryLockError(`the decision history stayed locked for ${waitMs / 1000}s`);
@@ -868,6 +900,7 @@ export function recordVerifyLifecycle(
   timing: HistoryLockTiming = {},
 ): { updated: boolean; warning?: string } {
   const safeReservationId = sanitizeReservationId(update.reservationId);
+  const hasRawDispatch = update.dispatchId !== undefined && update.dispatchId !== '';
   const safeDispatchId = sanitizeDispatchId(update.dispatchId);
   if (!safeReservationId) return { updated: false };
   const preview = readHistoryState(dir);
@@ -885,7 +918,10 @@ export function recordVerifyLifecycle(
       const record = store.records.find((r) => r.reservationId === safeReservationId);
       const dispatchTakenElsewhere = safeDispatchId !== undefined
         && store.records.some((r) => r !== record && r.dispatchId === safeDispatchId);
-      if (record && !dispatchTakenElsewhere && (safeDispatchId === undefined || record.dispatchId === null || record.dispatchId === safeDispatchId)) {
+      const dispatchMatches = safeDispatchId !== undefined
+        ? (record !== undefined && (record.dispatchId === null || record.dispatchId === safeDispatchId))
+        : (record !== undefined && (!hasRawDispatch || record.dispatchId === null));
+      if (record && !dispatchTakenElsewhere && dispatchMatches) {
         if (safeDispatchId !== undefined && record.dispatchId !== safeDispatchId) {
           record.dispatchId = safeDispatchId;
           updated = true;
@@ -930,7 +966,7 @@ export function recordReleaseLifecycle(
   const safeReservationId = sanitizeReservationId(update.reservationId);
   const safeDispatchId = sanitizeDispatchId(update.dispatchId);
   if (update.reservationId !== undefined && !safeReservationId) return { updated: false };
-  if (update.dispatchId !== undefined && !safeDispatchId) return { updated: false };
+  if (!update.matchedLedger && update.dispatchId !== undefined && !safeDispatchId) return { updated: false };
   if (!safeReservationId && !safeDispatchId) return { updated: false };
   const preview = readHistoryState(dir);
   if (!preview.exists) return { updated: false };
@@ -990,17 +1026,24 @@ export function clearHistory(
   retention: Pick<HistoryConfig, 'maxRecords' | 'maxDays'>,
   dir: string = cacheDir(),
   timing: HistoryLockTiming = {},
-): { removed: number; remaining: number; warning?: string } {
-  if (!existsSync(join(dir, HISTORY_FILE))) return { removed: 0, remaining: 0 };
+): { removed: number; removedByBefore: number; removedByRetention: number; remaining: number; warning?: string } {
+  if (!existsSync(join(dir, HISTORY_FILE))) return { removed: 0, removedByBefore: 0, removedByRetention: 0, remaining: 0 };
   return withHistory(dir, (store, info) => {
     const beforeCount = store.records.length;
+    let removedByBefore = 0;
+    let removedByRetention = 0;
     if (beforeMs === undefined) {
       store.records = [];
     } else {
-      store.records = pruneRecords(store.records.filter((r) => r.at >= beforeMs), now, retention);
+      const afterCutoff = store.records.filter((r) => r.at >= beforeMs);
+      removedByBefore = beforeCount - afterCutoff.length;
+      store.records = pruneRecords(afterCutoff, now, retention);
+      removedByRetention = afterCutoff.length - store.records.length;
     }
     return {
       removed: beforeCount - store.records.length,
+      removedByBefore,
+      removedByRetention,
       remaining: store.records.length,
       ...(info.recovered !== undefined ? { warning: recoveredMessage(info.recovered) } : {}),
     };

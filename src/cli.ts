@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { allocateRoute, bindDispatch, clearReservations, endWorker, markRunning, type LifecycleChange } from './routing/allocate.js';
 import {
-  clearHistory, markHistoryDisabled, markHistoryEnabled, readAndPruneHistory, recordDecision, recordReleaseLifecycle, recordVerifyLifecycle,
+  clearHistory, HISTORY_FILE, markHistoryDisabled, markHistoryEnabled, readAndPruneHistory, recordDecision, recordReleaseLifecycle, recordVerifyLifecycle,
   type HistoryLaunchState, type HistoryLockTiming, type HistoryOutcome, type HistoryRecord,
 } from './routing/history.js';
 import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, isLive, pointsText, poolKey, quotaless, scopeOf, type Reservation } from './routing/quota.js';
@@ -111,7 +111,7 @@ commands:
   rejected --clear [--agent <id>] [--model <id>] [--json]
                                        forget them all, or only that agent's, that model's
   history [--limit <n>] [--since <iso-date>] [--agent <id>] [--json]
-                                       recorded routing decisions (opt-in, off by default)
+                                       recorded routing decisions (on by default: 7 days, 50 records; disable with history disable)
   history enable | disable [--json]    turn decision recording on or off
   history clear [--before <iso-date>] [--json]
                                        remove recorded decisions
@@ -435,9 +435,9 @@ async function verifyCommand(args: string[], io: IO, deps: MainDeps): Promise<nu
       : verdict.status === 'rejected' ? 'refused'
       : 'unknown';
     const terminalOutcome: HistoryOutcome | undefined =
-      verdict.status === 'rejected' ? 'failed-before-launch'
-      : verdict.status === 'reported' ? 'completed'
-      : verdict.status === 'failed' ? 'cancelled'
+      reservation.record.state === 'failed_before_launch' ? 'failed-before-launch'
+      : reservation.record.state === 'completed' ? 'completed'
+      : reservation.record.state === 'cancelled_after_consumption' ? 'cancelled'
       : undefined;
     const historyUpdate = recordVerifyLifecycle(
       {
@@ -521,7 +521,9 @@ async function releaseCommand(args: string[], io: IO, deps: MainDeps): Promise<n
   try {
     retention = loadConfig().history;
   } catch (e) {
-    io.err(`warning: the decision history was not updated because the config could not be loaded: ${(e as Error).message}`);
+    if (existsSync(join(dir, HISTORY_FILE))) {
+      io.err(`warning: the decision history was not updated because the config could not be loaded: ${(e as Error).message}`);
+    }
   }
   if (retention !== undefined) {
     const matchedLedger = change.reservation !== undefined;
@@ -699,9 +701,9 @@ function historyRouteCell(r: HistoryRecord): string {
 
 function historyStateLine(enabled: boolean, enabledAt: number | null, retention: { maxRecords: number; maxDays: number }): string {
   const keep = `keeping up to ${retention.maxRecords} record${retention.maxRecords === 1 ? '' : 's'}, ${retention.maxDays} day${retention.maxDays === 1 ? '' : 's'}`;
-  if (!enabled) return `history: off (default; turn on: orcacompass history enable; ${keep})`;
+  if (!enabled) return `history: off (turn on: orcacompass history enable; ${keep})`;
   const since = enabledAt !== null ? ` since ${isoSecond(enabledAt)}` : '';
-  return `history: on${since} (${keep})`;
+  return `history: on${since} (${keep}; turn off: orcacompass history disable)`;
 }
 
 async function historyCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
@@ -759,7 +761,11 @@ async function historyCommand(args: string[], io: IO, deps: MainDeps): Promise<n
         ...(beforeMs !== undefined ? { before: beforeMs } : {}),
       }, null, 2));
     } else if (beforeMs !== undefined) {
-      io.out(`removed ${result.removed} recorded decision${result.removed === 1 ? '' : 's'} before ${new Date(beforeMs).toISOString()} (${result.remaining} remaining)`);
+      if (result.removedByRetention > 0) {
+        io.out(`removed ${result.removed} recorded decision${result.removed === 1 ? '' : 's'} (${result.removedByBefore} before ${new Date(beforeMs).toISOString()}, ${result.removedByRetention} by retention; ${result.remaining} remaining)`);
+      } else {
+        io.out(`removed ${result.removed} recorded decision${result.removed === 1 ? '' : 's'} before ${new Date(beforeMs).toISOString()} (${result.remaining} remaining)`);
+      }
     } else {
       io.out(`removed ${result.removed} recorded decision${result.removed === 1 ? '' : 's'}`);
     }

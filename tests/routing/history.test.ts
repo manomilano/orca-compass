@@ -145,18 +145,23 @@ describe('sanitization and record building', () => {
         'cost: standard ($4.00/M blended, maker price)',
         'USE: claude claude-sonnet-5-5 with --use claude/claude-sonnet-5-5',
         '--use codex//private/Example Team/spec.txt: not available',
+        '--use codex/abc: private words: not available',
+        'skipped: fix payroll task (unknown agent), codex (not signed in or unavailable: Cookie: session=first; other=secondsecret)',
         `task tier daily: ${sensitiveReason}`,
       ],
       warnings: [
         "Fix C:\\Users\\Jane Doe\\AppData\\Local\\orcacompass\\cache and C:\\Users\\O'Brien\\AppData\\x.json",
+        'spawn C:\\Program Files (x86)\\Orca\\bin\\orca.cmd ENOENT and C:\\Users\\Doe, Jane\\AppData\\x.json',
         '/Users/Jane Doe/Library/Application Support/orcacompass/config.json and </home/alice/private/repo>',
-        '\\\\fileserver\\My Share\\secret dir\\file.txt and ~/My Folder/key.pem',
-        'Authorization: Basic dXNlcjpwYXNzd29yZA== and Cookie: session=xyz987secret',
+        '\\\\fileserver\\My Share\\secret dir\\file.txt and //fileserver/Private Share/secret.txt and ~/My Folder/key.pem',
+        'Authorization: Basic dXNlcjpwYXNzd29yZA== and Cookie: session=xyz987secret; second=secondcookie99',
         '{"access_token":"abcd1234efgh5678","apiKey":"zzzz9999yyyy"} and {\'password\': \'hunter2hunter2\'}',
-        'orca_session_token=abcdef1234567890, openai_api_key: secret_api_value_99, password: correct horse battery staple',
-        'tokens hf_1234567890ab xai-secret987654 gsk_secret456789 sk_live_abcdef123456 sk-ant-secret12345678',
+        'orca_session_token=abcdef1234567890, openai_api_key: secret_api_value_99, aws_secret_access_key = awssecretkey99, password: correct horse battery staple',
+        'tokens hf_1234567890ab xai-secret987654 gsk_secret456789 sk_live_abcdef123456 sk-ant-secret12345678 acct_1234567890',
         'ORCACOMPASS_HOME=/Users/alice/.orcacompass ANTHROPIC_API_KEY=envsecretvalue',
         'orca orchestration worker-start --spec "do secret task" --prompt "private prompt text" --agent claude',
+        'provider failed with --prompt=payroll-details and --task=secret-migration',
+        'no quota data (C:\\Program Files (x86)\\Orca\\bin\\orca.cmd) still failed',
         'unknown agent "sk-test-abcdef123456" in --agent: not routed',
       ],
       alternatives: [
@@ -206,6 +211,17 @@ describe('sanitization and record building', () => {
       sensitiveReason,
       'Example Corp',
       'Example Team',
+      'private words',
+      'fix payroll task',
+      'secondsecret',
+      'secondcookie99',
+      'orca.cmd',
+      'Doe, Jane',
+      'Private Share',
+      'awssecretkey99',
+      'acct_1234567890',
+      'payroll-details',
+      'secret-migration',
       'spec.txt',
       'Jane Doe',
       'AppData',
@@ -265,20 +281,38 @@ describe('sanitization and record building', () => {
     expect(sanitizeKnownAgentId('claude')).toBe('claude');
     expect(sanitizeKnownAgentId('sk-test-abcdef123456')).toBeUndefined();
     expect(sanitizeModelId('openai/gpt-6.1-sol')).toBe('openai/gpt-6.1-sol');
+    expect(sanitizeModelId('xai-grok-4-fast')).toBe('xai-grok-4-fast');
+    expect(sanitizeModelId('sk-model-large')).toBe('sk-model-large');
+    expect(sanitizeModelId('npm_package_model')).toBe('npm_package_model');
     expect(sanitizeModelId('/private/Example Team/spec.txt')).toBeUndefined();
     expect(sanitizeModelId('codex//private/spec')).toBeUndefined();
     expect(sanitizeModelId('sk-ant-abcdef123456')).toBeUndefined();
+    expect(sanitizeModelId('acct_1234567890')).toBeUndefined();
     expect(sanitizeDispatchId('ctx_1a2b3c4d5e6f')).toBe('ctx_1a2b3c4d5e6f');
+    expect(sanitizeDispatchId(' ctx_1a2b3c4d5e6f ')).toBeUndefined();
+    expect(sanitizeDispatchId('acct_1234567890')).toBeUndefined();
     expect(sanitizeDispatchId('C:\\Users\\Jane Doe\\x alice@example.com')).toBeUndefined();
     expect(sanitizeDispatchId('alice@example.com')).toBeUndefined();
     expect(sanitizeDispatchId('sk-live-abcdef123456')).toBeUndefined();
     expect(sanitizePoolName('bucket:Other Models')).toBe('Other Models');
     expect(sanitizePoolName('bucket:Gemini Models 5h')).toBe('Gemini Models 5h');
+    expect(sanitizePoolName('bucket:Claude + GPT')).toBe('Claude + GPT');
+    expect(sanitizePoolName('bucket:Gemini 3.5 Pro/Flash')).toBe('Gemini 3.5 Pro/Flash');
+    expect(sanitizePoolName('bucket:Auto & Composer')).toBe('Auto & Composer');
+    expect(sanitizePoolName('bucket:Basic models')).toBe('Basic models');
+    expect(sanitizePoolName('bucket:acct_1234567890')).toBe('pool');
     expect(sanitizePoolName('bucket:alice@example.com')).toBe('pool');
     expect(sanitizePoolName('bucket:/Users/alice/pool')).toBe('pool');
     expect(sanitizeText('cost: standard ($4.00/M blended, maker price)')).toBe('cost: standard ($4.00/M blended, maker price)');
     expect(sanitizeText('does not support effort high (low/medium)')).toBe('does not support effort high (low/medium)');
     expect(sanitizeText('needs coding=high agentic=mid reasoning=low')).toBe('needs coding=high agentic=mid reasoning=low');
+    expect(sanitizeText('not signed in or unavailable: the access token expired, sign in again')).toBe(
+      'not signed in or unavailable: the access token expired, sign in again',
+    );
+    expect(sanitizeText('usage of codex is unknown: token limit reached for this window')).toBe(
+      'usage of codex is unknown: token limit reached for this window',
+    );
+    expect(sanitizeText('basic models are available for this plan')).toBe('basic models are available for this plan');
     expect(sanitizeText('USE: opencode openai/gpt-6.1-sol with --use opencode/openai/gpt-6.1-sol')).toBe(
       'USE: opencode openai/gpt-6.1-sol with --use opencode/openai/gpt-6.1-sol',
     );
@@ -301,17 +335,17 @@ describe('retention, self-cleaning, corruption, and lock safety', () => {
   it('prunes records older than maxDays on write, read, and clear --before', () => {
     const env = machineEnv();
     const plan = planRoute({ tier: 'daily' }, env, DEFAULT_CONFIG);
-    recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW - 40 * DAY, retention, dir);
     recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW - 10 * DAY, retention, dir);
+    recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW - 4 * DAY, retention, dir);
     expect(readHistoryState(dir).store.records).toHaveLength(2);
 
-    // clear --before 50 days ago still prunes the 40-day-old record under 30-day retention.
-    const cleared = clearHistory(NOW - 50 * DAY, NOW, retention, dir);
-    expect(cleared).toEqual({ removed: 1, remaining: 1 });
-    expect(readHistoryState(dir).store.records.map((r) => r.at)).toEqual([NOW - 10 * DAY]);
+    // clear --before 20 days ago still prunes the 10-day-old record under 7-day default retention.
+    const cleared = clearHistory(NOW - 20 * DAY, NOW, retention, dir);
+    expect(cleared).toEqual({ removed: 1, removedByBefore: 0, removedByRetention: 1, remaining: 1 });
+    expect(readHistoryState(dir).store.records.map((r) => r.at)).toEqual([NOW - 4 * DAY]);
 
-    // Reading at NOW + 35 days self-cleans the remaining record from disk.
-    const read = readAndPruneHistory(NOW + 35 * DAY, retention, dir);
+    // Reading at NOW + 5 days (9 days after the remaining record) self-cleans it from disk.
+    const read = readAndPruneHistory(NOW + 5 * DAY, retention, dir);
     expect(read.warning).toBeUndefined();
     expect(read.store.records).toEqual([]);
     expect(JSON.parse(readFileSync(join(dir, HISTORY_FILE), 'utf8')).records).toEqual([]);
@@ -383,13 +417,17 @@ describe('retention, self-cleaning, corruption, and lock safety', () => {
     const foreignTakeover = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW + 1_000, retention, dir, { waitMs: 200, staleMs: 1_000 });
     expect(foreignTakeover.warning).toBeUndefined();
 
-    // Dead-process lock + orphaned temp file from a dead PID are reclaimed/swept cleanly.
+    // Dead-process lock + orphaned temp file + old takeover dead lock are reclaimed/swept cleanly.
     writeFileSync(join(dir, HISTORY_LOCK_FILE), JSON.stringify({ pid: 999999, host: hostname(), token: 'dead', at: Date.now() }));
     const orphanTmp = join(dir, `${HISTORY_FILE}.999999.deadbeef.tmp`);
+    const orphanTakeover = join(dir, `${HISTORY_LOCK_FILE}.takeover.deadbeef.dead`);
     writeFileSync(orphanTmp, '{"stale":true}');
+    writeFileSync(orphanTakeover, '');
+    utimesSync(orphanTakeover, oldTime, oldTime);
     const recovered = recordDecision({ tier: 'daily' }, plan.decision, plan.selection, NOW + 2_000, retention, dir, { waitMs: 500 });
     expect(recovered.warning).toBeUndefined();
     expect(existsSync(orphanTmp)).toBe(false);
+    expect(existsSync(orphanTakeover)).toBe(false);
     expect(readdirSync(dir)).toEqual([HISTORY_FILE]);
 
     // Errors during record construction (e.g. broken input) stay inside the warning boundary and never throw.
@@ -420,7 +458,14 @@ describe('retention, self-cleaning, corruption, and lock safety', () => {
 
     // Launch finality: refused cannot flip to confirmed.
     expect(recordVerifyLifecycle({ reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'ctx_1', launch: 'confirmed' }, NOW + 3_000, retention, dir)).toEqual({ updated: false });
+    // Invalid dispatchId must not act as a wildcard on an already-bound record.
+    expect(recordVerifyLifecycle({ reservationId: 'rsv_aaaaaaaaaaaa', dispatchId: 'acct_1234567890', launch: 'confirmed', outcome: 'completed' }, NOW + 3_100, retention, dir)).toEqual({ updated: false });
     expect(readHistoryState(dir).store.records[0]).toMatchObject({ launch: 'refused', outcome: 'failed-before-launch', endedAt: NOW + 2_000 });
+
+    // Space-padded dispatchId is rejected without trimming into an existing record.
+    expect(recordReleaseLifecycle({
+      dispatchId: ' ctx_1 ', outcome: 'completed', endedAt: NOW + 3_500, matchedLedger: false,
+    }, NOW + 3_500, retention, dir)).toEqual({ updated: false });
 
     // Unmatched release with reservation B + dispatch ctx_1 (already bound to A) must NOT bind or update B.
     expect(recordReleaseLifecycle({
@@ -431,17 +476,25 @@ describe('retention, self-cleaning, corruption, and lock safety', () => {
       reservationId: 'rsv_bbbbbbbbbbbb', dispatchId: 'ctx_new', outcome: 'completed', endedAt: NOW + 4_000, matchedLedger: false,
     }, NOW + 4_000, retention, dir)).toEqual({ updated: false });
     expect(readHistoryState(dir).store.records[1]).toMatchObject({ reservationId: 'rsv_bbbbbbbbbbbb', dispatchId: null, outcome: null, endedAt: null });
+
+    // Matched release with an unsafe dispatchId still records outcome/endedAt by reservationId and skips only the binding.
+    expect(recordReleaseLifecycle({
+      reservationId: 'rsv_bbbbbbbbbbbb', dispatchId: 'acct_1234567890', outcome: 'completed', endedAt: NOW + 4_500, matchedLedger: true,
+    }, NOW + 4_500, retention, dir)).toEqual({ updated: true });
+    expect(readHistoryState(dir).store.records[1]).toMatchObject({ reservationId: 'rsv_bbbbbbbbbbbb', dispatchId: null, outcome: 'completed', endedAt: NOW + 4_500 });
   });
 
-  it('prunes pure lists deterministically and inspects malformed entries cleanly', () => {
+  it('prunes pure lists deterministically and inspects malformed and out-of-range-epoch entries cleanly', () => {
     const env = withPool(machineEnv(), 'claude', 'weekly', { usedPercent: 100 });
     const plan = planRoute({ tier: 'daily', agents: ['claude'] }, env, DEFAULT_CONFIG);
     const r1 = buildHistoryRecord({ tier: 'daily', agents: ['claude'] }, plan.decision, plan.selection, NOW - 2_000, 'dec_1');
     const r2 = buildHistoryRecord({ tier: 'daily', agents: ['claude'] }, plan.decision, plan.selection, NOW - 1_000, 'dec_2');
-    expect(pruneRecords([r2, r1], NOW, { maxRecords: 1, maxDays: 30 }).map((r) => r.id)).toEqual(['dec_2']);
-    const parsed = inspectHistory(JSON.stringify({ version: 1, enabledAt: NOW, records: [r1, r1, { bad: true }, r2] }));
+    const outOfRange = { ...r2, id: 'dec_bad_epoch', at: 1e20 };
+    expect(pruneRecords([r2, r1], NOW, { maxRecords: 1, maxDays: 7 }).map((r) => r.id)).toEqual(['dec_2']);
+    const parsed = inspectHistory(JSON.stringify({ version: 1, enabledAt: NOW, records: [r1, r1, outOfRange, { bad: true }, r2] }));
     expect(parsed.corrupt).toBeUndefined();
     expect(parsed.store.records.map((r) => r.id)).toEqual(['dec_1', 'dec_2']);
+    expect(inspectHistory(JSON.stringify({ version: 1, enabledAt: 1e20, records: [] })).corrupt).toContain('enabledAt');
   });
 });
 

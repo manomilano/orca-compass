@@ -2,19 +2,22 @@
 
 ## Unreleased
 
-- **Opt-in local route decision history (`orcacompass history`).** Recording is
-  off by default; `orcacompass history enable` turns it on and
-  `orcacompass history disable` turns it off while keeping earlier records.
-  When enabled, every live `route` call (`ok`, `decide` or `none`, never
-  `--dry-run`) appends one sanitized decision record to `history.json` in the
-  cache folder: what was requested, what won, how it was chosen (`automatic`,
-  `preferred` or `use`), the quota snapshot at that moment, reasons, warnings,
-  alternatives, skipped routes and the reservation id. `verify` and `release`
-  update only the lifecycle facts (`dispatchId`, `launch`, `outcome`,
-  `endedAt`) of their own reservation, with `verify` also closing `outcome` and
-  `endedAt` on terminal verdicts (`rejected`, `reported`, `failed`).
+- **Local route decision history (`orcacompass history`).** Enabled by default
+  to help improve the performance of the dedicated
+  [Compass Companion](https://github.com/manomilano/compass-companion) plugin;
+  `orcacompass history disable` turns recording off while keeping earlier
+  records, and `orcacompass history enable` turns it back on. When enabled,
+  every live `route` call (`ok`, `decide` or `none`, never `--dry-run`) appends
+  one sanitized decision record to `history.json` in the cache folder: what was
+  requested, what won, how it was chosen (`automatic`, `preferred` or `use`),
+  the quota snapshot at that moment, reasons, warnings, alternatives, skipped
+  routes and the reservation id. `verify` and `release` update only the
+  lifecycle facts (`dispatchId`, `launch`, `outcome`, `endedAt`) of their own
+  reservation, with `verify` also closing `outcome` and `endedAt` from the
+  settled reservation state on terminal verdicts (`rejected`, `reported`,
+  `failed`).
 - **Bounded, self-cleaning storage.** By default `history.json` keeps at most
-  50 records and nothing older than 30 days (`history.maxRecords` and
+  50 records and nothing older than 7 days (`history.maxRecords` and
   `history.maxDays` in the config). Dropped and expired records are removed
   from disk on every write (including `history clear --before`) and whenever
   `history` is read, even with recording off. `orcacompass history [--limit <n>]

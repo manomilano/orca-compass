@@ -38,7 +38,7 @@ export const DEFAULT_CONFIG: Config = {
   banModels: [],
   lastResortAgents: ['opencode'],
   update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24, minReleaseAgeHours: 72 },
-  history: { enabled: false, maxRecords: 50, maxDays: 30 },
+  history: { enabled: true, maxRecords: 50, maxDays: 7 },
 };
 
 /** The shortest interval between two update checks: the npm registry is asked at most once a day. */
@@ -420,10 +420,10 @@ export function setUpdateMode(raw: Obj, mode: UpdateMode): void {
   raw.update = isObj(raw.update) ? { ...raw.update, mode } : { mode };
 }
 
-/** Turns `history.enabled` on, or off by removing `enabled` (and `history` when no other keys remain). */
+/** Turns `history.enabled` off in config, or back on by removing `enabled` (on is the default) and `history` when no other keys remain. */
 export function setHistoryEnabled(raw: Obj, enabled: boolean): void {
   const section = isObj(raw.history) ? { ...raw.history } : {};
-  if (enabled) section.enabled = true;
+  if (!enabled) section.enabled = false;
   else delete section.enabled;
   if (Object.keys(section).length > 0) raw.history = section;
   else delete raw.history;

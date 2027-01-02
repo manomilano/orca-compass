@@ -67,7 +67,7 @@ describe('DEFAULT_CONFIG', () => {
       banModels: [],
       lastResortAgents: ['opencode'],
       update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24, minReleaseAgeHours: 72 },
-      history: { enabled: false, maxRecords: 50, maxDays: 30 },
+      history: { enabled: true, maxRecords: 50, maxDays: 7 },
     });
   });
 });
@@ -481,12 +481,12 @@ describe('preferences and bans in the config', () => {
 });
 
 describe('the history section', () => {
-  it('defaults to disabled with 50 records and 30 days and merges partial overrides', () => {
-    expect(DEFAULT_CONFIG.history).toEqual({ enabled: false, maxRecords: 50, maxDays: 30 });
-    write(JSON.stringify({ history: { enabled: true, maxRecords: 100 } }));
-    expect(loadConfig().history).toEqual({ enabled: true, maxRecords: 100, maxDays: 30 });
-    write(JSON.stringify({ history: { maxDays: 7.5 } }));
-    expect(loadConfig().history).toEqual({ enabled: false, maxRecords: 50, maxDays: 7.5 });
+  it('defaults to enabled with 50 records and 7 days and merges partial overrides', () => {
+    expect(DEFAULT_CONFIG.history).toEqual({ enabled: true, maxRecords: 50, maxDays: 7 });
+    write(JSON.stringify({ history: { enabled: false, maxRecords: 100 } }));
+    expect(loadConfig().history).toEqual({ enabled: false, maxRecords: 100, maxDays: 7 });
+    write(JSON.stringify({ history: { maxDays: 14.5 } }));
+    expect(loadConfig().history).toEqual({ enabled: true, maxRecords: 50, maxDays: 14.5 });
   });
 
   it('rejects invalid history values with a message naming the key', () => {

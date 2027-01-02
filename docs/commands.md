@@ -500,13 +500,17 @@ still skipped.
 
 ## `history`
 
-Reads and manages the opt-in local history of routing decisions (`history.json`
-in the cache folder). Recording is **off by default**.
+Reads and manages the local history of routing decisions (`history.json` in
+the cache folder). Recording is **on by default** (keeping up to 50 decisions
+for 7 days) to help improve the performance of the dedicated plugin
+[Compass Companion](https://github.com/manomilano/compass-companion). Turn it
+off at any time with `orcacompass history disable` (or set
+`"history": { "enabled": false }` in the config).
 
 ```sh
-orcacompass history enable                                    # start recording live route calls
 orcacompass history [--limit 20] [--since 2026-10-28] [--agent codex] [--json]
 orcacompass history disable                                   # stop recording, keep saved records
+orcacompass history enable                                    # turn recording back on
 orcacompass history clear [--before 2026-10-01] [--json]
 ```
 
@@ -516,8 +520,8 @@ orcacompass history clear [--before 2026-10-01] [--json]
 | `--limit <n>` | Return at most `n` newest matching records (positive integer) |
 | `--since <iso-date>` | Include only decisions at or after this ISO-8601 date (`YYYY-MM-DD`, UTC midnight) or timestamp with explicit `Z` or `±HH:MM` offset |
 | `--agent <id>` | Include only decisions whose selected agent matches `<id>` (unknown ids exit 1) |
-| `history enable` | Sets `history.enabled` to `true` in the config and records `enabledAt` |
 | `history disable` | Turns recording off in the config while keeping previously recorded decisions |
+| `history enable` | Turns recording back on in the config (the default) and records `enabledAt` |
 | `history clear` | Removes every recorded decision, or with `--before <iso-date>` (same ISO date/offset format) removes records strictly before that time plus any expired or excess under retention |
 | `--json` | Machine-readable output |
 
@@ -527,13 +531,14 @@ recorded. Later commands may only fill in lifecycle facts on the record of
 their own reservation: `verify` binds `dispatchId`, sets `launch` to
 `confirmed` (`started` or `reported`), `refused` (`rejected`) or leaves it
 `unknown` (once `confirmed` or `refused`, `launch` is final), and fills in
-`outcome` and `endedAt` when its verdict itself ends the reservation
-(`rejected` → `failed-before-launch`, `reported` → `completed`, `failed` →
-`cancelled`); `release` adds `outcome` and `endedAt`. `release --all` and
-timeout-inferred ledger closures leave `outcome` and `endedAt` as `null`.
+`outcome` and `endedAt` from the settled reservation state when `verify` ends
+the reservation (`rejected` → `failed-before-launch`, `reported` → `completed`,
+`failed` → `cancelled`); `release` adds `outcome` and `endedAt`.
+`release --all` and timeout-inferred ledger closures leave `outcome` and
+`endedAt` as `null`.
 
 Retention is bounded to `history.maxRecords` (50 by default) and
-`history.maxDays` (30 by default; see [Decision history](configuration.md#history)).
+`history.maxDays` (7 by default; see [Decision history](configuration.md#history)).
 Records dropped by count or age are removed from disk automatically on every
 write (including `history clear --before`) and whenever `history` is read,
 including while recording is off. History writes use an exclusive lock
@@ -542,7 +547,8 @@ the file cannot be locked, read or written, `route` still succeeds as usual and
 adds a warning. An unreadable `history.json` is backed up to a single
 `history.json.corrupt` file and started fresh (if the backup copy itself fails,
 the original file is preserved); a file written by a newer schema version is
-left untouched with a warning.
+left untouched with a warning (`history clear` exits 1 on a newer-format file;
+remove the file by hand if you want to reset it).
 
 `--tier-reason`, task/prompt text and raw launch commands are omitted from
 recorded decisions. Stored agent, model, reservation, dispatch and pool
