@@ -42,6 +42,7 @@ describe('routing reserves capacity', () => {
     });
     expect(stored()).toEqual([{
       id: d.reservation!.id, state: 'pending', agent: 'claude', model: 'claude-sonnet-5-5', tier: 'standard', effort: 'medium',
+      routeEffort: 'medium', needs: { coding: 'low', agentic: 'low', reasoning: 'low' },
       scope: 'default', pools: ['session', 'weekly', 'monthly'], createdAt: NOW, snapshotAt: NOW,
     }]);
     // The next route sees it: reported stays 50, 1.5 pp is reserved, and its own buffer comes on top.

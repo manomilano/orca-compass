@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { allocateRoute, bindDispatch, clearReservations, endWorker, markRunning, type LifecycleChange } from './routing/allocate.js';
+import { bindDispatch, clearReservations, endWorker, markRunning, routeAndReserve, type LifecycleChange } from './routing/allocate.js';
 import {
-  clearHistory, HISTORY_FILE, markHistoryDisabled, markHistoryEnabled, readAndPruneHistory, recordDecision, recordReleaseLifecycle, recordVerifyLifecycle,
-  type HistoryLaunchState, type HistoryLockTiming, type HistoryOutcome, type HistoryRecord,
+  clearHistory, HISTORY_FILE, markHistoryDisabled, markHistoryEnabled, readAndPruneHistory, recordWorkerHistory,
+  type HistoryInput, type HistoryLockTiming, type HistoryRecord,
 } from './routing/history.js';
 import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, isLive, pointsText, poolKey, quotaless, scopeOf, type Reservation } from './routing/quota.js';
 import { LedgerError, type ReleaseOutcome } from './routing/reservations.js';
@@ -304,11 +304,8 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   // Deciding and reserving are one atomic step: the route is revalidated on the ledger under its lock. A route
   // whose quota cannot be reserved is not printed at all (fail closed); --dry-run is the explicit unreserved path.
   let d: Decision;
-  let selection: ReturnType<typeof allocateRoute>['selection'];
   try {
-    const allocated = allocateRoute(req, env, config, dir, { dryRun, ...(gathered.workers ? { workers: gathered.workers } : {}) });
-    d = allocated.decision;
-    selection = allocated.selection;
+    d = routeAndReserve(req, env, config, dir, { dryRun, ...(gathered.workers ? { workers: gathered.workers } : {}) });
   } catch (e) {
     if (e instanceof LedgerError) {
       throw new Error(`quota could not be reserved (${e.message}): nothing was routed. Fix ${dir}, or route with --dry-run for an unreserved decision`);
@@ -321,10 +318,6 @@ async function routeCommand(args: string[], io: IO, deps: MainDeps): Promise<num
   if (gathered.ledgerRecovered && !d.warnings.includes(gathered.ledgerRecovered)) d.warnings.push(gathered.ledgerRecovered);
   const behind = evidenceBehindWarning(env.evidenceGeneratedAt, deps);
   if (behind) d.warnings.push(behind);
-  if (config.history.enabled && !dryRun) {
-    const recorded = recordDecision(req, d, selection, env.now, config.history, dir, deps.history);
-    if (recorded.warning) d.warnings.push(recorded.warning);
-  }
   // Claimed before the output that carries it. A dry run only looks and uses nothing up, and so does a route
   // that launches nothing (`decide`, `none`): the Skill passes a notice on after it has launched a worker.
   const notice = updateNotice(config, deps, !dryRun && d.status === 'ok', v.skill);
@@ -429,26 +422,24 @@ async function verifyCommand(args: string[], io: IO, deps: MainDeps): Promise<nu
   // The worker's reservation follows the verdict: confirmed running, ended, or released because nothing launched.
   const dir = deps.cacheDir ?? cacheDir();
   const reservation = settleReservation(verdict, v.reservation, clock(), dir);
-  if (reservation.record && !reservation.error) {
-    const launch: HistoryLaunchState =
-      verdict.status === 'started' || verdict.status === 'reported' ? 'confirmed'
-      : verdict.status === 'rejected' ? 'refused'
-      : 'unknown';
-    const terminalOutcome: HistoryOutcome | undefined =
-      reservation.record.state === 'failed_before_launch' ? 'failed-before-launch'
-      : reservation.record.state === 'completed' ? 'completed'
-      : reservation.record.state === 'cancelled_after_consumption' ? 'cancelled'
-      : undefined;
-    const historyUpdate = recordVerifyLifecycle(
-      {
-        reservationId: reservation.record.id,
-        dispatchId: verdict.dispatchId,
-        launch,
-        ...(terminalOutcome !== undefined ? { outcome: terminalOutcome, endedAt: reservation.record.endedAt ?? clock() } : {}),
-      },
-      clock(), config.history, dir, deps.history,
-    );
-    if (historyUpdate.warning) io.err(`warning: ${historyUpdate.warning}`);
+  if (config.history.enabled && !reservation.error && verdict.status !== 'rejected') {
+    const entry: HistoryInput | undefined = reservation.record
+      ? {
+          dispatchId: verdict.dispatchId,
+          agent: reservation.record.agent,
+          model: reservation.record.model,
+          effort: reservation.record.routeEffort !== undefined ? reservation.record.routeEffort : reservation.record.effort,
+          at: reservation.record.createdAt,
+          needs: reservation.record.needs ?? null,
+          demand: reservation.record.demand ?? null,
+        }
+      : verdict.agent && verdict.model
+        ? { dispatchId: verdict.dispatchId, agent: verdict.agent, model: verdict.model, effort: null, at: clock(), needs: null, demand: null }
+        : undefined;
+    if (entry) {
+      const recorded = recordWorkerHistory(entry, clock(), config.history, dir, deps.history);
+      if (recorded.warning) io.err(`warning: ${recorded.warning}`);
+    }
   }
   const next = verifyNext(verdict, skipHours);
   if (v.json) {
@@ -517,29 +508,30 @@ async function releaseCommand(args: string[], io: IO, deps: MainDeps): Promise<n
   const change = endWorker({ reservationId: v.reservation, dispatchId: v.dispatch }, outcome, now, dir);
   // A reservation belongs to one worker: never end it for another Dispatch.
   if (change.conflict) throw new Error(conflictText(change.conflict, v.dispatch!));
-  let retention: Config['history'] | undefined;
-  try {
-    retention = loadConfig().history;
-  } catch (e) {
-    if (existsSync(join(dir, HISTORY_FILE))) {
-      io.err(`warning: the decision history was not updated because the config could not be loaded: ${(e as Error).message}`);
+  if (change.reservation && change.reservation.state !== 'failed_before_launch') {
+    const dispatchId = change.reservation.dispatchId ?? v.dispatch;
+    if (dispatchId) {
+      let retention: Config['history'] | undefined;
+      try {
+        retention = loadConfig().history;
+      } catch (e) {
+        if (existsSync(join(dir, HISTORY_FILE))) {
+          io.err(`warning: the decision history was not updated because the config could not be loaded: ${(e as Error).message}`);
+        }
+      }
+      if (retention?.enabled) {
+        const recorded = recordWorkerHistory({
+          dispatchId,
+          agent: change.reservation.agent,
+          model: change.reservation.model,
+          effort: change.reservation.routeEffort !== undefined ? change.reservation.routeEffort : change.reservation.effort,
+          at: change.reservation.createdAt,
+          needs: change.reservation.needs ?? null,
+          demand: change.reservation.demand ?? null,
+        }, now, retention, dir, deps.history);
+        if (recorded.warning) io.err(`warning: ${recorded.warning}`);
+      }
     }
-  }
-  if (retention !== undefined) {
-    const matchedLedger = change.reservation !== undefined;
-    const historyTarget = matchedLedger
-      ? { reservationId: change.reservation!.id, dispatchId: change.reservation!.dispatchId ?? v.dispatch }
-      : { reservationId: v.reservation, dispatchId: v.dispatch };
-    const historyOutcome: HistoryOutcome =
-      change.reservation?.state === 'failed_before_launch' ? 'failed-before-launch'
-      : change.reservation?.state === 'cancelled_after_consumption' ? 'cancelled'
-      : change.reservation?.state === 'completed' ? 'completed'
-      : outcome;
-    const historyUpdate = recordReleaseLifecycle(
-      { ...historyTarget, outcome: historyOutcome, endedAt: change.reservation?.endedAt ?? now, matchedLedger },
-      now, retention, dir, deps.history,
-    );
-    if (historyUpdate.warning) io.err(`warning: ${historyUpdate.warning}`);
   }
   const settled: Settled = { record: change.reservation, from: change.from };
   if (v.json) io.out(JSON.stringify({ reservation: change.reservation ?? null }, null, 2));
@@ -685,18 +677,8 @@ function parseLimit(raw: string): number {
 
 const isoSecond = (ms: number): string => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-function historyRequestCell(r: HistoryRecord): string {
-  const base = r.request.tier ?? `c=${r.request.needs!.coding},a=${r.request.needs!.agentic},r=${r.request.needs!.reasoning}`;
-  const parts = [
-    ...(r.request.demand ? [r.request.demand] : []),
-    ...(r.request.effort ? [`effort=${r.request.effort}`] : []),
-  ];
-  return parts.length > 0 ? `${base} (${parts.join(', ')})` : base;
-}
-
-function historyRouteCell(r: HistoryRecord): string {
-  if (r.result.status !== 'ok' || !r.result.agent || !r.result.model) return '-';
-  return `${r.result.agent} · ${r.result.model}${r.result.effort ? ` · ${r.result.effort}` : ''}`;
+function historyNeedsCell(r: HistoryRecord): string {
+  return r.needs ? `c=${r.needs.coding},a=${r.needs.agentic},r=${r.needs.reasoning}` : '-';
 }
 
 function historyStateLine(enabled: boolean, enabledAt: number | null, retention: { maxRecords: number; maxDays: number }): string {
@@ -790,7 +772,7 @@ async function historyCommand(args: string[], io: IO, deps: MainDeps): Promise<n
   const newest = [...store.records].reverse();
   const matched = newest.filter((r) => {
     if (sinceMs !== undefined && r.at < sinceMs) return false;
-    if (filterAgent !== undefined && r.result.agent !== filterAgent) return false;
+    if (filterAgent !== undefined && r.agent !== filterAgent) return false;
     return true;
   });
   const truncated = limit !== undefined && matched.length > limit;
@@ -816,15 +798,15 @@ async function historyCommand(args: string[], io: IO, deps: MainDeps): Promise<n
     return 0;
   }
   const rows = [
-    ['time', 'request', 'status', 'route', 'how', 'launch', 'outcome'],
+    ['time', 'dispatch', 'agent', 'model', 'effort', 'needs', 'demand'],
     ...records.map((r) => [
       isoSecond(r.at),
-      historyRequestCell(r),
-      r.result.status,
-      historyRouteCell(r),
-      r.result.selection ?? '-',
-      r.launch ?? '-',
-      r.outcome ?? '-',
+      r.dispatchId,
+      r.agent,
+      r.model,
+      r.effort ?? '-',
+      historyNeedsCell(r),
+      r.demand ?? '-',
     ]),
   ];
   const widths = rows[0].map((_, i) => Math.max(...rows.map((row) => row[i].length)));

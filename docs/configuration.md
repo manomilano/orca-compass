@@ -40,7 +40,7 @@ reservations and refusals as well as the cached metadata:
 | --- | --- |
 | `evidence-snapshot.json`, `evidence-check.json` | Cached evidence and manifest check time |
 | `reservations.json` | The reservation ledger: one record per allocated worker with its lifecycle state, and the last valid usage snapshot per provider (quota identities are hashes; no account id is stored). Changed under `reservations.lock` and replaced whole, so concurrent commands cannot corrupt it |
-| `history.json`, `history.lock` | Local routing decision history (on by default to help improve the performance of the dedicated [Compass Companion](https://github.com/manomilano/compass-companion) plugin; turn off with `history disable`), written by live `route` calls and updated with lifecycle facts by `verify` and `release`. Pruned automatically to `history.maxRecords` (50) and `history.maxDays` (7); an unreadable file is copied to `history.json.corrupt` and reset |
+| `history.json`, `history.lock` | Lean local history of launched workers (`dispatchId`, `agent`, `model`, `effort`, `at`, `needs`, `demand` — no free text or quota blobs). On by default to help improve the performance of the dedicated [Compass Companion](https://github.com/manomilano/compass-companion) plugin (turn off with `history disable`), written once per launched worker at `verify` (with a fallback on `release`) and pruned automatically to `history.maxRecords` (50) and `history.maxDays` (7); an unreadable file is copied to `history.json.corrupt` and reset |
 | `placements.json` | The placement table: every model's tiers with the numbers behind them, built from every source; reused for `placementsTtlHours` |
 | `cursor-models.json`, `grok-models.json`, `antigravity-models.json`, `opencode-models.json` | Last good model listing per agent, used only when the live command fails |
 | `rejected-models.json` | Models agents refused at launch, written by `verify` |
@@ -215,7 +215,7 @@ the spelling `xhigh` (the `--effort` flag also accepts `extra-high`).
 
 | Key | Default | Purpose | Written by |
 | --- | --- | --- | --- |
-| `history.enabled` | `true` | On by default to help improve the performance of the dedicated [Compass Companion](https://github.com/manomilano/compass-companion) plugin: when `true`, every live `route` call appends one sanitized decision record to `history.json` in the cache folder (`--dry-run` is never recorded). Set to `false` or run `orcacompass history disable` to opt out | `history disable`, `history enable` |
+| `history.enabled` | `true` | On by default to help improve the performance of the dedicated [Compass Companion](https://github.com/manomilano/compass-companion) plugin: when `true`, each launched worker appends one lean record (`dispatchId`, `agent`, `model`, `effort`, `at`, `needs`, `demand`) to `history.json` at `verify` (or `release` if `verify` was skipped). Set to `false` or run `orcacompass history disable` to opt out | `history disable`, `history enable` |
 | `history.maxRecords` | `50` | Maximum number of records kept on disk (positive integer). Older records past the limit are removed from disk on write and read | by hand |
 | `history.maxDays` | `7` | Maximum age of kept records in days (positive number; one week by default). Records older than this self-clean on write and whenever `history` is read, even while recording is off | by hand |
 

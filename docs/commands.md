@@ -500,8 +500,8 @@ still skipped.
 
 ## `history`
 
-Reads and manages the local history of routing decisions (`history.json` in
-the cache folder). Recording is **on by default** (keeping up to 50 decisions
+Reads and manages the lean local history of launched workers (`history.json`
+in the cache folder). Recording is **on by default** (keeping up to 50 workers
 for 7 days) to help improve the performance of the dedicated plugin
 [Compass Companion](https://github.com/manomilano/compass-companion). Turn it
 off at any time with `orcacompass history disable` (or set
@@ -516,46 +516,40 @@ orcacompass history clear [--before 2026-10-01] [--json]
 
 | Form / Flag | Meaning |
 | --- | --- |
-| `history` | Lists recorded decisions, newest first, as a short table (or full records with `--json`) |
+| `history` | Lists recorded workers, newest first, as a short table (or full records with `--json`) |
 | `--limit <n>` | Return at most `n` newest matching records (positive integer) |
-| `--since <iso-date>` | Include only decisions at or after this ISO-8601 date (`YYYY-MM-DD`, UTC midnight) or timestamp with explicit `Z` or `±HH:MM` offset |
-| `--agent <id>` | Include only decisions whose selected agent matches `<id>` (unknown ids exit 1) |
-| `history disable` | Turns recording off in the config while keeping previously recorded decisions |
+| `--since <iso-date>` | Include only records at or after this ISO-8601 date (`YYYY-MM-DD`, UTC midnight) or timestamp with explicit `Z` or `±HH:MM` offset |
+| `--agent <id>` | Include only records whose `agent` matches `<id>` (unknown ids exit 1) |
+| `history disable` | Turns recording off in the config while keeping previously recorded entries |
 | `history enable` | Turns recording back on in the config (the default) and records `enabledAt` |
-| `history clear` | Removes every recorded decision, or with `--before <iso-date>` (same ISO date/offset format) removes records strictly before that time plus any expired or excess under retention |
+| `history clear` | Removes every recorded entry, or with `--before <iso-date>` (same ISO date/offset format) removes records strictly before that time plus any expired or excess under retention |
 | `--json` | Machine-readable output |
 
-When recording is on, every live `route` call appends one immutable record,
-whatever its status (`ok`, `decide` or `none`). `route --dry-run` is never
-recorded. Later commands may only fill in lifecycle facts on the record of
-their own reservation: `verify` binds `dispatchId`, sets `launch` to
-`confirmed` (`started` or `reported`), `refused` (`rejected`) or leaves it
-`unknown` (once `confirmed` or `refused`, `launch` is final), and fills in
-`outcome` and `endedAt` from the settled reservation state when `verify` ends
-the reservation (`rejected` → `failed-before-launch`, `reported` → `completed`,
-`failed` → `cancelled`); `release` adds `outcome` and `endedAt`.
-`release --all` and timeout-inferred ledger closures leave `outcome` and
-`endedAt` as `null`.
+When recording is on, each launched worker is written **once** when `verify`
+binds its `dispatchId` (with a fallback on `release` when `verify` was skipped
+and a reservation + `dispatchId` matched). Records are deduplicated by
+`dispatchId` and never updated in place. `route --dry-run`, `decide` / `none`
+results, unlaunched routes, and `rejected` / `failed-before-launch` launches
+are not recorded.
 
 Retention is bounded to `history.maxRecords` (50 by default) and
 `history.maxDays` (7 by default; see [Decision history](configuration.md#history)).
 Records dropped by count or age are removed from disk automatically on every
 write (including `history clear --before`) and whenever `history` is read,
-including while recording is off. History writes use an exclusive lock
-(`history.lock`) with a 2-second bounded wait and atomic file replacement: if
-the file cannot be locked, read or written, `route` still succeeds as usual and
-adds a warning. An unreadable `history.json` is backed up to a single
-`history.json.corrupt` file and started fresh (if the backup copy itself fails,
-the original file is preserved); a file written by a newer schema version is
-left untouched with a warning (`history clear` exits 1 on a newer-format file;
-remove the file by hand if you want to reset it).
+including while recording is off. Writes use an exclusive lock
+(`history.lock`) with a 2-second bounded wait and fenced atomic file
+replacement: if the file cannot be locked, read or written, `verify` and
+`release` still succeed as usual and print a warning. An unreadable
+`history.json` is backed up to a single `history.json.corrupt` file and started
+fresh (if the backup copy itself fails, the original file is preserved); a file
+written by a newer schema version is left untouched with a warning
+(`history clear` exits 1 on a newer-format file; remove the file by hand if you
+want to reset it).
 
-`--tier-reason`, task/prompt text and raw launch commands are omitted from
-recorded decisions. Stored agent, model, reservation, dispatch and pool
-identifiers are validated against safe allowlists, and copied reasons,
-warnings, alternatives, skipped reasons and opaque external diagnostics are
-sanitized to redact absolute paths, emails, tokens, credentials, environment
-assignments and prompt flags before writing.
+Each record holds only seven structured fields (`dispatchId`, `agent`, `model`,
+`effort`, `at`, `needs`, `demand`) validated against strict allowlists: no free
+text, no `--tier-reason`, no task or prompt text, no raw commands, no quota
+snapshots, no paths, no emails and no credentials are ever stored.
 
 `history --json` returns:
 
@@ -567,7 +561,7 @@ assignments and prompt flags before writing.
 | `total` | Total matching records before `--limit` |
 | `truncated` | `true` when `--limit` cut the returned list |
 | `warning` | Optional: present when the history file could not be read, pruned or parsed (for example, a newer schema version or a recovered corrupt file) |
-| `records` | Matching decision records, newest first: `id`, `at`, `request`, `result` (`status`, `agent`, `model`, `effort`, `costTier`, `confidence`, `selection`: `automatic`, `preferred`, `use` or `null`), `quota` (buckets with `pool`, `window`, `windowMinutes`, `reported`, `reserved`, `buffer`, `prospective`, `elapsed`, `score`, `binding`), `reasons`, `warnings`, `alternatives`, `skipped`, `reservationId`, `dispatchId`, `launch`, `outcome`, `endedAt` |
+| `records` | Matching worker records, newest first: `dispatchId`, `agent`, `model`, `effort`, `at` (epoch ms), `needs` (`{ coding, agentic, reasoning }` or `null`), `demand` (`low`/`mid`/`high`/`top` or `null`) |
 
 `history enable --json` and `history disable --json` return
 `{ configPath, enabled, enabledAt, retention }`. `history clear --json` returns
