@@ -199,6 +199,9 @@ export function routeAndReserve(
         ...(known && u.account !== undefined ? { account: u.account } : {}),
         ...(known && u.plan !== undefined ? { plan: u.plan } : {}),
         ...reserve,
+        routeEffort: decision.route?.effort ?? decision.effort?.resolved ?? null,
+        needs: { ...decision.needs },
+        ...(req.demand !== undefined ? { demand: req.demand } : {}),
         createdAt: env.now,
       };
       ledger.reservations.push(reservation);
@@ -225,6 +228,16 @@ export interface LifecycleChange {
 
 function change(dir: string, q: ReservationQuery, apply: (r: Reservation, ledger: Ledger) => Reservation): LifecycleChange {
   return withLedger(dir, (ledger) => {
+    if (q.reservationId && q.dispatchId) {
+      const byId = ledger.reservations.find((r) => r.id === q.reservationId);
+      if (byId?.dispatchId && byId.dispatchId !== q.dispatchId) {
+        return { conflict: { reservationId: byId.id, boundTo: byId.dispatchId } };
+      }
+      const byDispatch = ledger.reservations.find((r) => r.dispatchId === q.dispatchId);
+      if (byDispatch && byDispatch.id !== q.reservationId) {
+        return { conflict: { reservationId: q.reservationId, boundTo: byId?.dispatchId ?? `none (${q.dispatchId} belongs to ${byDispatch.id})` } };
+      }
+    }
     const found = findReservation(ledger.reservations, q);
     if (!found) return {};
     // A reservation belongs to one worker: it is never moved silently to another Dispatch.

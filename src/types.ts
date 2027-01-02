@@ -414,6 +414,17 @@ export interface Config {
   allowNoQuotaAgents: boolean;
   /** Whether OrcaCompass looks for newer releases and tells the user about them. */
   update: UpdateConfig;
+  /** Local history of launched worker routes. */
+  history: HistoryConfig;
+}
+
+export interface HistoryConfig {
+  /** On by default (opt out via `history disable`): records each launched worker once at `verify`. */
+  enabled: boolean;
+  /** Keep at most this many records on disk, pruned on write and read. */
+  maxRecords: number;
+  /** Drop records older than this many days, pruned on write and read. */
+  maxDays: number;
 }
 
 /** `notify` checks and tells; `auto` allows an eligible, explicitly authorized install; `off` neither checks nor tells. */

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+- **Local worker route history (`orcacompass history`).** Enabled by default
+  to help improve the performance of the dedicated
+  [Compass Companion](https://github.com/manomilano/compass-companion) plugin;
+  `orcacompass history disable` turns recording off while keeping earlier
+  records, and `orcacompass history enable` turns it back on. Each launched
+  worker appends one immutable, lean record to `history.json` at `verify` (with
+  a fallback on `release` if `verify` was skipped, deduplicated by
+  `dispatchId`): `dispatchId`, `agent`, `model`, `effort`, `at`, `needs` and
+  `demand`. Dry runs, `decide`/`none` results, unlaunched routes and refused
+  launches are not recorded.
+- **Bounded, self-cleaning storage.** By default `history.json` keeps at most
+  50 records and nothing older than 7 days (`history.maxRecords` and
+  `history.maxDays` in the config). Dropped and expired records are removed
+  from disk on every write (including `history clear --before`) and whenever
+  `history` is read, even with recording off. `orcacompass history [--limit <n>]
+  [--since <iso-date>] [--agent <id>] [--json]` lists records newest first,
+  and `orcacompass history clear [--before <iso-date>] [--json]` removes them
+  on demand.
+- **Safe under parallel writers and strictly structured.** Writes use an
+  exclusive lock (`history.lock`, 2-second bounded wait, stale-lock takeover)
+  and fenced atomic temp-file renames; a failed or timed-out history write
+  warns without failing `verify` or `release`, an unreadable file is backed up
+  to `history.json.corrupt` before reset, and newer schema versions are left
+  untouched with a warning. Only validated structured identifiers and
+  `needs`/`demand` levels are stored — no free text, `--tier-reason`, prompts,
+  quota blobs, paths or credentials ever enter `history.json`.
+
 ## 0.3.3
 
 - **A new 5-hour window no longer pushes an agent down the list.** OrcaCompass

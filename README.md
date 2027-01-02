@@ -147,6 +147,8 @@ orcacompass route --tier daily --json     # a route for an everyday job
 orcacompass route --tier advanced --agent claude --agent codex --demand high
 orcacompass route --tier frontier --dry-run --json        # look without reserving quota
 orcacompass release --dispatch <dispatchId>               # a worker finished: end its reservation
+orcacompass history                                       # review recent routing decisions (on by default, 7 days / 50 records)
+orcacompass history disable                               # stop recording local route decision history
 ```
 
 With the Skill installed, the orchestrator does this for you: it rates each

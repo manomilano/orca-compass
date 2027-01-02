@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 import { bindDispatch, clearReservations, endWorker, markRunning, routeAndReserve, type LifecycleChange } from './routing/allocate.js';
+import {
+  clearHistory, HISTORY_FILE, markHistoryDisabled, markHistoryEnabled, readAndPruneHistory, recordWorkerHistory,
+  type HistoryInput, type HistoryLockTiming, type HistoryRecord,
+} from './routing/history.js';
 import { bucketText, buildQuotaView, bufferFor, countsOn, displayPool, drawsOn, isLive, pointsText, poolKey, quotaless, scopeOf, type Reservation } from './routing/quota.js';
 import { LedgerError, type ReleaseOutcome } from './routing/reservations.js';
 import { cacheDir } from './paths.js';
@@ -19,7 +23,7 @@ import { parseNeeds } from './routing/needs.js';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
-  applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setAllowNoQuotaAgents, setBans, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
+  applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setAllowNoQuotaAgents, setBans, setHistoryEnabled, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
 } from './config.js';
 import { parseDemand, parseEffort } from './routing/effort.js';
 import { activeRejections, splitRejections, unblockCommand, type RejectionFilter } from './routing/rejection.js';
@@ -57,6 +61,8 @@ export type MainDeps = GatherDeps & {
   install?: InstallDeps;
   /** The update check runs with these; tests replace them. */
   update?: UpdateDeps;
+  /** Lock timing for decision history writes and reads; tests replace it. */
+  history?: HistoryLockTiming;
 };
 
 export interface UpdateDeps {
@@ -104,6 +110,11 @@ commands:
   rejected [--json]                    models agents refused at launch (skipped for a while)
   rejected --clear [--agent <id>] [--model <id>] [--json]
                                        forget them all, or only that agent's, that model's
+  history [--limit <n>] [--since <iso-date>] [--agent <id>] [--json]
+                                       recorded routing decisions (on by default: 7 days, 50 records; disable with history disable)
+  history enable | disable [--json]    turn decision recording on or off
+  history clear [--before <iso-date>] [--json]
+                                       remove recorded decisions
   status [--json]
   ranking [--axis <coding|agentic|reasoning>] [--json]
                                        model profiles, strongest first
@@ -144,7 +155,7 @@ function readConfig(io: IO): Config {
 /** Commands after which no update check starts: the installer's own, help, the version, and the check itself. */
 const NO_CHECK_AFTER = new Set(['install', 'update', 'uninstall', 'help', '--help', '-h', 'version', '--version', '-v', BACKGROUND_COMMAND]);
 const COMMANDS = new Set([
-  'route', 'verify', 'release', 'rejected', 'status', 'ranking', 'tiers', 'agents', 'prefer', 'ban', 'unban', 'refresh', 'setup', 'update-mode', 'no-quota',
+  'route', 'verify', 'release', 'rejected', 'history', 'status', 'ranking', 'tiers', 'agents', 'prefer', 'ban', 'unban', 'refresh', 'setup', 'update-mode', 'no-quota',
 ]);
 
 /** Runs one command and returns the exit code: 0 answered, 1 usage error, 2 config error. */
@@ -178,6 +189,7 @@ async function runMain(argv: string[], io: IO, deps: MainDeps): Promise<number> 
     if (command === 'verify') return await verifyCommand(rest, io, deps);
     if (command === 'release') return await releaseCommand(rest, io, deps);
     if (command === 'rejected') return await rejectedCommand(rest, io, deps);
+    if (command === 'history') return await historyCommand(rest, io, deps);
     if (command === 'status') return await statusCommand(rest, io, deps);
     if (command === 'ranking') return await rankingCommand(rest, io, deps);
     if (command === 'tiers') return await tiersCommand(rest, io, deps);
@@ -408,7 +420,27 @@ async function verifyCommand(args: string[], io: IO, deps: MainDeps): Promise<nu
     skipHours = config.rejectionTtlHours;
   }
   // The worker's reservation follows the verdict: confirmed running, ended, or released because nothing launched.
-  const reservation = settleReservation(verdict, v.reservation, clock(), deps.cacheDir ?? cacheDir());
+  const dir = deps.cacheDir ?? cacheDir();
+  const reservation = settleReservation(verdict, v.reservation, clock(), dir);
+  if (config.history.enabled && !reservation.error && verdict.status !== 'rejected') {
+    const entry: HistoryInput | undefined = reservation.record
+      ? {
+          dispatchId: verdict.dispatchId,
+          agent: reservation.record.agent,
+          model: reservation.record.model,
+          effort: reservation.record.routeEffort !== undefined ? reservation.record.routeEffort : reservation.record.effort,
+          at: reservation.record.createdAt,
+          needs: reservation.record.needs ?? null,
+          demand: reservation.record.demand ?? null,
+        }
+      : verdict.agent && verdict.model
+        ? { dispatchId: verdict.dispatchId, agent: verdict.agent, model: verdict.model, effort: null, at: clock(), needs: null, demand: null }
+        : undefined;
+    if (entry) {
+      const recorded = recordWorkerHistory(entry, clock(), config.history, dir, deps.history);
+      if (recorded.warning) io.err(`warning: ${recorded.warning}`);
+    }
+  }
   const next = verifyNext(verdict, skipHours);
   if (v.json) {
     io.out(JSON.stringify({
@@ -472,10 +504,35 @@ async function releaseCommand(args: string[], io: IO, deps: MainDeps): Promise<n
   if (!v.reservation && !v.dispatch) throw new UsageError('--reservation <id> or --dispatch <id> is required (or --all)');
   const outcome = (v.outcome ?? 'completed') as ReleaseOutcome;
   if (!OUTCOMES.includes(outcome)) throw new UsageError(`unknown outcome "${v.outcome}" (expected ${OUTCOMES.join(', ')})`);
-  const now = (deps.clock ?? Date.now)();
+  const now = (deps.clock ?? (() => deps.now ?? Date.now()))();
   const change = endWorker({ reservationId: v.reservation, dispatchId: v.dispatch }, outcome, now, dir);
   // A reservation belongs to one worker: never end it for another Dispatch.
   if (change.conflict) throw new Error(conflictText(change.conflict, v.dispatch!));
+  if (change.reservation && change.reservation.state !== 'failed_before_launch') {
+    const dispatchId = change.reservation.dispatchId ?? v.dispatch;
+    if (dispatchId) {
+      let retention: Config['history'] | undefined;
+      try {
+        retention = loadConfig().history;
+      } catch (e) {
+        if (existsSync(join(dir, HISTORY_FILE))) {
+          io.err(`warning: the decision history was not updated because the config could not be loaded: ${(e as Error).message}`);
+        }
+      }
+      if (retention?.enabled) {
+        const recorded = recordWorkerHistory({
+          dispatchId,
+          agent: change.reservation.agent,
+          model: change.reservation.model,
+          effort: change.reservation.routeEffort !== undefined ? change.reservation.routeEffort : change.reservation.effort,
+          at: change.reservation.createdAt,
+          needs: change.reservation.needs ?? null,
+          demand: change.reservation.demand ?? null,
+        }, now, retention, dir, deps.history);
+        if (recorded.warning) io.err(`warning: ${recorded.warning}`);
+      }
+    }
+  }
   const settled: Settled = { record: change.reservation, from: change.from };
   if (v.json) io.out(JSON.stringify({ reservation: change.reservation ?? null }, null, 2));
   else io.out(reservationLines(settled).join('\n'));
@@ -574,6 +631,189 @@ async function rejectedCommand(args: string[], io: IO, deps: MainDeps): Promise<
       ...active.map((r) => `  ${r.agent} ${r.model}: ${rejectedText(r, now)}`),
     ].join('\n'));
   }
+  return 0;
+}
+
+// --- history --------------------------------------------------------------------------------
+
+function parseIsoDate(raw: string, flag: string): number {
+  const trimmed = raw.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2}))?$/.exec(trimmed);
+  if (!match) {
+    throw new UsageError(`${flag} must be an ISO date (e.g. 2026-10-28 or 2026-10-28T12:00:00Z), got "${raw}"`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+    throw new UsageError(`${flag} is not a valid calendar date: "${raw}"`);
+  }
+  if (match[4] !== undefined) {
+    const hour = Number(match[4]);
+    const min = Number(match[5]);
+    const sec = match[6] !== undefined ? Number(match[6]) : 0;
+    if (hour > 23 || min > 59 || sec > 59) throw new UsageError(`${flag} is not a valid ISO timestamp: "${raw}"`);
+    const tz = match[8]!;
+    if (tz !== 'Z') {
+      const [tzH, tzM] = tz.slice(1).split(':').map(Number);
+      if (tzH > 23 || tzM > 59) throw new UsageError(`${flag} has an invalid timezone offset: "${raw}"`);
+    }
+  }
+  const ms = Date.parse(match[4] === undefined ? `${trimmed}T00:00:00.000Z` : trimmed);
+  if (!Number.isFinite(ms)) {
+    throw new UsageError(`${flag} must be an ISO date (e.g. 2026-10-28 or 2026-10-28T12:00:00Z), got "${raw}"`);
+  }
+  return ms;
+}
+
+function parseLimit(raw: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) throw new UsageError(`--limit must be a positive integer (got "${raw}")`);
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n < 1) throw new UsageError(`--limit must be a positive integer (got "${raw}")`);
+  return n;
+}
+
+const isoSecond = (ms: number): string => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+function historyNeedsCell(r: HistoryRecord): string {
+  return r.needs ? `c=${r.needs.coding},a=${r.needs.agentic},r=${r.needs.reasoning}` : '-';
+}
+
+function historyStateLine(enabled: boolean, enabledAt: number | null, retention: { maxRecords: number; maxDays: number }): string {
+  const keep = `keeping up to ${retention.maxRecords} record${retention.maxRecords === 1 ? '' : 's'}, ${retention.maxDays} day${retention.maxDays === 1 ? '' : 's'}`;
+  if (!enabled) return `history: off (turn on: orcacompass history enable; ${keep})`;
+  const since = enabledAt !== null ? ` since ${isoSecond(enabledAt)}` : '';
+  return `history: on${since} (${keep}; turn off: orcacompass history disable)`;
+}
+
+async function historyCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
+  const { values, positionals } = parsePositionals(args, {
+    json: { type: 'boolean' },
+    limit: { type: 'string' },
+    since: { type: 'string' },
+    agent: { type: 'string' },
+    before: { type: 'string' },
+  });
+  const json = values.json === true;
+  const action = positionals[0]?.toLowerCase();
+  const dir = deps.cacheDir ?? cacheDir();
+  const now = (deps.clock ?? (() => deps.now ?? Date.now()))();
+
+  if (action === 'enable' || action === 'disable') {
+    if (positionals.length > 1 || values.limit !== undefined || values.since !== undefined || values.agent !== undefined || values.before !== undefined) {
+      throw new UsageError(`use "history ${action}" on its own, or with --json`);
+    }
+    const wasEnabled = readConfig(io).history.enabled;
+    const turningOn = action === 'enable';
+    updateConfigFile((raw) => setHistoryEnabled(raw, turningOn));
+    const config = readConfig(io);
+    const retention = { maxRecords: config.history.maxRecords, maxDays: config.history.maxDays };
+    let enabledAt: number | null = null;
+    if (turningOn) {
+      const marked = markHistoryEnabled(now, retention, dir, deps.history, !wasEnabled);
+      enabledAt = marked.enabledAt;
+      if (marked.warning) io.err(`warning: ${marked.warning}`);
+    } else {
+      const marked = markHistoryDisabled(now, retention, dir, deps.history);
+      if (marked.warning) io.err(`warning: ${marked.warning}`);
+    }
+    if (json) {
+      io.out(JSON.stringify({ configPath: configPath(), enabled: config.history.enabled, enabledAt, retention }, null, 2));
+    } else if (turningOn) {
+      io.out([`wrote ${configPath()}`, historyStateLine(true, enabledAt, retention)].join('\n'));
+    } else {
+      io.out([`wrote ${configPath()}`, 'history: off (previously recorded decisions were kept; turn on: orcacompass history enable)'].join('\n'));
+    }
+    return 0;
+  }
+
+  if (action === 'clear') {
+    if (positionals.length > 1 || values.limit !== undefined || values.since !== undefined || values.agent !== undefined) {
+      throw new UsageError('use "history clear [--before <iso-date>]" with optional --json');
+    }
+    const beforeMs = typeof values.before === 'string' ? parseIsoDate(values.before, '--before') : undefined;
+    const config = readConfig(io);
+    const result = clearHistory(beforeMs, now, config.history, dir, deps.history);
+    if (result.warning) io.err(`warning: ${result.warning}`);
+    if (json) {
+      io.out(JSON.stringify({
+        removed: result.removed, remaining: result.remaining,
+        ...(beforeMs !== undefined ? { before: beforeMs } : {}),
+      }, null, 2));
+    } else if (beforeMs !== undefined) {
+      if (result.removedByRetention > 0) {
+        io.out(`removed ${result.removed} recorded decision${result.removed === 1 ? '' : 's'} (${result.removedByBefore} before ${new Date(beforeMs).toISOString()}, ${result.removedByRetention} by retention; ${result.remaining} remaining)`);
+      } else {
+        io.out(`removed ${result.removed} recorded decision${result.removed === 1 ? '' : 's'} before ${new Date(beforeMs).toISOString()} (${result.remaining} remaining)`);
+      }
+    } else {
+      io.out(`removed ${result.removed} recorded decision${result.removed === 1 ? '' : 's'}`);
+    }
+    return 0;
+  }
+
+  if (action !== undefined) {
+    throw new UsageError(`unknown history action "${positionals[0]}" (expected enable, disable, clear)`);
+  }
+  if (values.before !== undefined) throw new UsageError('--before only goes with "history clear"');
+  const limit = typeof values.limit === 'string' ? parseLimit(values.limit) : undefined;
+  const sinceMs = typeof values.since === 'string' ? parseIsoDate(values.since, '--since') : undefined;
+  const filterAgent = typeof values.agent === 'string' ? agentId(values.agent) : undefined;
+
+  const config = readConfig(io);
+  const retention = { maxRecords: config.history.maxRecords, maxDays: config.history.maxDays };
+  const { store, warning } = readAndPruneHistory(now, retention, dir, deps.history);
+  if (warning && !json) io.err(`warning: ${warning}`);
+  const enabledAt = config.history.enabled ? store.enabledAt : null;
+
+  // Newest decisions first.
+  const newest = [...store.records].reverse();
+  const matched = newest.filter((r) => {
+    if (sinceMs !== undefined && r.at < sinceMs) return false;
+    if (filterAgent !== undefined && r.agent !== filterAgent) return false;
+    return true;
+  });
+  const truncated = limit !== undefined && matched.length > limit;
+  const records = truncated ? matched.slice(0, limit) : matched;
+
+  if (json) {
+    io.out(JSON.stringify({
+      enabled: config.history.enabled,
+      enabledAt,
+      retention,
+      total: matched.length,
+      truncated,
+      ...(warning ? { warning } : {}),
+      records,
+    }, null, 2));
+    return 0;
+  }
+
+  const lines = [historyStateLine(config.history.enabled, enabledAt, retention)];
+  if (records.length === 0) {
+    lines.push(store.records.length > 0 && (sinceMs !== undefined || filterAgent !== undefined) ? 'no matching decisions' : 'no recorded decisions');
+    io.out(lines.join('\n'));
+    return 0;
+  }
+  const rows = [
+    ['time', 'dispatch', 'agent', 'model', 'effort', 'needs', 'demand'],
+    ...records.map((r) => [
+      isoSecond(r.at),
+      r.dispatchId,
+      r.agent,
+      r.model,
+      r.effort ?? '-',
+      historyNeedsCell(r),
+      r.demand ?? '-',
+    ]),
+  ];
+  const widths = rows[0].map((_, i) => Math.max(...rows.map((row) => row[i].length)));
+  lines.push('');
+  for (const row of rows) lines.push(row.map((cell, i) => (i === row.length - 1 ? cell : cell.padEnd(widths[i]))).join('  '));
+  if (truncated) lines.push(`\nshowing ${records.length} of ${matched.length} decisions (use --limit to see more)`);
+  io.out(lines.join('\n'));
   return 0;
 }
 

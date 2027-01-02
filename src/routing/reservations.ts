@@ -3,7 +3,9 @@ import { closeSync, copyFileSync, linkSync, mkdirSync, openSync, readFileSync, r
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { cacheDir } from '../paths.js';
-import { readCostTier, type AgentId, type AgentUsage, type Config, type UsagePool } from '../types.js';
+import { DEMANDS, readCostTier, type AgentId, type AgentUsage, type Config, type Demand, type Effort, type Needs, type UsagePool } from '../types.js';
+import { EFFORT_LADDER } from './effort.js';
+import { NEEDS } from './needs.js';
 import {
   applyWorkerStates, BUFFER_EFFORTS, BUFFER_TIERS, confirmedLiveDispatches, isCarried, isLive, isPoolTotal, poolKey, reconcile, RESERVATION_STATES, scopeOf,
   type BufferEffort, type BufferTier, type Reservation, type ReservationState, type WorkerState,
@@ -64,6 +66,14 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v !== '';
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((p) => typeof p === 'string');
 
+function parseNeedsMeta(v: unknown): Needs | undefined {
+  if (!isObj(v)) return undefined;
+  if (!NEEDS.includes(v.coding as Needs['coding']) || !NEEDS.includes(v.agentic as Needs['agentic']) || !NEEDS.includes(v.reasoning as Needs['reasoning'])) {
+    return undefined;
+  }
+  return { coding: v.coding as Needs['coding'], agentic: v.agentic as Needs['agentic'], reasoning: v.reasoning as Needs['reasoning'] };
+}
+
 function parseReservation(v: unknown): Reservation | undefined {
   if (!isObj(v)) return undefined;
   const { id, state, agent, model, tier, effort, scope, pools, createdAt } = v;
@@ -72,8 +82,14 @@ function parseReservation(v: unknown): Reservation | undefined {
   const row: BufferTier | undefined = BUFFER_TIERS.includes(tier as BufferTier) ? (tier as BufferTier) : readCostTier(tier);
   if (!RESERVATION_STATES.includes(state as ReservationState) || row === undefined || !BUFFER_EFFORTS.includes(effort as BufferEffort)) return undefined;
   if (!strings(pools) || !finite(createdAt)) return undefined;
+  const routeEffort = v.routeEffort === null ? null : EFFORT_LADDER.includes(v.routeEffort as Effort) ? (v.routeEffort as Effort) : undefined;
+  const needs = parseNeedsMeta(v.needs);
+  const demand = DEMANDS.includes(v.demand as Demand) ? (v.demand as Demand) : undefined;
   return {
     id, state: state as ReservationState, agent, model, tier: row, effort: effort as BufferEffort, scope, pools: [...new Set(pools)],
+    ...(routeEffort !== undefined ? { routeEffort } : {}),
+    ...(needs !== undefined ? { needs } : {}),
+    ...(demand !== undefined ? { demand } : {}),
     ...(strings(v.settled) && v.settled.length > 0 ? { settled: [...new Set(v.settled)] } : {}),
     ...(nonEmpty(v.account) ? { account: v.account } : {}),
     ...(nonEmpty(v.plan) ? { plan: v.plan } : {}),

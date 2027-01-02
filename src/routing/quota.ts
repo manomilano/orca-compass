@@ -1,4 +1,4 @@
-import type { AgentId, AgentUsage, Config, CostTier, Effort, ReservationConfig, UsagePool } from '../types.js';
+import type { AgentId, AgentUsage, Config, CostTier, Demand, Effort, Needs, ReservationConfig, UsagePool } from '../types.js';
 
 // Quota accounting, pure and deterministic. A quota bucket is one independently enforced limit: provider +
 // account/runtime/plan scope + usage window. Three numbers are kept apart for each bucket:
@@ -108,6 +108,12 @@ export interface Reservation {
   model: string;
   tier: BufferTier;
   effort: BufferEffort;
+  /** Exact launch effort chosen by `route` (e.g. `max`, `minimal`, `none`, `null`), preserved for worker history. */
+  routeEffort?: Effort | null;
+  /** Capability needs of the job that produced this route, preserved for worker history. */
+  needs?: Needs;
+  /** Effort demand of the job, when given, preserved for worker history. */
+  demand?: Demand;
   /** The quota identity (account, runtime, plan) it was reserved on. */
   scope: string;
   /**

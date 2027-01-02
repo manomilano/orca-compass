@@ -67,6 +67,7 @@ describe('DEFAULT_CONFIG', () => {
       banModels: [],
       lastResortAgents: ['opencode'],
       update: { mode: 'notify', modeSource: 'default', checkIntervalHours: 24, minReleaseAgeHours: 72 },
+      history: { enabled: true, maxRecords: 50, maxDays: 7 },
     });
   });
 });
@@ -380,6 +381,15 @@ describe('loadConfig', () => {
       '{"preferRiskLimit":"100"}',
       '{"banModels":"grok"}',
       '{"lastResortAgents":"opencode"}',
+      '{"history":[]}',
+      '{"history":{"enabled":"yes"}}',
+      '{"history":{"maxRecords":0}}',
+      '{"history":{"maxRecords":1.5}}',
+      '{"history":{"maxRecords":-5}}',
+      '{"history":{"maxRecords":"50"}}',
+      '{"history":{"maxDays":0}}',
+      '{"history":{"maxDays":-1}}',
+      '{"history":{"maxDays":"30"}}',
     ]) {
       write(bad);
       expect(configErrorOf(() => loadConfig()).message.startsWith(configPath()), bad).toBe(true);
@@ -467,6 +477,30 @@ describe('preferences and bans in the config', () => {
   it('accepts a preference with an agent only, a risk limit and a ban list', () => {
     write('{"pins":{"daily":{"agent":"codex"}},"preferRiskLimit":150,"banModels":["grok","claude-opus-5"]}');
     expect(loadConfig()).toMatchObject({ pins: { daily: { agent: 'codex' } }, preferRiskLimit: 150, banModels: ['grok', 'claude-opus-5'] });
+  });
+});
+
+describe('the history section', () => {
+  it('defaults to enabled with 50 records and 7 days and merges partial overrides', () => {
+    expect(DEFAULT_CONFIG.history).toEqual({ enabled: true, maxRecords: 50, maxDays: 7 });
+    write(JSON.stringify({ history: { enabled: false, maxRecords: 100 } }));
+    expect(loadConfig().history).toEqual({ enabled: false, maxRecords: 100, maxDays: 7 });
+    write(JSON.stringify({ history: { maxDays: 14.5 } }));
+    expect(loadConfig().history).toEqual({ enabled: true, maxRecords: 50, maxDays: 14.5 });
+  });
+
+  it('rejects invalid history values with a message naming the key', () => {
+    for (const [json, pattern] of [
+      ['{"history":"on"}', /history must be an object/],
+      ['{"history":{"enabled":1}}', /history\.enabled must be a boolean/],
+      ['{"history":{"maxRecords":0}}', /history\.maxRecords must be a positive integer/],
+      ['{"history":{"maxRecords":2.5}}', /history\.maxRecords must be a positive integer/],
+      ['{"history":{"maxDays":0}}', /history\.maxDays must be a positive number/],
+      ['{"history":{"maxDays":-3}}', /history\.maxDays must be a positive number/],
+    ] as const) {
+      write(json);
+      expect(configErrorOf(() => loadConfig()).message, json).toMatch(pattern);
+    }
   });
 });
 
